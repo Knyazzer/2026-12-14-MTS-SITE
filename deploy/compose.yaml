@@ -1,0 +1,23 @@
+name: mts-site
+services:
+  web:
+    image: ${MTS_IMAGE:?Set the approved release image}
+    restart: unless-stopped
+    init: true
+    env_file:
+      - path: runtime.env
+        format: raw
+    ports:
+      - "127.0.0.1:${MTS_BIND_PORT:?Set a verified free host port}:8080"
+    volumes:
+      - site-data:/data
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  site-data:
