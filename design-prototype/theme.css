@@ -1407,14 +1407,14 @@ dialog::-webkit-scrollbar {
 }
 .quizResultNote {
   padding: 14px;
-  border: 1px solid var(--stroke);
+  border: 1px solid var(--red);
   border-radius: 16px;
   background: var(--soft);
 }
 .quizResultNote strong {
   display: block;
   margin-bottom: 6px;
-  color: var(--text-secondary);
+  color: var(--ink);
   font-weight: 500;
 }
 .resultBtns {

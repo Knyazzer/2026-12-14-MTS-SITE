@@ -149,10 +149,10 @@ async function quizPostcard(result) {
   noteLines.forEach((lines, index) => {
     const x = left + index * (noteWidth + noteGap);
     roundedBox(x, notesY, noteWidth, noteHeight, 24, "#f2f3f7");
-    g.strokeStyle = "#bcc3d080";
-    g.lineWidth = 1;
+    g.strokeStyle = "#ff0032";
+    g.lineWidth = 2;
     g.stroke();
-    drawLines([quizNoteTitles[index]], x + notePadding, notesY + notePadding, 32, "400 24px Text", secondary);
+    drawLines([quizNoteTitles[index]], x + notePadding, notesY + notePadding, 32, "400 24px Text");
     drawLines(lines, x + notePadding, notesY + notePadding + 40, 37, noteFont);
   });
   return canvas.toDataURL("image/png");
