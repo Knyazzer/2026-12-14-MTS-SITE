@@ -65,7 +65,7 @@ import {
 } from "./content";
 import { sound, stopSound, save, share, picture, profileArt } from "./media";
 import { mix, source } from "./jingle";
-import { allowedEmail, linked, usePortal, RequestForm, event as trackEvent } from "./editor/participant";
+import { allowedEmail, linked, publicPreview, usePortal, RequestForm, event as trackEvent } from "./editor/participant";
 import { AudioMap, TraditionForm, MapEditor, regions as zones, regionOf } from "./audioMap";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
 const Ctx = createContext(null),
@@ -462,7 +462,7 @@ function App() {
     <Ctx.Provider value={ctx}>
       <div className="backdrop" />
       {s.user && <HomePage key={scene} />}
-      {!modal && !reviewing && (
+      {!modal && !reviewing && !publicPreview && (
         <button className="scenarios" onClick={() => go("review")} title="Сценарии прототипа">
           <SlidersHorizontal size={15} />
           Сценарии
@@ -501,7 +501,7 @@ function HomePage() {
           <i />
           {live ? "В эфире" : after ? "Эфир завершён" : config.header}
         </span>
-        <div className="account">
+        {!publicPreview && <div className="account">
           <button onClick={() => go("profile")} aria-label="Мой профиль">
             <UserRound />
             <span>
@@ -510,7 +510,7 @@ function HomePage() {
             {s.job && <b className="jobDot" aria-label={s.job} />}
           </button>
           <button onClick={() => go("logout")}>Выйти</button>
-        </div>
+        </div>}
       </header>
       <div className="broadcastLayout">
         {big && (

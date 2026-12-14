@@ -1,12 +1,12 @@
 # Деплой Радио МТС
 
-Домен — `https://mts.knzteam.ru`, сервер — `194.58.111.62`, порт приложения — `127.0.0.1:18191`. На домене размещается закрытое превью с сайтом, кабинетом редактора, SQLite, чатом, играми и медиаматериалами. До проверки рабочей почты участников используйте только тестовые данные.
+Домен — `https://mts.knzteam.ru`, сервер — `194.58.111.62`, порт приложения — `127.0.0.1:18191`. Посетителям доступны просмотр сайта, эфир и игры. Регистрация и приём заявок закрыты до подключения подтверждения рабочей почты. Кабинет редактора доступен по паролю.
 
 ## Первичная настройка VPS
 
 1. Создать `/srv/mts-site` с каталогами `releases`, `backups` и пустым bare Git-репозиторием `source.git`.
 2. Установить `release.sh` как `/usr/local/sbin/mts-deploy`, `poll.py` как `/usr/local/lib/mts-site/poll.py`, `compose.yaml` как `/srv/mts-site/compose.yaml`. Файлы должны принадлежать `root`.
-3. Создать `/srv/mts-site/deploy.env` с `MTS_BIND_PORT=18191`. В `/srv/mts-site/runtime.env` задать `MTS_PUBLIC_ORIGIN=https://mts.knzteam.ru` и два разных случайных значения `MTS_PREVIEW_PASSWORD` и `MTS_EDITOR_PASSWORD` длиной от 24 символов. Оба файла должны иметь права `0600`. Логин превью — `review`. Внутри `/admin` редактор вводит только свой пароль.
+3. Создать `/srv/mts-site/deploy.env` с `MTS_BIND_PORT=18191`. В `/srv/mts-site/runtime.env` задать `MTS_PUBLIC_ORIGIN=https://mts.knzteam.ru` и случайный `MTS_EDITOR_PASSWORD` длиной от 6 символов. Оба файла должны иметь права `0600`. В `/admin` редактор вводит только свой пароль.
 4. Настроить Nginx с проксированием на loopback и передачей исходного `Host`. На порту 80 оставить ACME и перенаправление на HTTPS. Выпустить сертификат домена, проверить конфигурацию Nginx и продление.
 5. Создать GitHub environment `production` только для `master`. Обязательный reviewer — владелец. После слияния workflow `Deploy MTS production` отмечает SHA как одобренный. В соседнем workflow должны пройти тесты и проверка Docker-образа.
 6. Установить `mts-release.service` и `mts-release.timer` в `/etc/systemd/system`, выполнить `systemctl daemon-reload` и `systemctl enable --now mts-release.timer`. Таймер читает статус обоих workflow для текущего `master` через публичный API GitHub. Базовые проверки на VPS выполняются командой `systemctl start mts-release.service` и в журнале этой службы.

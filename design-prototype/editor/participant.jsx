@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { defaults } from "./shared.mjs";
-export const linked = !!document.querySelector('meta[name="radio-local"]');
+const mode = document.querySelector('meta[name="radio-local"]')?.content;
+export const linked = Boolean(mode);
+export const publicPreview = mode === "public-preview";
 async function local(path, data) {
   const r = await fetch(
     "/local/" + path,
