@@ -1409,7 +1409,6 @@ dialog::-webkit-scrollbar {
   padding: 14px;
   border: 1px solid var(--red);
   border-radius: 16px;
-  background: var(--soft);
 }
 .quizResultNote strong {
   display: block;

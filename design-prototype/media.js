@@ -103,11 +103,9 @@ async function quizPostcard(result) {
     lines.forEach((line, index) => g.fillText(line, x, y + index * lineHeight));
   }
 
-  function roundedBox(x, y, width, height, radius, color) {
+  function roundedBox(x, y, width, height, radius) {
     g.beginPath();
     g.roundRect(x, y, width, height, radius);
-    g.fillStyle = color;
-    g.fill();
   }
 
   const titleLines = linesFor(result.name, textWidth, titleFont);
@@ -134,7 +132,9 @@ async function quizPostcard(result) {
   drawLines(["НОВОГОДНЯЯ РАСПАКОВКА"], left, 65, 38, "400 32px Wide");
   g.drawImage(logo, canvas.width - 128, 40, 80, 80);
 
-  roundedBox(panelX, panelY, panelWidth, panelBottom - panelY, 40, "#fff");
+  roundedBox(panelX, panelY, panelWidth, panelBottom - panelY, 40);
+  g.fillStyle = "#fff";
+  g.fill();
   const portraitY = top + (imageRowHeight - portraitHeight) / 2;
   g.save();
   g.beginPath();
@@ -148,7 +148,7 @@ async function quizPostcard(result) {
 
   noteLines.forEach((lines, index) => {
     const x = left + index * (noteWidth + noteGap);
-    roundedBox(x, notesY, noteWidth, noteHeight, 24, "#f2f3f7");
+    roundedBox(x, notesY, noteWidth, noteHeight, 24);
     g.strokeStyle = "#ff0032";
     g.lineWidth = 2;
     g.stroke();
