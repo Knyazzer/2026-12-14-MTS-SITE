@@ -1330,38 +1330,26 @@ dialog::-webkit-scrollbar {
   display: grid;
   gap: 8px;
 }
-.quizProgressLabel {
-  color: var(--text-secondary);
-  font-size: 14px;
-  line-height: 20px;
+.quizProgressHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  color: var(--mut);
+  font: 500 14px/20px Text, Arial, sans-serif;
 }
 .quizProgressTrack {
-  position: relative;
-  height: 32px;
+  height: 6px;
   overflow: hidden;
-  background: var(--stroke);
-  border-radius: 12px;
-  font: 500 14px/20px Text, Arial, sans-serif;
-  font-variant-numeric: tabular-nums;
+  background: #e4e3f5;
+  border-radius: 6px;
 }
 .quizProgressTrack > div {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
   height: 100%;
-  overflow: hidden;
-  background: #26cd58;
+  background: var(--red);
   border-radius: inherit;
   transition: width 0.25s ease;
-}
-.quizProgressTrack span {
-  flex-shrink: 0;
-  margin-inline: 8px;
-}
-.quizProgressTrack > span {
-  position: absolute;
-  top: 6px;
-  inset-inline-start: 0;
 }
 @media (forced-colors: active) {
   .quizProgressTrack {
@@ -1371,11 +1359,13 @@ dialog::-webkit-scrollbar {
   .quizProgressTrack > div {
     forced-color-adjust: none;
     background: Highlight;
-    color: HighlightText;
   }
 }
 .quizBack {
-  align-self: flex-start;
+  min-height: 32px;
+  min-width: 44px;
+  font-weight: inherit;
+  text-align: end;
   color: var(--red);
 }
 @media (prefers-reduced-motion: reduce) {

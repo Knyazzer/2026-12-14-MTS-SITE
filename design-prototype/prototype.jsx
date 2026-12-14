@@ -1911,9 +1911,16 @@ function Quiz() {
   return (
     <div className="stack">
       <div className="quizProgress">
-        <strong className="quizProgressLabel" aria-live="polite">
-          Вопрос {Math.min(step + 1, total)} из&nbsp;{total}
-        </strong>
+        <div className="quizProgressHeader">
+          <strong aria-live="polite">
+            Вопрос {Math.min(step + 1, total)} из&nbsp;{total}
+          </strong>
+          {step > 0 && !completeQuiz && (
+            <button type="button" className="quizBack" disabled={busy} onClick={() => show(step - 1)}>
+              Назад
+            </button>
+          )}
+        </div>
         <div
           className="quizProgressTrack"
           role="progressbar"
@@ -1922,37 +1929,27 @@ function Quiz() {
           aria-valuemax={100}
           aria-valuenow={percent}
         >
-          {percent === 0 && <span aria-hidden="true">0%</span>}
-          <div style={{ width: percent + "%" }} aria-hidden="true">
-            {percent > 0 && <span>{percent}%</span>}
-          </div>
+          <div style={{ width: percent + "%" }} aria-hidden="true" />
         </div>
       </div>
       {completeQuiz ? (
         <Loader text="Узнаем твоего персонажа…" />
       ) : (
-        <>
-          <div key={step} className="stack swap">
-            <h3>{questions[step][0]}</h3>
-            {questions[step].slice(1).map((text, i) => (
-              <button
-                type="button"
-                disabled={busy}
-                key={i}
-                className={"option " + (picks[step] === i ? "chosen" : "")}
-                aria-pressed={picks[step] === i}
-                onClick={() => answer(i)}
-              >
-                {text}
-              </button>
-            ))}
-          </div>
-          {step > 0 && (
-            <button type="button" className="link quizBack" disabled={busy} onClick={() => show(step - 1)}>
-              Назад
+        <div key={step} className="stack swap">
+          <h3>{questions[step][0]}</h3>
+          {questions[step].slice(1).map((text, i) => (
+            <button
+              type="button"
+              disabled={busy}
+              key={i}
+              className={"option " + (picks[step] === i ? "chosen" : "")}
+              aria-pressed={picks[step] === i}
+              onClick={() => answer(i)}
+            >
+              {text}
             </button>
-          )}
-        </>
+          ))}
+        </div>
       )}
     </div>
   );
