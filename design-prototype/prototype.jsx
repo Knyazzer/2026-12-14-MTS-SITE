@@ -42,6 +42,7 @@ import {
   ArrowLeft,
   Headphones,
   Clock,
+  Check,
   CheckCircle2,
   LoaderCircle,
   Expand,
@@ -1910,12 +1911,9 @@ function Quiz() {
   return (
     <div className="stack">
       <div className="quizProgress">
-        <div className="spread quizProgressLabel">
-          <strong aria-live="polite">
-            Вопрос {Math.min(step + 1, total)} из&nbsp;{total}
-          </strong>
-          <span aria-hidden="true">{percent}%</span>
-        </div>
+        <strong className="quizProgressLabel" aria-live="polite">
+          Вопрос {Math.min(step + 1, total)} из&nbsp;{total}
+        </strong>
         <div
           className="quizProgressTrack"
           role="progressbar"
@@ -1924,7 +1922,10 @@ function Quiz() {
           aria-valuemax={100}
           aria-valuenow={percent}
         >
-          <div style={{ width: percent + "%" }} />
+          {percent === 0 && <span aria-hidden="true">0%</span>}
+          <div style={{ width: percent + "%" }} aria-hidden="true">
+            {percent > 0 && <span>{percent}%</span>}
+          </div>
         </div>
       </div>
       {completeQuiz ? (
@@ -2595,7 +2596,10 @@ function Cards() {
             ))}
           </div>
           <label className="terms">
-            <input type="checkbox" checked={yes} onChange={(e) => agree(e.target.checked)} />
+            <span className="termsControl">
+              <input type="checkbox" checked={yes} onChange={(e) => agree(e.target.checked)} />
+              <Check aria-hidden="true" />
+            </span>
             Разрешаю использовать фото для открытки
           </label>
           <small>
