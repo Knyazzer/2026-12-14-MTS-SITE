@@ -4,6 +4,7 @@ services:
     image: ${MTS_IMAGE:?Set the approved release image}
     restart: unless-stopped
     init: true
+    read_only: true
     env_file:
       - path: runtime.env
         format: raw
@@ -13,6 +14,8 @@ services:
       - site-data:/data
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    pids_limit: 80
     logging:
       driver: json-file
       options:

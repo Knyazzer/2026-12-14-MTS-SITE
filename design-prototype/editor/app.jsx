@@ -104,7 +104,7 @@ function Password({ title, name, fresh }) {
     </label>
   );
 }
-function Login({ setup, onLogin }) {
+function Login({ setup, passwordOnly, onLogin }) {
   const [err, error] = state(""),
     [busy, lock] = state(false);
   async function submit(e) {
@@ -114,7 +114,9 @@ function Login({ setup, onLogin }) {
     if (setup && v.password !== v.confirm) return error("Пароли не совпадают");
     lock(true);
     try {
-      onLogin(await api(setup ? "setup" : "login", { login: v.login.trim(), password: v.password }));
+      onLogin(await api(setup ? "setup" : "login", {
+        ...(!passwordOnly ? { login: v.login.trim() } : {}), password: v.password,
+      }));
     } catch (e) {
       error(e.message);
       lock(false);
@@ -132,10 +134,10 @@ function Login({ setup, onLogin }) {
           <p>
             {setup
               ? "Задайте отдельные данные для первого входа в локальный кабинет."
-              : "Введите логин и пароль администратора."}
+              : passwordOnly ? "Введите пароль администратора." : "Введите логин и пароль администратора."}
           </p>
         </div>
-        <label>
+        {!passwordOnly && <label>
           Логин
           <input
             required
@@ -145,7 +147,7 @@ function Login({ setup, onLogin }) {
             minLength={3}
             maxLength={96}
           />
-        </label>
+        </label>}
         <Password name="password" fresh={setup} title={setup ? "Пароль от 12 знаков" : "Пароль"} />
         {setup && <Password name="confirm" title="Повторите пароль" fresh />}
         {err && <p role="alert">{err}</p>}
@@ -181,7 +183,7 @@ function Panel() {
   function leave() {
     counter.current++;
     set(null);
-    auth({});
+    auth({ passwordOnly: user?.passwordOnly });
     go("tracks");
     expand(false);
     tell("");
@@ -256,7 +258,7 @@ function Panel() {
         {error ? <button onClick={user?.login ? refresh : start}>{error} · Повторить</button> : "Загрузка…"}
       </main>
     );
-  if (!user.login) return <Login setup={user.setup} onLogin={auth} />;
+  if (!user.login) return <Login setup={user.setup} passwordOnly={user.passwordOnly} onLogin={auth} />;
   const rows = data.rows.filter((x) => demo || !x.sample);
   const jump = (key) => {
     go(key);

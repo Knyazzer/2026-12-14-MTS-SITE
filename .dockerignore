@@ -1,0 +1,9 @@
+**
+!design-prototype/
+!design-prototype/**
+design-prototype/**/.env*
+design-prototype/**/node_modules
+design-prototype/**/*.sqlite*
+design-prototype/**/*.pem
+design-prototype/**/*.key
+design-prototype/editor/public/app.js

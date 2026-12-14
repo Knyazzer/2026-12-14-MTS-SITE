@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { defaults } from "./shared.mjs";
-export const linked =
-  location.hostname === "127.0.0.1" && !!document.querySelector('meta[name="radio-local"]');
+export const linked = !!document.querySelector('meta[name="radio-local"]');
 async function local(path, data) {
   const r = await fetch(
     "/local/" + path,

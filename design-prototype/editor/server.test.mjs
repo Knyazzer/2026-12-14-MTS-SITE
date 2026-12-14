@@ -2,11 +2,60 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { editorServer } from "./server.mjs";
 import { regions, defaults, phaseAt, topTracks, csv, queues } from "./shared.mjs";
+
+test("Закрытое HTTPS-превью не открывает кабинет и выдаёт защищённую сессию", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "radio-preview-"));
+  const previewPassword = randomBytes(24).toString("hex");
+  const editorPassword = randomBytes(24).toString("hex");
+  const origin = "https://mts.test";
+  const server = editorServer(dir, { publicOrigin: origin, previewPassword, editorPassword }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true });
+  });
+  const local = "http://127.0.0.1:" + server.address().port;
+  const authorization = "Basic " + Buffer.from("review:" + previewPassword).toString("base64");
+  function request(path, { auth, data, cookie, host = "mts.test" } = {}) {
+    const headers = { host };
+    if (auth) headers.authorization = authorization;
+    if (cookie) headers.cookie = cookie;
+    if (data) Object.assign(headers, { origin, "content-type": "application/json" });
+    return new Promise((resolve, reject) => {
+      const req = httpRequest(local + path, { headers, method: data ? "POST" : "GET" }, (response) => {
+        const buffers = [];
+        response.on("data", (value) => buffers.push(value));
+        response.once("error", reject);
+        response.once("end", () => resolve({
+          status: response.statusCode,
+          headers: response.headers,
+          json: () => JSON.parse(Buffer.concat(buffers).toString()),
+        }));
+      });
+      req.once("error", reject);
+      req.end(data && JSON.stringify(data));
+    });
+  }
+  assert.equal((await request("/healthz")).status, 200);
+  assert.equal((await request("/admin")).status, 401);
+  assert.equal((await request("/admin", { auth: true, host: "other.test" })).status, 403);
+  assert.deepEqual(await (await request("/admin/api/session", { auth: true })).json(),
+    { setup: false, login: null, passwordOnly: true });
+  assert.equal((await request("/admin/api/setup", { auth: true, data: { password: editorPassword } })).status, 404);
+  const login = await request("/admin/api/login", { auth: true, data: { password: editorPassword } });
+  assert.equal(login.status, 200);
+  const [cookie] = login.headers["set-cookie"];
+  assert.match(cookie, /; Secure$/);
+  const result = await request("/admin/api/state", { auth: true, cookie: cookie.split(";")[0] });
+  assert.equal(result.status, 200);
+  assert.deepEqual((await result.json()).rows, []);
+});
 
 test("Региональный топ, уникальность и выгрузка", () => {
   const r = regions[0],

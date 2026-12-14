@@ -1,0 +1,10 @@
+[Unit]
+Description=Install an approved MTS master release
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/mts-site/poll.py
+TimeoutStartSec=18min

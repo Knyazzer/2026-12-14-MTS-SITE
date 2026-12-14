@@ -41,8 +41,7 @@ jobs:
           touch "$config/runtime.env"
           MTS_IMAGE=mts-site:ci MTS_BIND_PORT=18000 \
             docker compose --project-directory "$config" -f deploy/compose.yaml config --quiet
-      - name: Build and verify the application image when available
-        if: hashFiles('Dockerfile') != ''
+      - name: Build and verify the application image
         shell: bash
         run: |
           set -euo pipefail

@@ -114,7 +114,14 @@ const publicFiles = {
   "/admin/medium.woff2": ["../assets/fonts/MTSText-Medium.woff2", "font/woff2"],
   "/admin/wide.woff2": ["../assets/fonts/MTSWide-Medium.woff2", "font/woff2"],
 };
-export function editorServer(folder) {
+export function editorServer(folder, { publicOrigin, previewPassword, editorPassword } = {}) {
+  if (publicOrigin) {
+    const url = new URL(publicOrigin);
+    check(url.protocol === "https:" && url.origin === publicOrigin, "Нужен канонический HTTPS-адрес");
+    check(previewPassword?.length >= 24 && editorPassword?.length >= 24 && previewPassword !== editorPassword,
+      "Нужны два разных пароля для превью и редактора");
+  }
+  const previewKey = publicOrigin && digest("Basic " + Buffer.from("review:" + previewPassword).toString("base64"));
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   check((statSync(folder).mode & 0o077) === 0, "Нужна личная папка для базы");
   const db = new DatabaseSync(join(folder, "radio.sqlite"));
@@ -146,8 +153,12 @@ export function editorServer(folder) {
   if (!get("SELECT id FROM settings")) {
     db.exec("BEGIN IMMEDIATE");
     run("INSERT INTO settings(id,data) VALUES(1,?)", JSON.stringify(defaults));
-    examples(insert);
+    if (!publicOrigin) examples(insert);
     db.exec("COMMIT");
+  }
+  if (publicOrigin && !get("SELECT id FROM admin")) {
+    const salt = token();
+    run("INSERT OR IGNORE INTO admin VALUES(1,?,?,?)", "editor", salt, derive(editorPassword, salt));
   }
   const limits = new Map();
   function rate(key, max, interval) {
@@ -167,10 +178,10 @@ export function editorServer(folder) {
   const server = createServer(async (req, res) => {
     const path = req.url,
       post = req.method === "POST",
-      origin = "http://127.0.0.1:" + server.address().port;
+      origin = publicOrigin || "http://127.0.0.1:" + server.address().port;
     const send = (content, type = "application/json; charset=utf-8", code = 200) => {
       res.writeHead(code, { "Content-Type": type });
-      res.end(type.startsWith("application/json") ? JSON.stringify(content) : content);
+      res.end(req.method === "HEAD" ? undefined : type.startsWith("application/json") ? JSON.stringify(content) : content);
     };
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -184,8 +195,16 @@ export function editorServer(folder) {
         : "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'",
     );
     try {
-      check(req.headers.host === origin.slice(7), "Локальный доступ", 403);
-      check(post || req.method === "GET", "Метод не поддерживается", 405);
+      check(req.headers.host === new URL(origin).host, "Запрос не с адреса сайта", 403);
+      check(post || req.method === "GET" || req.method === "HEAD", "Метод не поддерживается", 405);
+      if (!post && path === "/healthz") {
+        get("SELECT id FROM settings WHERE id=1");
+        return send({ ok: true });
+      }
+      if (publicOrigin && !timingSafeEqual(Buffer.from(digest(req.headers.authorization || ""), "hex"), Buffer.from(previewKey, "hex"))) {
+        res.setHeader("WWW-Authenticate", 'Basic realm="MTS preview", charset="UTF-8"');
+        return send({ error: "Доступ к превью по паролю" }, undefined, 401);
+      }
       if (!post && Object.hasOwn(publicFiles, path)) {
         let [file, type] = publicFiles[path];
         return send(readFileSync(join(root, file)), type);
@@ -213,7 +232,7 @@ export function editorServer(folder) {
       const setCookie = (k, value, dir, seconds) =>
         res.setHeader(
           "Set-Cookie",
-          k + "=" + value + "; Path=" + dir + "; HttpOnly; SameSite=Strict; Max-Age=" + seconds,
+          k + "=" + value + "; Path=" + dir + "; HttpOnly; SameSite=Strict; Max-Age=" + seconds + (publicOrigin ? "; Secure" : ""),
         );
       const b = post ? await body(req) : {};
       const settings = get("SELECT * FROM settings"),
@@ -423,8 +442,9 @@ export function editorServer(folder) {
         check(valid, "Неверный логин или пароль", 401);
       }
       if (!post && path === "/admin/api/session")
-        return send({ setup: !admin, login: logged ? admin.login : null });
+        return send({ setup: !admin && !publicOrigin, login: logged ? admin.login : null, ...(publicOrigin ? { passwordOnly: true } : {}) });
       if (post && path === "/admin/api/setup") {
+        check(!publicOrigin, "Настройка редактора закрыта", 404);
         check(!admin, "Администратор уже создан. Войдите в кабинет", 409);
         const login = string(b.login, 96, 3);
         check(!/\s/.test(login), "Укажите логин без пробелов");
@@ -435,10 +455,10 @@ export function editorServer(folder) {
       }
       if (post && path === "/admin/api/login") {
         verify(b.password);
-        check(b.login === admin.login, "Неверный логин или пароль", 401);
+        check(publicOrigin || b.login === admin.login, "Неверный логин или пароль", 401);
         session();
         audit("login");
-        return send({ login: admin.login });
+        return send({ login: admin.login, ...(publicOrigin ? { passwordOnly: true } : {}) });
       }
       check(logged, "Войдите в кабинет", 401);
       if (post && ["/admin/api/logout", "/admin/api/logout-all"].includes(path)) {
@@ -564,7 +584,12 @@ if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 48207);
   const folder =
     process.env.RADIO_LOCAL_DIR || join(homedir(), "Library", "Application Support", "RadioMTS-local");
-  editorServer(folder).listen(port, "127.0.0.1", () =>
-    console.log("Кабинет редактора · http://127.0.0.1:" + port + "/admin"),
+  const publicOrigin = process.env.MTS_PUBLIC_ORIGIN;
+  editorServer(folder, {
+    publicOrigin,
+    previewPassword: process.env.MTS_PREVIEW_PASSWORD,
+    editorPassword: process.env.MTS_EDITOR_PASSWORD,
+  }).listen(port, publicOrigin ? "0.0.0.0" : "127.0.0.1", () =>
+    console.log("Кабинет редактора «Радио МТС» запущен"),
   );
 }
