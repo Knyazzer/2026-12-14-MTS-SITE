@@ -5,7 +5,6 @@ import {
   Play,
   Square,
   Check,
-  CheckCircle2,
   Download,
   MapPin,
   AudioLines,
@@ -311,7 +310,6 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
             <>
               {vote && (
                 <div className="voted7" role="status">
-                  <CheckCircle2 />
                   <div>
                     <strong>
                       Голос учтен · {place[0]}

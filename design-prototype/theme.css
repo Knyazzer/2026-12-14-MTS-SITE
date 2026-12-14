@@ -451,22 +451,6 @@ h2,
   width: calc(var(--c) * 0.26);
   height: calc(var(--c) * 0.26);
 }
-.check {
-  position: absolute;
-  bottom: 7%;
-  right: 7%;
-  height: 22px;
-  width: 22px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: white;
-  color: var(--blue);
-}
-.check svg {
-  width: 14px;
-  stroke-width: 3;
-}
 .tile.current:before {
   content: "";
   position: absolute;
@@ -2785,11 +2769,6 @@ dialog {
   background: #eeefff;
   padding: 12px 16px;
   border-radius: 15px;
-  gap: 12px;
-}
-.voted7 svg {
-  width: 26px;
-  height: 26px;
 }
 .voted7 p {
   font-size: 14px;

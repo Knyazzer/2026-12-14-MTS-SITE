@@ -27,7 +27,6 @@ import {
   ChevronRight,
   ChevronLeft,
   ChevronDown,
-  Check,
   X,
   Download,
   Share2,
@@ -641,7 +640,7 @@ function Calendar() {
         <img src={door(n, "o")} alt="" />
         <Icon className="symbol" />
         <img className="leaf" draggable="false" src={door(n)} alt="" />
-        {!available(n) ? (
+        {!available(n) && (
           <span className="lockedDate">
             <LockKeyhole />
             {n <= 7
@@ -650,11 +649,7 @@ function Calendar() {
                 ? "В финале эфира"
                 : "Откроется в эфире"}
           </span>
-        ) : done ? (
-          <span className="check">
-            <Check />
-          </span>
-        ) : null}
+        )}
       </button>
     );
   }
@@ -1433,6 +1428,7 @@ function Help() {
       title="Обращение принято"
       text="Пример заявки № 1042. В демонстрации письмо не отправляется."
       back={leave}
+      icon={<CheckCircle2 />}
     />
   ) : (
     <form
@@ -1467,11 +1463,11 @@ function Help() {
     </form>
   );
 }
-function Success({ title, text, back, children }) {
+function Success({ title, text, back, icon, children }) {
   const { home } = useDemo();
   return (
     <div className="stack success">
-      <CheckCircle2 />
+      {icon}
       <h3>{title}</h3>
       <p>{text}</p>
       {children}
@@ -2086,7 +2082,6 @@ function Forecast() {
             >
               <b>{"BRAIN"[i]}</b>
               <span className="grow">{b}</span>
-              {s.forecasts[i] && <Check />}
               <small>{fm[i]} FM</small>
             </button>
           ))}
