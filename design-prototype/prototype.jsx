@@ -38,7 +38,6 @@ import {
   ArrowDown,
   SlidersHorizontal,
   Mail,
-  Stars,
   Camera,
   ArrowLeft,
   Headphones,
@@ -79,7 +78,7 @@ const range = (n) => Array.from({ length: n }, (_, i) => i + 1),
       minute: "2-digit",
       timeZone: "Europe/Moscow",
     });
-const icons = [null, Stars, Music2, Radio, Picture, AudioLines, Gift, MapPin, Mic, Mic, Mic, Mic, Tv];
+const icons = [null, null, Music2, Radio, Picture, AudioLines, Gift, MapPin, Mic, Mic, Mic, Mic, Tv];
 const labels = {
   how: ["Как участвовать", "Три шага"],
   air: ["", "Хочу в эфир!"],
@@ -610,9 +609,9 @@ function Calendar() {
     );
   }
   function tile(n, hero = false) {
-    const Icon = icons[n],
-      seen = s.visited.includes(n) && available(n),
-      done = s.done.includes(n) && available(n);
+    const Icon = icons[n];
+    const done = s.done.includes(n) && available(n);
+    const seen = done || (s.visited.includes(n) && available(n));
     return (
       <button
         aria-label={
@@ -638,7 +637,7 @@ function Calendar() {
         }}
       >
         <img src={door(n, "o")} alt="" />
-        <Icon className="symbol" />
+        {n === 1 ? <img className="symbol" src={ART["img/dv2/podcast.png"]} alt="" /> : <Icon className="symbol" />}
         <img className="leaf" draggable="false" src={door(n)} alt="" />
         {!available(n) && (
           <span className="lockedDate">

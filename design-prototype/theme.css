@@ -375,7 +375,7 @@ h2,
   border-radius: calc(var(--c) * 0.16);
   isolation: isolate;
 }
-.tile img {
+.tile img:not(.symbol) {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -410,6 +410,9 @@ h2,
   transform: translate(-50%, -50%);
   width: calc(var(--c) * 0.34);
   height: calc(var(--c) * 0.34);
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
   color: white;
   filter: drop-shadow(0 0 6px #ffffffcc);
 }

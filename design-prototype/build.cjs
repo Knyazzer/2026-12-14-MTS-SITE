@@ -25,6 +25,7 @@ for (const key of fs.readdirSync("assets", { recursive: true })) {
       woff2: "font/woff2",
       webp: "image/webp",
       jpg: "image/jpeg",
+      png: "image/png",
       mp3: "audio/mpeg",
       wav: "audio/wav",
       svg: "image/svg+xml",
