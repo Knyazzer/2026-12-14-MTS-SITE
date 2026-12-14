@@ -35,6 +35,7 @@ export const questions = [
     "Высыпаюсь",
   ],
 ];
+export const quizNoteTitles = ["Твоя суперсила:", "Пожелание на\u00a02027\u00a0год:"];
 export const quizResults = [
   {
     name: "Главный волшебник",

@@ -1382,7 +1382,7 @@ dialog::-webkit-scrollbar {
   display: grid;
   grid-template-columns: var(--quiz-columns);
   gap: 16px var(--quiz-column-gap);
-  line-height: 1.45;
+  font: 400 16px/1.45 Text, Arial, sans-serif;
 }
 .portrait {
   aspect-ratio: 270/361;
@@ -1390,7 +1390,7 @@ dialog::-webkit-scrollbar {
   align-self: start;
   object-fit: cover;
   border-radius: 21px;
-  box-shadow: 0 14px 30px #503cb433;
+  box-shadow: 0 10px 24px #24204b19;
   animation: pop 0.55s both;
 }
 .content .quizResult h3,
@@ -1406,20 +1406,16 @@ dialog::-webkit-scrollbar {
   gap: var(--quiz-column-gap);
 }
 .quizResultNote {
-  padding: 10px 12px;
-  border: 1px solid #e8e2fa;
-  border-radius: 14px;
-  background: #f5f2ff;
-  font-size: 14px;
+  padding: 14px;
+  border: 1px solid var(--stroke);
+  border-radius: 16px;
+  background: var(--soft);
 }
 .quizResultNote strong {
   display: block;
-  margin-bottom: 4px;
-  color: #41377e;
-}
-.quizResultNote + .quizResultNote {
-  border-color: #e1e6fa;
-  background: #f1f5ff;
+  margin-bottom: 6px;
+  color: var(--text-secondary);
+  font-weight: 500;
 }
 .resultBtns {
   display: flex;
@@ -1429,12 +1425,11 @@ dialog::-webkit-scrollbar {
 .resultBtns .button {
   flex: auto;
 }
-.quizResult + .resultBtns {
+.quizResultActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
   justify-content: center;
-}
-.quizResult + .resultBtns .button {
-  flex: 0 1 auto;
-  max-width: 100%;
 }
 .success > svg {
   width: 56px;
@@ -2128,7 +2123,7 @@ dialog .toast {
     gap: 8px;
   }
   .quizResultNote {
-    padding-inline: 9px;
+    padding: 12px 10px;
   }
   .portrait {
     width: min(68%, 240px);
@@ -2144,8 +2139,8 @@ dialog .toast {
   .resultBtns .button:last-child {
     flex-basis: 100%;
   }
-  .quizResult + .resultBtns .button:last-child {
-    flex-basis: auto;
+  .quizResultActions .button {
+    padding-inline: 10px;
   }
   .snow:not(.entry) .banner {
     gap: 6px;

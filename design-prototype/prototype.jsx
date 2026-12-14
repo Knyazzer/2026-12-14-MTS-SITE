@@ -29,7 +29,6 @@ import {
   ChevronDown,
   X,
   Download,
-  Share2,
   Heart,
   UserRound,
   RefreshCw,
@@ -51,6 +50,7 @@ import {
   days,
   sample,
   questions,
+  quizNoteTitles,
   quizResults,
   forecasts,
   fm,
@@ -1863,6 +1863,13 @@ function Quiz() {
   if (step === 6) {
     const i = s.quiz;
     const result = quizResults[i];
+    async function saveResult() {
+      try {
+        save(await picture(1, { i }), "Персонаж.png");
+      } catch {
+        notify("Не удалось сохранить открытку. Попробуй еще раз.");
+      }
+    }
     return (
       <div className="stack">
         <div className="quizResult">
@@ -1874,21 +1881,19 @@ function Quiz() {
           </div>
           <div className="quizResultDetails">
             <p className="quizResultNote">
-              <strong>Твоя суперсила:</strong> {result.superpower}
+              <strong>{quizNoteTitles[0]}</strong>
+              {result.superpower}
             </p>
             <p className="quizResultNote">
-              <strong>Пожелание на&nbsp;2027&nbsp;год:</strong> {result.wish}
+              <strong>{quizNoteTitles[1]}</strong>
+              {result.wish}
             </p>
           </div>
         </div>
-        <div className="resultBtns">
-          <Btn onClick={async () => save(await picture(1, { i }), "Персонаж.png")}>
+        <div className="quizResultActions">
+          <Btn onClick={saveResult}>
             <Download />
             Сохранить
-          </Btn>
-          <Btn soft onClick={async () => share(await picture(1, { i }), "Персонаж.png", notify)}>
-            <Share2 />
-            Поделиться
           </Btn>
           {!after && (
             <Btn

@@ -1,4 +1,4 @@
-import { quizResults, backgrounds, captions, bands, fm } from "./content";
+import { quizNoteTitles, quizResults, backgrounds, captions, bands, fm } from "./content";
 let current;
 export function stopSound() {
   const old = current;
@@ -31,10 +31,13 @@ export async function sound(url, loop = false, ended = () => {}) {
   }
 }
 export function save(url, name) {
-  let link = document.createElement("a");
+  const link = document.createElement("a");
   link.download = name;
   link.href = url;
+  link.hidden = true;
+  document.body.append(link);
   link.click();
+  link.remove();
 }
 export async function share(url, name, notify) {
   try {
@@ -56,10 +59,108 @@ async function image(src) {
   await im.decode();
   return im;
 }
+async function quizPostcard(result) {
+  const [portrait, logo] = await Promise.all([
+    image(ART[result.image]),
+    image(ART["img/kv/mts-logo.webp"]),
+    document.fonts.load('400 28px Text', result.description),
+    document.fonts.load('400 48px Wide', result.name),
+  ]);
+  const canvas = document.createElement("canvas");
+  canvas.width = 1080;
+  const g = canvas.getContext("2d");
+  const ink = "#1d2023", secondary = "#626c77";
+  const panelX = 48, panelY = 154, panelWidth = 984, padding = 36;
+  const left = panelX + padding, top = panelY + padding, contentWidth = panelWidth - 2 * padding;
+  const portraitWidth = 360;
+  const portraitHeight = Math.round(portraitWidth * portrait.naturalHeight / portrait.naturalWidth);
+  const textWidth = contentWidth - portraitWidth - padding;
+  const textX = left + portraitWidth + padding;
+  const titleFont = "400 48px Wide";
+  const bodyFont = "400 28px Text";
+  const noteFont = "400 27px Text";
+
+  function linesFor(text, width, font) {
+    g.font = font;
+    const lines = [];
+    let line = "";
+    for (const word of text.split(" ")) {
+      const next = line ? line + " " + word : word;
+      if (line && g.measureText(next).width > width) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = next;
+      }
+    }
+    lines.push(line);
+    return lines;
+  }
+
+  function drawLines(lines, x, y, lineHeight, font, color = ink) {
+    g.font = font;
+    g.fillStyle = color;
+    lines.forEach((line, index) => g.fillText(line, x, y + index * lineHeight));
+  }
+
+  function roundedBox(x, y, width, height, radius, color) {
+    g.beginPath();
+    g.roundRect(x, y, width, height, radius);
+    g.fillStyle = color;
+    g.fill();
+  }
+
+  const titleLines = linesFor(result.name, textWidth, titleFont);
+  const descriptionLines = linesFor(result.description, textWidth, bodyFont);
+  const titleY = top + 44;
+  const descriptionY = titleY + titleLines.length * 52 + 20;
+  const imageRowHeight = Math.max(portraitHeight, descriptionY - top + descriptionLines.length * 39);
+  const noteGap = 20, notePadding = 24;
+  const noteWidth = (contentWidth - noteGap) / 2;
+  const noteLines = [result.superpower, result.wish].map((text) =>
+    linesFor(text, noteWidth - 2 * notePadding, noteFont),
+  );
+  const noteHeight = 2 * notePadding + 40 + Math.max(...noteLines.map((lines) => lines.length)) * 37;
+  const notesY = top + imageRowHeight + 28;
+  const panelBottom = notesY + noteHeight + padding;
+  canvas.height = panelBottom + 48;
+
+  const background = g.createLinearGradient(0, 0, canvas.width, canvas.height);
+  background.addColorStop(0, "#e7dcfa");
+  background.addColorStop(1, "#dce7fa");
+  g.fillStyle = background;
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.textBaseline = "top";
+  drawLines(["НОВОГОДНЯЯ РАСПАКОВКА"], left, 65, 38, "400 32px Wide");
+  g.drawImage(logo, canvas.width - 128, 40, 80, 80);
+
+  roundedBox(panelX, panelY, panelWidth, panelBottom - panelY, 40, "#fff");
+  const portraitY = top + (imageRowHeight - portraitHeight) / 2;
+  g.save();
+  g.beginPath();
+  g.roundRect(left, portraitY, portraitWidth, portraitHeight, 24);
+  g.clip();
+  g.drawImage(portrait, left, portraitY, portraitWidth, portraitHeight);
+  g.restore();
+  drawLines(["Твой новогодний персонаж"], textX, top, 32, "400 24px Text", secondary);
+  drawLines(titleLines, textX, titleY, 52, titleFont);
+  drawLines(descriptionLines, textX, descriptionY, 39, bodyFont);
+
+  noteLines.forEach((lines, index) => {
+    const x = left + index * (noteWidth + noteGap);
+    roundedBox(x, notesY, noteWidth, noteHeight, 24, "#f2f3f7");
+    g.strokeStyle = "#bcc3d080";
+    g.lineWidth = 1;
+    g.stroke();
+    drawLines([quizNoteTitles[index]], x + notePadding, notesY + notePadding, 32, "400 24px Text", secondary);
+    drawLines(lines, x + notePadding, notesY + notePadding + 40, 37, noteFont);
+  });
+  return canvas.toDataURL("image/png");
+}
 export async function picture(day, o) {
-  const result = day === 1 ? quizResults[o.i] : null;
+  if (day === 1) return quizPostcard(quizResults[o.i]);
   const w = day === 6 ? 900 : 1080,
-    h = day === 6 ? 1200 : result ? 1700 : 1350,
+    h = day === 6 ? 1200 : 1350,
     c = document.createElement("canvas");
   c.width = w;
   c.height = h;
@@ -101,26 +202,18 @@ export async function picture(day, o) {
     g.shadowBlur = 14;
     wrap(captions[o.tx].toUpperCase(), 44, 1010, 812, 48);
   } else {
-    if (result) {
-      g.drawImage(await image(ART[result.image]), 240, 160, 600, 802);
-    } else {
-      g.fillStyle = "#283fcf";
-      g.beginPath();
-      g.roundRect(65, 298, 950, 470, 40);
-      g.fill();
-      wrap(fm[o.i] + " FM", 115, 410, 850, 102);
-      wrap("НА ЧАСТОТЕ BRAIN", 115, 578, 850, 46);
-    }
+    g.fillStyle = "#283fcf";
+    g.beginPath();
+    g.roundRect(65, 298, 950, 470, 40);
+    g.fill();
+    wrap(fm[o.i] + " FM", 115, 410, 850, 102);
+    wrap("НА ЧАСТОТЕ BRAIN", 115, 578, 850, 46);
     g.fillStyle = "#fff";
     g.beginPath();
     g.roundRect(48, 924, 984, h - 980, 38);
     g.fill();
-    const y = wrap((result?.name ?? bands[o.i]).toUpperCase(), 94, 976, 900, 49, "#212347");
-    const bottom = wrap(result?.description ?? o.text, 94, y + 24, 880, 34, "#1d2023", false);
-    if (result) {
-      const wishStart = wrap("Твоя суперсила: " + result.superpower, 94, bottom + 20, 880, 32, "#1d2023", false);
-      wrap("Пожелание на\u00a02027\u00a0год: " + result.wish, 94, wishStart + 20, 880, 32, "#1d2023", false);
-    }
+    const y = wrap(bands[o.i].toUpperCase(), 94, 976, 900, 49, "#212347");
+    wrap(o.text, 94, y + 24, 880, 34, "#1d2023", false);
   }
   return c.toDataURL(day === 6 ? "image/jpeg" : "image/png", 0.93);
 }
