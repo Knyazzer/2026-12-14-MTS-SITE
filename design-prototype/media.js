@@ -135,10 +135,12 @@ async function quizPostcard(result) {
   roundedBox(panelX, panelY, panelWidth, panelBottom - panelY, 40);
   g.fillStyle = "#fff";
   g.fill();
+  const portraitY = top + (imageRowHeight - portraitHeight) / 2;
   g.save();
-  roundedBox(left, top, portraitWidth, portraitHeight, 24);
+  g.beginPath();
+  g.roundRect(left, portraitY, portraitWidth, portraitHeight, 24);
   g.clip();
-  g.drawImage(portrait, left, top, portraitWidth, portraitHeight);
+  g.drawImage(portrait, left, portraitY, portraitWidth, portraitHeight);
   g.restore();
   drawLines(["Твой новогодний персонаж"], textX, top, 32, "400 24px Text", secondary);
   drawLines(titleLines, textX, titleY, 52, titleFont);
@@ -147,10 +149,11 @@ async function quizPostcard(result) {
   noteLines.forEach((lines, index) => {
     const x = left + index * (noteWidth + noteGap);
     roundedBox(x, notesY, noteWidth, noteHeight, 24);
-    g.fillStyle = "#e0002d";
-    g.fill();
-    drawLines([quizNoteTitles[index]], x + notePadding, notesY + notePadding, 32, "400 24px Text", "#fff");
-    drawLines(lines, x + notePadding, notesY + notePadding + 40, 37, noteFont, "#fff");
+    g.strokeStyle = "#ff0032";
+    g.lineWidth = 2;
+    g.stroke();
+    drawLines([quizNoteTitles[index]], x + notePadding, notesY + notePadding, 32, "400 24px Text");
+    drawLines(lines, x + notePadding, notesY + notePadding + 40, 37, noteFont);
   });
   return canvas.toDataURL("image/png");
 }
