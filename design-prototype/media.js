@@ -48,9 +48,8 @@ export async function share(url, name, notify) {
     if (e.name === "AbortError") return;
   }
   save(url, name);
-  notify("Файл можно переслать коллегам после скачивания");
+  notify("Файл можно переслать коллегам после\u00a0скачивания");
 }
-export const profileArt = [100, 402, 998, 695];
 async function image(src) {
   const im = new Image();
   im.src = src;
@@ -59,9 +58,8 @@ async function image(src) {
 }
 export async function picture(day, o) {
   const result = day === 1 ? quizResults[o.i] : null;
-  const extendedResult = Boolean(result?.superpower || result?.wish);
   const w = day === 6 ? 900 : 1080,
-    h = day === 6 ? 1200 : extendedResult ? 1700 : 1350,
+    h = day === 6 ? 1200 : result ? 1700 : 1350,
     c = document.createElement("canvas");
   c.width = w;
   c.height = h;
@@ -103,10 +101,8 @@ export async function picture(day, o) {
     g.shadowBlur = 14;
     wrap(captions[o.tx].toUpperCase(), 44, 1010, 812, 48);
   } else {
-    if (result?.image) {
+    if (result) {
       g.drawImage(await image(ART[result.image]), 240, 160, 600, 802);
-    } else if (result) {
-      g.drawImage(await image(ART["characters.jpg"]), profileArt[o.i], 169, 270, 361, 240, 160, 600, 802);
     } else {
       g.fillStyle = "#283fcf";
       g.beginPath();
@@ -120,12 +116,10 @@ export async function picture(day, o) {
     g.roundRect(48, 924, 984, h - 980, 38);
     g.fill();
     const y = wrap((result?.name ?? bands[o.i]).toUpperCase(), 94, 976, 900, 49, "#212347");
-    let bottom = wrap(result?.description ?? o.text, 94, y + 24, 880, 34, "#1d2023", false);
-    if (result?.superpower) {
-      bottom = wrap("Твоя суперсила: " + result.superpower, 94, bottom + 20, 880, 32, "#1d2023", false);
-    }
-    if (result?.wish) {
-      wrap("Пожелание на\u00a02027 год: " + result.wish, 94, bottom + 20, 880, 32, "#1d2023", false);
+    const bottom = wrap(result?.description ?? o.text, 94, y + 24, 880, 34, "#1d2023", false);
+    if (result) {
+      const wishStart = wrap("Твоя суперсила: " + result.superpower, 94, bottom + 20, 880, 32, "#1d2023", false);
+      wrap("Пожелание на\u00a02027\u00a0год: " + result.wish, 94, wishStart + 20, 880, 32, "#1d2023", false);
     }
   }
   return c.toDataURL(day === 6 ? "image/jpeg" : "image/png", 0.93);

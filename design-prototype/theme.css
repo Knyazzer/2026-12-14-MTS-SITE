@@ -1313,7 +1313,7 @@ dialog::-webkit-scrollbar {
   aspect-ratio: 270/361;
   width: 100%;
   align-self: start;
-  background-size: 474.074% auto;
+  object-fit: cover;
   border-radius: 21px;
   box-shadow: 0 14px 30px #503cb433;
   animation: pop 0.55s both;

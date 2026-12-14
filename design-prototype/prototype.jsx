@@ -62,7 +62,7 @@ import {
   captions,
   messages,
 } from "./content";
-import { sound, stopSound, save, share, picture, profileArt } from "./media";
+import { sound, stopSound, save, share, picture } from "./media";
 import { mix, source } from "./jingle";
 import { allowedEmail, linked, publicPreview, usePortal, RequestForm, event as trackEvent } from "./editor/participant";
 import { AudioMap, TraditionForm, MapEditor, regions as zones, regionOf } from "./audioMap";
@@ -1863,33 +1863,17 @@ function Quiz() {
     return (
       <div className="stack">
         <div className="quizResult">
-          <div
-            className="portrait"
-            role="img"
-            aria-label={result.name}
-            style={
-              result.image
-                ? { backgroundImage: "url(" + ART[result.image] + ")", backgroundSize: "cover" }
-                : {
-                    backgroundImage: "url(" + ART["characters.jpg"] + ")",
-                    backgroundPosition: (profileArt[i] / 1010) * 100 + "% " + (169 / 359) * 100 + "%",
-                  }
-            }
-          />
+          <img className="portrait" src={ART[result.image]} alt={result.name} />
           <div>
             <p className="muted">Твой новогодний персонаж</p>
             <h3>{result.name}</h3>
             <p>{result.description}</p>
-            {result.superpower && (
-              <p className="quizResultNote">
-                <strong>Твоя суперсила:</strong> {result.superpower}
-              </p>
-            )}
-            {result.wish && (
-              <p className="quizResultNote">
-                <strong>Пожелание на&nbsp;2027 год:</strong> {result.wish}
-              </p>
-            )}
+            <p className="quizResultNote">
+              <strong>Твоя суперсила:</strong> {result.superpower}
+            </p>
+            <p className="quizResultNote">
+              <strong>Пожелание на&nbsp;2027&nbsp;год:</strong> {result.wish}
+            </p>
           </div>
         </div>
         <div className="resultBtns">
@@ -1919,7 +1903,7 @@ function Quiz() {
   return (
     <div className="stack">
       <div className="spread">
-        <b>Вопрос {step + 1} из 5</b>
+        <b>Вопрос {step + 1} из&nbsp;5</b>
         {step ? (
           <button className="link" disabled={busy} onClick={() => show(step - 1)}>
             Назад

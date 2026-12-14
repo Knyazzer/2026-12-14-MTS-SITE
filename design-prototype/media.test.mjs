@@ -6,6 +6,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { radioStream, comdi } from "./media-config.mjs";
 import { defaults } from "./editor/shared.mjs";
+import { days, questions, quizResults } from "./content.js";
+
+test("Тексты первого окошка набраны без буквы ё и висящих предлогов", () => {
+  const copy = [
+    ...days[1],
+    ...questions.flat(),
+    ...quizResults.flatMap(({ name, description, superpower, wish }) => [name, description, superpower, wish]),
+  ];
+  const breakAfterShortWord =
+    /(?<![\p{L}-])(?:а|в|во|для|до|за|и|из|к|на|не|но|о|об|обо|от|по|под|при|с|со|среди|у|благодаря)[ \t]/iu;
+  for (const text of copy) {
+    assert.doesNotMatch(text.normalize("NFC"), /[\u0401\u0451]/u, text);
+    assert.doesNotMatch(text, breakAfterShortWord, text);
+  }
+});
 
 test("Оба макета содержат эфир и все 50 записей без локальных настроек", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "radio-media-"));
@@ -28,6 +43,10 @@ test("Оба макета содержат эфир и все 50 записей 
     assert.ok(site.includes("data-" + name) && site.includes(id), name);
   }
   const embedded = JSON.parse(site.split("const ART=")[1].split(",CITIES=")[0]);
+  assert.equal(new Set(quizResults.map(({ image }) => image)).size, 4);
+  for (const { image } of quizResults) {
+    assert.match(embedded[image], /^data:image\/jpeg;base64,/, image);
+  }
   const names = (prefix, n, start = 1) =>
     Array.from({ length: n }, (_, i) => prefix + (i + start) + ".mp3");
   const expected = [
