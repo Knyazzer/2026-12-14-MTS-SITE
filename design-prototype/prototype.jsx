@@ -52,8 +52,7 @@ import {
   days,
   sample,
   questions,
-  names,
-  summaries,
+  quizResults,
   forecasts,
   fm,
   bands,
@@ -345,7 +344,7 @@ function App() {
     } catch {
       patch({ job: "Ошибка" });
       setJobError(false);
-      notify("Не удалось создать открытку. Попробуй ещё раз");
+      notify("Не удалось создать открытку. Попробуй еще раз");
     }
   };
   const modal = screen || (!s.user ? "login" : null);
@@ -499,7 +498,7 @@ function HomePage() {
         </button>
         <span className="date">
           <i />
-          {live ? "В эфире" : after ? "Эфир завершён" : config.header}
+          {live ? "В эфире" : after ? "Эфир завершен" : config.header}
         </span>
         {!publicPreview && <div className="account">
           <button onClick={() => go("profile")} aria-label="Мой профиль">
@@ -557,12 +556,6 @@ function HomePage() {
               <Btn soft onClick={() => go("traditions")}>
                 <Gift />
                 Поделиться традицией
-              </Btn>
-            )}
-            {linked && !after && (
-              <Btn soft onClick={() => go("greetings")}>
-                <Send />
-                Передать привет
               </Btn>
             )}
             {config.chat && <Chat />}
@@ -893,6 +886,7 @@ function Chat({ large = false }) {
   const input = s.chatDraft,
     type = (chatDraft) => patch({ chatDraft }),
     paused = !!s.blocked || ["pause", "block"].includes(s.chatMode);
+  const chatStatus = offline ? "Нет связи" : locked ? "Откроется 23 декабря" : after ? "Только чтение" : null;
   const bottom = () => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
     badge(0);
@@ -907,7 +901,7 @@ function Chat({ large = false }) {
     let text = input.trim();
     if ((!id && !text) || paused) return;
     if (linked) {
-      if (offline) return notify("Нет связи. Текст сохранён");
+      if (offline) return notify("Нет связи. Текст сохранен");
       type("");
       portal.submit("chat", { text }).catch((e) => {
         patch((old) => ({ chatDraft: old.chatDraft || text }));
@@ -981,15 +975,7 @@ function Chat({ large = false }) {
         <div className="chatTitle">
           <div className="grow">
             <strong>Чат эфира</strong>
-            <span className={offline ? "off" : ""}>
-              {offline
-                ? "Нет связи"
-                : locked
-                  ? "Откроется 23 декабря"
-                  : after
-                    ? "Только чтение"
-                    : "1 248 на сайте"}
-            </span>
+            {chatStatus && <span className={offline ? "off" : ""}>{chatStatus}</span>}
           </div>
           <button aria-label="Развернуть чат" onClick={() => go("chat")}>
             <Expand />
@@ -1183,8 +1169,8 @@ function Modal({ id }) {
             </div>
           ) : after && [1, 3, 5, 6].includes(id) && !s.done.includes(id) ? (
             <div className="stack">
-              <h3>Приём завершён</h3>
-              <p>Эфир закончился. Сохранённые результаты доступны в профиле.</p>
+              <h3>Прием завершен</h3>
+              <p>Эфир закончился. Сохраненные результаты доступны в профиле.</p>
               <Btn onClick={home}>К календарю</Btn>
             </div>
           ) : (
@@ -1198,10 +1184,10 @@ function Modal({ id }) {
         </div>
       )}
       {confirm && (
-        <div className="confirm" role="alertdialog" aria-label="Несохранённые изменения">
+        <div className="confirm" role="alertdialog" aria-label="Несохраненные изменения">
           <div className="stack">
             <h3>Закрыть без сохранения?</h3>
-            <p>Введённый текст потеряется.</p>
+            <p>Введенный текст потеряется.</p>
             <Btn autoFocus onClick={() => ask(false)}>
               Продолжить
             </Btn>
@@ -1336,7 +1322,7 @@ function Info({ id }) {
     return (
       <div className="stack">
         {[
-          ["Войди по рабочей почте", "Код придёт на почту, пароль не нужен"],
+          ["Войди по рабочей почте", "Код придет на почту, пароль не нужен"],
           ["Открывай окошко каждый день", "7 дней до эфира, в каждом новое задание на пару минут"],
           [
             "Слушай эфир и пиши в чат",
@@ -1376,7 +1362,7 @@ function Info({ id }) {
         ) : (
           <Btn onClick={() => show(true)} disabled={after}>
             <Phone />
-            {after ? "Эфир завершён" : "Позвонить в студию"}
+            {after ? "Эфир завершен" : "Позвонить в студию"}
           </Btn>
         )}
         {linked && !after && (
@@ -1431,7 +1417,7 @@ function Info({ id }) {
           : "Поля форм и фотографии обрабатываются в памяти этой страницы и очищаются при перезагрузке."}
       </p>
       <div className="box">
-        Здесь откроется утверждённый документ МТС. В макете юридическое согласие не оформляется.
+        Здесь откроется утвержденный документ МТС. В макете юридическое согласие не оформляется.
       </div>
       <Btn onClick={leave}>Вернуться</Btn>
     </div>
@@ -1648,12 +1634,12 @@ function Login() {
       document.querySelector("dialog").scrollTop = 0;
       return;
     }
-    if (code !== "123456") return error("Код не подошёл. Введи 123456");
+    if (code !== "123456") return error("Код не подошел. Введи 123456");
     loginStep = null;
     identify({ ...data, company: data.company === companies.at(-1) ? data.other : data.company });
     home();
     toTop();
-    setTimeout(() => notify("Готово, ты вошёл в демоверсию"), 140);
+    setTimeout(() => notify("Готово, ты вошел в демоверсию"), 140);
   }
   return (
     <form className="stack loginForm" onSubmit={next} autoComplete="off">
@@ -1816,7 +1802,7 @@ function Profile() {
       ) : (
         s.done.map((n) => (
           <button className="listBtn" key={n} onClick={() => visit(n)}>
-            {n}. {n === 1 ? names[s.quiz] : days[n][1]}
+            {n}. {n === 1 ? quizResults[s.quiz].name : days[n][1]}
             <ChevronRight />
           </button>
         ))
@@ -1870,25 +1856,40 @@ function Quiz() {
         <Btn onClick={() => show(0)}>Узнать, кто я</Btn>
       </div>
     );
-  if (step === 5) return <Loader text="Узнаём твоего персонажа…" />;
+  if (step === 5) return <Loader text="Узнаем твоего персонажа…" />;
   if (step === 6) {
-    let i = s.quiz;
+    const i = s.quiz;
+    const result = quizResults[i];
     return (
       <div className="stack">
         <div className="quizResult">
           <div
             className="portrait"
             role="img"
-            aria-label={names[i]}
-            style={{
-              backgroundImage: "url(" + ART["characters.jpg"] + ")",
-              backgroundPosition: (profileArt[i] / 1010) * 100 + "% " + (169 / 359) * 100 + "%",
-            }}
+            aria-label={result.name}
+            style={
+              result.image
+                ? { backgroundImage: "url(" + ART[result.image] + ")", backgroundSize: "cover" }
+                : {
+                    backgroundImage: "url(" + ART["characters.jpg"] + ")",
+                    backgroundPosition: (profileArt[i] / 1010) * 100 + "% " + (169 / 359) * 100 + "%",
+                  }
+            }
           />
           <div>
             <p className="muted">Твой новогодний персонаж</p>
-            <h3>{names[i]}</h3>
-            <p>{summaries[i]}</p>
+            <h3>{result.name}</h3>
+            <p>{result.description}</p>
+            {result.superpower && (
+              <p className="quizResultNote">
+                <strong>Твоя суперсила:</strong> {result.superpower}
+              </p>
+            )}
+            {result.wish && (
+              <p className="quizResultNote">
+                <strong>Пожелание на&nbsp;2027 год:</strong> {result.wish}
+              </p>
+            )}
           </div>
         </div>
         <div className="resultBtns">
@@ -1908,7 +1909,7 @@ function Quiz() {
                 show(0);
               }}
             >
-              Пройти ещё раз
+              Пройти еще раз
             </Btn>
           )}
         </div>
@@ -1970,10 +1971,10 @@ function Songs() {
     return (
       <Success
         title="Твой трек в игре!"
-        text="Спасибо, что создаёшь музыкальное настроение праздника. Подключайся 23 декабря — возможно, прозвучит именно твоя песня."
+        text="Спасибо, что создаешь музыкальное настроение праздника. Подключайся 23 декабря — возможно, прозвучит именно твоя песня."
       >
         <Btn soft onClick={() => show(false)}>
-          {s.songs.length < 3 ? "Предложить ещё" : "Твои песни"}
+          {s.songs.length < 3 ? "Предложить еще" : "Твои песни"}
         </Btn>
       </Success>
     );
@@ -2009,7 +2010,7 @@ function Songs() {
           <Btn type="submit">Предложить песню</Btn>
         </form>
       ) : (
-        <div className="box">{after ? "Приём завершён" : "Ты отправил три песни"}</div>
+        <div className="box">{after ? "Прием завершен" : "Ты отправил три песни"}</div>
       )}
       {!!s.songs.length && (
         <>
@@ -2132,7 +2133,7 @@ function Stories() {
   async function submit(e) {
     e.preventDefault();
     if (!cat) return error("Выбери категорию");
-    if (text.trim().length < 20) return error("Добавь ещё " + (20 - text.trim().length) + " зн.");
+    if (text.trim().length < 20) return error("Добавь еще " + (20 - text.trim().length) + " зн.");
     let all = s.stories.slice();
     if (editing >= 0) all[editing] = { text, cat };
     else all.unshift({ text, cat });
@@ -2200,7 +2201,7 @@ function Stories() {
           )}
         </form>
       ) : (
-        <p>{after ? "Сбор историй завершён" : "Ты уже отправил три истории."}</p>
+        <p>{after ? "Сбор историй завершен" : "Ты уже отправил три истории."}</p>
       )}
       {!!s.stories.length && (
         <>
@@ -2328,7 +2329,7 @@ function Jingle() {
       if (report) trackEvent("jingle", picks);
       complete(5, { mix: picks });
     } catch {
-      if (mounted.current) notify("Не удалось собрать джингл. Попробуй ещё раз");
+      if (mounted.current) notify("Не удалось собрать джингл. Попробуй еще раз");
     } finally {
       if (mounted.current) lock(false);
     }
@@ -2497,7 +2498,7 @@ function Cards() {
             agree(false);
           }}
         >
-          {s.cards.length < 5 ? "Сделать ещё" : "Мои открытки"}
+          {s.cards.length < 5 ? "Сделать еще" : "Мои открытки"}
         </Btn>
       </div>
     );
@@ -2592,7 +2593,7 @@ function Cards() {
           <small>
             {linked
               ? "Демо без ИИ. Готовая открытка сохранится в локальном кабинете. Используй демофото."
-              : "Демо без ИИ. Снимок остаётся на устройстве до перезагрузки."}
+              : "Демо без ИИ. Снимок остается на устройстве до перезагрузки."}
           </small>
           <ErrorText text={err} />
           <Btn disabled={!photo || !yes} onClick={() => make()}>
@@ -2620,7 +2621,7 @@ function Round({ id }) {
     all = s.guesses[id] || [];
   async function answer(e) {
     e.preventDefault();
-    if (offline) return error("Нет связи. Ответ не принят. Текст сохранён в форме.");
+    if (offline) return error("Нет связи. Ответ не принят. Текст сохранен в форме.");
     if (!word.trim()) return error("Напиши ответ");
     if (all.some((w) => norm(w.text) === norm(word))) return error("Такой ответ уже принят");
     if (linked) {
@@ -2637,7 +2638,7 @@ function Round({ id }) {
   return (
     <div className="stack">
       {closed(id) || all.length >= 3 ? (
-        <p>{closed(id) ? "Приём ответов завершён" : "Три ответа приняты"}</p>
+        <p>{closed(id) ? "Прием ответов завершен" : "Три ответа приняты"}</p>
       ) : (
         <form className="stack" onSubmit={answer}>
           <Line title="Твой ответ">

@@ -4,7 +4,7 @@ cd -- "${0:A:h}"
 base="http://127.0.0.1:48207"
 print -r -- "Редакция   $base/admin"
 print -r -- "Участник   $base/"
-if /usr/bin/curl -fsS --noproxy '*' --max-time 1 "$base/admin/api/session" 2>/dev/null | /usr/bin/grep -q '"setup":'; then
+if /usr/bin/curl -fsS --noproxy '*' --max-time 1 "$base/healthz" >/dev/null 2>&1; then
   print -r -- "Кабинет уже запущен."
   /usr/bin/open "$base/admin"
   exit 0
@@ -16,7 +16,7 @@ for runtime in "$HOME"/.nvm/versions/node/v24*/bin/node(N) /opt/homebrew/bin/nod
     export PORT=48207
     (
       for attempt in {1..30}; do
-        if /usr/bin/curl -fsS --noproxy '*' --max-time 1 "$base/admin/api/session" 2>/dev/null | /usr/bin/grep -q '"setup":'; then
+        if /usr/bin/curl -fsS --noproxy '*' --max-time 1 "$base/healthz" >/dev/null 2>&1; then
           /usr/bin/open "$base/admin"
           break
         fi

@@ -1,4 +1,4 @@
-import { names, summaries, backgrounds, captions, bands, fm } from "./content";
+import { quizResults, backgrounds, captions, bands, fm } from "./content";
 let current;
 export function stopSound() {
   const old = current;
@@ -58,8 +58,10 @@ async function image(src) {
   return im;
 }
 export async function picture(day, o) {
+  const result = day === 1 ? quizResults[o.i] : null;
+  const extendedResult = Boolean(result?.superpower || result?.wish);
   const w = day === 6 ? 900 : 1080,
-    h = day === 6 ? 1200 : 1350,
+    h = day === 6 ? 1200 : extendedResult ? 1700 : 1350,
     c = document.createElement("canvas");
   c.width = w;
   c.height = h;
@@ -101,7 +103,9 @@ export async function picture(day, o) {
     g.shadowBlur = 14;
     wrap(captions[o.tx].toUpperCase(), 44, 1010, 812, 48);
   } else {
-    if (day === 1) {
+    if (result?.image) {
+      g.drawImage(await image(ART[result.image]), 240, 160, 600, 802);
+    } else if (result) {
       g.drawImage(await image(ART["characters.jpg"]), profileArt[o.i], 169, 270, 361, 240, 160, 600, 802);
     } else {
       g.fillStyle = "#283fcf";
@@ -113,10 +117,16 @@ export async function picture(day, o) {
     }
     g.fillStyle = "#fff";
     g.beginPath();
-    g.roundRect(48, 924, 984, 370, 38);
+    g.roundRect(48, 924, 984, h - 980, 38);
     g.fill();
-    const y = wrap((day === 1 ? names : bands)[o.i].toUpperCase(), 94, 976, 900, 49, "#212347");
-    wrap(day === 1 ? summaries[o.i] : o.text, 94, y + 24, 880, 34, "#1d2023", false);
+    const y = wrap((result?.name ?? bands[o.i]).toUpperCase(), 94, 976, 900, 49, "#212347");
+    let bottom = wrap(result?.description ?? o.text, 94, y + 24, 880, 34, "#1d2023", false);
+    if (result?.superpower) {
+      bottom = wrap("Твоя суперсила: " + result.superpower, 94, bottom + 20, 880, 32, "#1d2023", false);
+    }
+    if (result?.wish) {
+      wrap("Пожелание на\u00a02027 год: " + result.wish, 94, bottom + 20, 880, 32, "#1d2023", false);
+    }
   }
   return c.toDataURL(day === 6 ? "image/jpeg" : "image/png", 0.93);
 }

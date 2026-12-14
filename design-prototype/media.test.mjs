@@ -17,6 +17,9 @@ test("Оба макета содержат эфир и все 50 записей 
   });
   const [site, review] = files.map((name) => readFileSync(name, "utf8"));
   assert.ok(review.includes(site.replaceAll("&", "&amp;").replaceAll('"', "&quot;")));
+  const cityData = site.split(",CITIES=")[1].split(";")[0];
+  assert.doesNotMatch(cityData, /[\u0401\u0451]/u);
+  assert.ok(JSON.parse(cityData).some(([name]) => name === "Орел"));
   assert.equal(defaults.stream, radioStream);
   assert.ok(site.includes("media-src data: blob: " + radioStream));
   assert.ok(site.includes("https://broadcast.comdi.com/widget/static/js/embed-player.js"));

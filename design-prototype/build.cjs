@@ -32,12 +32,13 @@ for (const key of fs.readdirSync("assets", { recursive: true })) {
     if (mime) files[key] = "data:" + mime + ";base64," + fs.readFileSync(name).toString("base64");
   }
 }
+const cityLabel = (label) => label.replaceAll("ё", "е").replaceAll("Ё", "Е");
 const cities = require("russia-cities-data/russia-cities.json")
   .sort((a, b) => b.population - a.population)
   .map((x) => [
-    x.name,
-    x.region?.fullname || x.name,
-    x.region?.district || "Центральный",
+    cityLabel(x.name),
+    cityLabel(x.region?.fullname || x.name),
+    cityLabel(x.region?.district || "Центральный"),
     x.coords.lat,
     x.coords.lon,
   ]);
