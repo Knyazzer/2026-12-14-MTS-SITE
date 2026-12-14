@@ -1,7 +1,7 @@
 {
   "scripts": {
     "build": "node build.cjs && node editor/build.cjs",
-    "test": "node --test editor/server.test.mjs",
+    "test": "node --test editor/server.test.mjs media.test.mjs",
     "start": "node editor/server.mjs"
   },
   "dependencies": {

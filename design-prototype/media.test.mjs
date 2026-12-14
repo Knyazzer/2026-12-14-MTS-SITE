@@ -1,0 +1,47 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { radioStream, comdi } from "./media-config.mjs";
+import { defaults } from "./editor/shared.mjs";
+
+test("Оба макета содержат эфир и все 50 записей без локальных настроек", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "radio-media-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const files = [join(dir, "site.html"), join(dir, "review.html")];
+  execFileSync(process.execPath, ["build.cjs", ...files], {
+    cwd: import.meta.dirname,
+    env: { ...process.env, COMDI_WATCH_KEY: "", COMDI_WIDGET_KEY: "", STUDIO_PHONE: "" },
+  });
+  const [site, review] = files.map((name) => readFileSync(name, "utf8"));
+  assert.ok(review.includes(site.replaceAll("&", "&amp;").replaceAll('"', "&quot;")));
+  assert.equal(defaults.stream, radioStream);
+  assert.ok(site.includes("media-src data: blob: " + radioStream));
+  assert.ok(site.includes("https://broadcast.comdi.com/widget/static/js/embed-player.js"));
+  for (const [name, id] of Object.entries(comdi)) {
+    assert.match(id, /^[a-zA-Z0-9_-]+$/);
+    assert.ok(site.includes("data-" + name) && site.includes(id), name);
+  }
+  const embedded = JSON.parse(site.split("const ART=")[1].split(",CITIES=")[0]);
+  const names = (prefix, n, start = 1) =>
+    Array.from({ length: n }, (_, i) => prefix + (i + start) + ".mp3");
+  const expected = [
+    ...names("snd/m", 9),
+    ...names("snd/e", 7),
+    ...names("snd/v", 8),
+    ...names("map-demo/base", 8, 0),
+    ...names("map-demo/mix", 8, 0),
+    ...[4, 6, 8, 9, 10, 11, 13, 14, 15].map((n) => "map-demo/fx" + n + ".mp3"),
+    "final-demo.wav",
+  ];
+  for (const name of expected) {
+    const source = readFileSync(new URL("./assets/" + name, import.meta.url));
+    const format = name.endsWith(".wav") ? "wav" : "mpeg";
+    assert.ok(
+      source.length > 44 && embedded[name] === "data:audio/" + format + ";base64," + source.toString("base64"),
+      name,
+    );
+  }
+});

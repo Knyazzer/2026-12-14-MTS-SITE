@@ -1,7 +1,6 @@
 import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { RefreshCw, LoaderCircle } from "lucide-react";
-
-const streamURL = "https://m8m128.hostingradio.ru:8074/radiomtsm8m128.mp3";
+import { radioStream } from "./media-config.mjs";
 
 // Each new connection starts at the live edge. Release the old Icecast connection
 // on pause, even if it is still buffering, and ignore events from stale requests.
@@ -48,7 +47,7 @@ export function useRadioStream() {
     setLevel(value);
     if (audio.current) applyLevel(audio.current, value);
   }
-  function start(url = streamURL) {
+  function start(url = radioStream) {
     release();
     const player = new Audio();
     audio.current = player;
@@ -91,6 +90,9 @@ export function useRadioStream() {
 // and a stable mount across React rerenders and changes in player dimensions.
 const watchId = process.env.COMDI_WATCH_KEY;
 const widgetId = process.env.COMDI_WIDGET_KEY;
+// A sandboxed srcdoc gives nested frames an opaque origin and breaks COMDI's API.
+// On the local site, keep the player on the provider's origin, separate from /admin.
+const comdiFrame = `https://broadcast.comdi.com/widget/${watchId}/broadcast?lang=ru&widgetKey=${widgetId}`;
 const comdiDocument = `<!doctype html><html lang="ru"><head>
 <meta charset="utf-8"><meta name="referrer" content="no-referrer">
 <style>html,body,iframe{border:0;margin:0;padding:0;width:100%!important;height:100%!important;display:block;overflow:hidden}body{background:#242045}</style></head>
@@ -128,7 +130,9 @@ function ConnectedPlayer({ isolate }) {
     [status, change] = useState("loading"),
     [attempt, retry] = useState(0);
   useLayoutEffect(() => {
+    if (status !== "loading") return;
     const timer = setTimeout(() => change("error"), 20000);
+    if (isolate) return () => clearTimeout(timer);
     function receive(e) {
       if (!player.current || e.source !== player.current.contentWindow || e.data?.channel !== "mts-comdi")
         return;
@@ -142,7 +146,7 @@ function ConnectedPlayer({ isolate }) {
       clearTimeout(timer);
       window.removeEventListener("message", receive);
     };
-  }, [attempt]);
+  }, [attempt, isolate, status]);
   return (
     <>
       {status !== "error" && (
@@ -154,8 +158,11 @@ function ConnectedPlayer({ isolate }) {
           allowFullScreen
           allow="autoplay; fullscreen; picture-in-picture"
           referrerPolicy="no-referrer"
-          sandbox={isolate ? "allow-scripts allow-presentation" : undefined}
-          srcDoc={comdiDocument}
+          sandbox={isolate ? "allow-scripts allow-same-origin allow-presentation" : undefined}
+          src={isolate ? comdiFrame : undefined}
+          srcDoc={isolate ? undefined : comdiDocument}
+          onLoad={isolate ? () => change("ready") : undefined}
+          onError={() => change("error")}
         />
       )}
       {status === "loading" && (

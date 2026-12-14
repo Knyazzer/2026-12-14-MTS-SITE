@@ -1,7 +1,7 @@
 const fs = require("fs"),
   path = require("path"),
   es = require("esbuild");
-// These are client-side embed IDs. Never put a server API credential here.
+const { radioStream, comdi } = require("./media-config.mjs");
 const widget = fs.existsSync(".env.local")
   ? require("node:util").parseEnv(fs.readFileSync(".env.local", "utf8"))
   : {};
@@ -10,11 +10,13 @@ function embedId(name) {
   if (!/^[a-zA-Z0-9_-]{0,128}$/.test(value)) throw Error("Проверьте " + name);
   return value;
 }
-const watchId = embedId("COMDI_WATCH_KEY");
-const widgetId = embedId("COMDI_WIDGET_KEY");
+const watchOverride = embedId("COMDI_WATCH_KEY");
+const widgetOverride = embedId("COMDI_WIDGET_KEY");
+if (!!watchOverride !== !!widgetOverride) throw Error("Для COMDI нужны оба идентификатора");
+const watchId = watchOverride || comdi.watchKey;
+const widgetId = widgetOverride || comdi.widgetKey;
 const studioPhone = process.env.STUDIO_PHONE || widget.STUDIO_PHONE || "8 800 000 00 00";
 if (!/^[\d+() -]{5,32}$/.test(studioPhone)) throw Error("Проверьте STUDIO_PHONE");
-if (!!watchId !== !!widgetId) throw Error("Для COMDI нужны оба идентификатора");
 const files = {};
 for (const key of fs.readdirSync("assets", { recursive: true })) {
   const name = "assets/" + key;
@@ -62,7 +64,9 @@ const license = ["react", "react-dom", "lucide-react", "russia-cities-data"]
   .map((n) => n + "\n" + fs.readFileSync("node_modules/" + n + "/LICENSE", "utf8"))
   .join("\n");
 const page =
-  '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><meta name="theme-color" content="#c5bdf4"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: blob:; media-src data: blob: https://m8m128.hostingradio.ru:8074/radiomtsm8m128.mp3; connect-src data: blob:; style-src \'unsafe-inline\'; font-src data:; script-src \'unsafe-inline\' https://broadcast.comdi.com/widget/static/js/embed-player.js; frame-src \'self\' https://broadcast.comdi.com; form-action \'none\'"><title>Новогодняя распаковка — дизайн-прототип МТС</title><link rel="icon" href="' +
+  '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><meta name="theme-color" content="#c5bdf4"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: blob:; media-src data: blob: ' +
+  radioStream +
+  '; connect-src data: blob:; style-src \'unsafe-inline\'; font-src data:; script-src \'unsafe-inline\' https://broadcast.comdi.com/widget/static/js/embed-player.js; frame-src \'self\' https://broadcast.comdi.com; form-action \'none\'"><title>Новогодняя распаковка — дизайн-прототип МТС</title><link rel="icon" href="' +
   files["img/kv/mts-logo.webp"] +
   '"><style>' +
   css +

@@ -1,3 +1,5 @@
+import { radioStream } from "../media-config.mjs";
+
 export const regions = [
   "Дальний Восток",
   "Северо-Запад",
@@ -38,7 +40,7 @@ export const defaults = {
   preview: true,
   title: "Новогодний радиоэфир",
   subtitle: "Итоги года и приветы коллег",
-  stream: "https://m8m128.hostingradio.ru:8074/radiomtsm8m128.mp3",
+  stream: radioStream,
   video: "",
   visibility: "always",
   ending: "",
