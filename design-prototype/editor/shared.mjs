@@ -1,0 +1,100 @@
+export const regions = [
+  "Дальний Восток",
+  "Северо-Запад",
+  "Поволжье",
+  "Сибирь",
+  "Урал",
+  "Центр",
+  "Юг",
+  "Москва и МО",
+];
+export const sections = {
+  air: "Хочу в эфир",
+  greetings: "Приветы",
+  stories: "Истории 2026",
+  tracks: "Треки",
+  traditions: "Традиции",
+  cards: "Открытки",
+  answers: "Ответы эфира",
+  chat: "Чат",
+  stats: "Статистика",
+  settings: "Настройки",
+};
+export const states = {
+  all: "Все",
+  pending: "На модерации",
+  approved: "Одобрено",
+  aired: "В эфире",
+  rejected: "Отклонено",
+};
+export const onAir = ["air", "greetings", "cards"];
+export const queues = Object.keys(sections).slice(0, 8);
+export const defaults = {
+  start: "2026-12-16",
+  date: "2026-12-23",
+  time: "08:00",
+  header: "Эфир 23 декабря",
+  final: false,
+  preview: true,
+  title: "Новогодний радиоэфир",
+  subtitle: "Итоги года и приветы коллег",
+  stream: "https://m8m128.hostingradio.ru:8074/radiomtsm8m128.mp3",
+  video: "",
+  visibility: "always",
+  ending: "",
+  ai: false,
+  chat: true,
+  moderated: true,
+  domains: "mts.ru",
+  allowed: "anna@example.org",
+  companies: "МТС\nМТС Банк\nМТС Медиа\nМТС Диджитал\nМТС Линк\nМТС Юрент\nМТС Web Services",
+};
+export const keyFor = (value) =>
+  String(value)
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/ё/g, "е")
+    .replace(/[‐‑‒–—―−-]+/g, " ")
+    .replace(/[«»“”"]/g, "")
+    .trim()
+    .replace(/\s+/g, " ");
+export function topTracks(rows, region = "", approvedOnly = false) {
+  const groups = new Map();
+  for (const x of rows) {
+    if (
+      x.kind !== "tracks" ||
+      x.status === "rejected" ||
+      (approvedOnly && x.status !== "approved") ||
+      (region && region !== x.region)
+    )
+      continue;
+    const key = keyFor(x.text);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, { title: x.text, key, authors: new Set(), ids: [] });
+    const group = groups.get(key);
+    group.authors.add(x.email?.trim().toLowerCase() || x.author);
+    group.ids.push(x.id);
+  }
+  return [...groups.values()]
+    .map(({ title, key, authors, ids }) => ({ title, key, count: authors.size, ids }))
+    .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key, "ru"))
+    .slice(0, 10);
+}
+export function csv(rows) {
+  const field = (value) =>
+    '"' +
+    String(value ?? "")
+      .replace(/^[\s\u0000-\u001f]*[=+@-]/, (m) => "'" + m)
+      .replaceAll('"', '""') +
+    '"';
+  return "\ufeff" + rows.map((row) => row.map(field).join(";")).join("\r\n");
+}
+export function phaseAt(config, now = Date.now()) {
+  if (config.preview) return 0;
+  const start = Date.parse(config.start + "T00:00:00+03:00"),
+    live = Date.parse(config.date + "T" + config.time + ":00+03:00");
+  if (now < start) return -1;
+  if (now < live) return Math.min(7, 1 + Math.floor((now - start) / 86400000));
+  if (now >= live + 4 * 3600000) return 13;
+  return config.final ? 12 : 8 + Math.floor((now - live) / 3600000);
+}

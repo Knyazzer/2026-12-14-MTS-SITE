@@ -1,0 +1,181 @@
+import { useState, useRef, useEffect, useLayoutEffect } from "react";
+import { RefreshCw, LoaderCircle } from "lucide-react";
+
+const streamURL = "https://m8m128.hostingradio.ru:8074/radiomtsm8m128.mp3";
+
+// Each new connection starts at the live edge. Release the old Icecast connection
+// on pause, even if it is still buffering, and ignore events from stale requests.
+export function useRadioStream() {
+  const audio = useRef(null),
+    timeout = useRef(),
+    previousLevel = useRef(65);
+  const [level, setLevel] = useState(65),
+    [status, setStatus] = useState("idle");
+  function release() {
+    clearTimeout(timeout.current);
+    const old = audio.current;
+    audio.current = null;
+    if (!old) return;
+    old.pause();
+    old.removeAttribute("src");
+    old.load();
+  }
+  useEffect(() => {
+    const hide = () => {
+      release();
+      setStatus("idle");
+    };
+    window.addEventListener("pagehide", hide);
+    return () => {
+      window.removeEventListener("pagehide", hide);
+      release();
+    };
+  }, []);
+  function stop() {
+    release();
+    setStatus("idle");
+  }
+  function applyLevel(player, value) {
+    player.muted = value === 0;
+    try {
+      player.volume = value / 100;
+    } catch {
+      /* Hardware volume on some mobile browsers. */
+    }
+  }
+  function volume(value) {
+    if (value) previousLevel.current = value;
+    setLevel(value);
+    if (audio.current) applyLevel(audio.current, value);
+  }
+  function start(url = streamURL) {
+    release();
+    const player = new Audio();
+    audio.current = player;
+    const whenCurrent = (callback) => () => {
+      if (audio.current === player) callback();
+    };
+    const fail = whenCurrent(() => {
+      release();
+      setStatus("error");
+    });
+    const buffer = whenCurrent(() => {
+      setStatus("loading");
+      clearTimeout(timeout.current);
+      timeout.current = setTimeout(fail, 18000);
+    });
+    player.onplaying = whenCurrent(() => {
+      clearTimeout(timeout.current);
+      setStatus("playing");
+    });
+    player.onwaiting = buffer;
+    player.onended = player.onerror = fail;
+    player.onpause = whenCurrent(stop);
+    applyLevel(player, level);
+    buffer();
+    player.src = url;
+    player.play().catch(fail);
+  }
+  return {
+    start,
+    stop,
+    level,
+    volume,
+    mute: () => volume(level ? 0 : previousLevel.current),
+    status,
+    active: status === "loading" || status === "playing",
+  };
+}
+
+// COMDI replaces its script tag with an iframe. Give it a dedicated document
+// and a stable mount across React rerenders and changes in player dimensions.
+const watchId = process.env.COMDI_WATCH_KEY;
+const widgetId = process.env.COMDI_WIDGET_KEY;
+const comdiDocument = `<!doctype html><html lang="ru"><head>
+<meta charset="utf-8"><meta name="referrer" content="no-referrer">
+<style>html,body,iframe{border:0;margin:0;padding:0;width:100%!important;height:100%!important;display:block;overflow:hidden}body{background:#242045}</style></head>
+<body><script>
+function report(state){parent.postMessage({channel:'mts-comdi',state:state},'*')}
+window.addEventListener('load',function(){
+  const widget=document.querySelector('iframe[data-watchKey]');
+  if(widget) {widget.title='Видеотрансляция Радио МТС';report('ready')}
+});
+window.addEventListener('message',function(event){
+  if(event.origin==='https://broadcast.comdi.com' && event.source===document.querySelector('iframe')?.contentWindow)report('ready');
+});
+</script>
+<script src="https://broadcast.comdi.com/widget/static/js/embed-player.js" lang="ru" data-watchKey="${watchId}" data-widgetKey="${widgetId}" onerror="report('error')"></script>
+<script>
+document.addEventListener('load',function(event){
+  if(event.target.tagName==='IFRAME'){event.target.title='Видеотрансляция Радио МТС';report('ready')}
+},true);
+</script></body></html>`;
+
+export function ComdiPlayer({ isolate = false }) {
+  if (!watchId || !widgetId) {
+    return (
+      <>
+        <img className="studio" src={ART["img/studio.webp"]} alt="" />
+        <span className="reconnect">Видеотрансляция пока не подключена</span>
+      </>
+    );
+  }
+  return <ConnectedPlayer isolate={isolate} />;
+}
+
+function ConnectedPlayer({ isolate }) {
+  const player = useRef(null),
+    [status, change] = useState("loading"),
+    [attempt, retry] = useState(0);
+  useLayoutEffect(() => {
+    const timer = setTimeout(() => change("error"), 20000);
+    function receive(e) {
+      if (!player.current || e.source !== player.current.contentWindow || e.data?.channel !== "mts-comdi")
+        return;
+      if (e.data.state === "ready" || e.data.state === "error") {
+        clearTimeout(timer);
+        change(e.data.state);
+      }
+    }
+    window.addEventListener("message", receive);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("message", receive);
+    };
+  }, [attempt]);
+  return (
+    <>
+      {status !== "error" && (
+        <iframe
+          className="comdiPlayer"
+          key={attempt}
+          ref={player}
+          title="Видеоэфир МТС · COMDI"
+          allowFullScreen
+          allow="autoplay; fullscreen; picture-in-picture"
+          referrerPolicy="no-referrer"
+          sandbox={isolate ? "allow-scripts allow-presentation" : undefined}
+          srcDoc={comdiDocument}
+        />
+      )}
+      {status === "loading" && (
+        <div role="status" className="reconnect comdiLoading">
+          <LoaderCircle />
+          Подключаем видео…
+        </div>
+      )}
+      {status === "error" && (
+        <button
+          className="reconnect"
+          onClick={() => {
+            change("loading");
+            retry((v) => v + 1);
+          }}
+        >
+          <RefreshCw />
+          Видео недоступно. Повторить
+        </button>
+      )}
+    </>
+  );
+}

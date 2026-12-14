@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Радио МТС · Просмотр сценариев</title>
+    <style>
+      @font-face {
+        font-family: Wide;
+        src: url(asset:fonts/MTSWide-Medium.woff2);
+      }
+      @font-face {
+        font-family: Text;
+        src: url(asset:fonts/MTSText-Regular.woff2);
+      }
+      @font-face {
+        font-family: Text;
+        src: url(asset:fonts/MTSText-Medium.woff2);
+        font-weight: 500 900;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color: #1d2023;
+        font-family: Text, Arial, sans-serif;
+        background: #f2f3f6;
+        --line: #e4e6ed;
+        --muted: #666b7d;
+      }
+      body {
+        margin: 0;
+        display: grid;
+        grid-template-rows: 66px 1fr;
+        height: 100dvh;
+      }
+      button,
+      select {
+        font: inherit;
+        cursor: pointer;
+        background: transparent;
+        border: 0;
+        color: inherit;
+      }
+      button {
+        transition:
+          background 0.15s,
+          color 0.15s;
+      }
+      button:hover {
+        background: #e8eaf3;
+      }
+      button:focus-visible,
+      select:focus-visible {
+        outline: 2px solid #2e46e9;
+        outline-offset: 1px;
+      }
+      header,
+      .brand,
+      .sizes,
+      .bar,
+      .widths {
+        display: flex;
+        align-items: center;
+      }
+      header {
+        padding: 0 20px;
+        gap: 12px;
+        background: white;
+        border-bottom: 1px solid var(--line);
+        justify-content: space-between;
+      }
+      .brand {
+        gap: 12px;
+        font: 18px/1.1 Wide;
+      }
+      .brand img {
+        width: 37px;
+      }
+      .brand span {
+        display: block;
+        color: var(--muted);
+        font: 13px/1.3 Text;
+        margin-top: 3px;
+      }
+      .sizes {
+        background: #f1f2f6;
+        border-radius: 12px;
+        padding: 4px;
+        gap: 3px;
+      }
+      .sizes button,
+      .action {
+        font-size: 14px;
+        padding: 9px 14px;
+        border-radius: 9px;
+        font-weight: 500;
+        white-space: nowrap;
+        line-height: 1.2;
+      }
+      .sizes .on {
+        background: white;
+        box-shadow: 0 2px 6px #1e244012;
+        color: #2133b5;
+      }
+      .action {
+        border: 1px solid var(--line);
+      }
+      .bar {
+        gap: 10px;
+      }
+      main {
+        min-height: 0;
+        display: grid;
+        grid-template-columns: 267px minmax(0, 1fr);
+      }
+      aside {
+        background: white;
+        overflow: auto;
+        padding: 16px 14px 36px;
+        border-right: 1px solid var(--line);
+        scrollbar-width: thin;
+      }
+      aside h3 {
+        margin: 20px 10px 8px;
+        color: #686e80;
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+      }
+      aside h3:first-child {
+        margin-top: 5px;
+      }
+      aside button {
+        display: flex;
+        align-items: center;
+        font-size: 14px;
+        text-align: left;
+        gap: 10px;
+        width: 100%;
+        padding: 9px 10px;
+        border-radius: 9px;
+        margin: 2px 0;
+      }
+      aside b {
+        font-size: 12px;
+        min-width: 24px;
+        color: var(--muted);
+        font-weight: 500;
+      }
+      aside .on {
+        color: #2438b5;
+        background: #ebefff;
+        font-weight: 500;
+      }
+      aside .on b {
+        color: #2438b5;
+      }
+      aside .on:after {
+        content: "";
+        margin-left: auto;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #ff0032;
+        flex-shrink: 0;
+      }
+      article {
+        min-width: 0;
+        min-height: 0;
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr) auto;
+      }
+      .intro {
+        padding: 20px 26px 8px;
+        display: flex;
+        align-items: start;
+        gap: 16px;
+        justify-content: space-between;
+      }
+      h1 {
+        font: 20px/1.2 Wide;
+        margin: 0 0 5px;
+      }
+      p {
+        margin: 0;
+        font: 15px/1.3 Text;
+        color: #545a6c;
+      }
+      #space {
+        display: grid;
+        place-items: center;
+        min-height: 0;
+        min-width: 0;
+        overflow: hidden;
+        margin: 12px 24px 20px;
+      }
+      #holder {
+        position: relative;
+        box-shadow: 0 4px 26px #1e20540f;
+        background: white;
+        border-radius: 14px;
+      }
+      iframe {
+        border: none;
+        display: block;
+        position: absolute;
+        inset: 0 auto auto 0;
+        transform-origin: top left;
+        border-radius: 14px;
+      }
+      footer {
+        padding: 0 25px 16px;
+        font-size: 13px;
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        justify-content: space-between;
+        color: var(--muted);
+      }
+      footer span:last-of-type {
+        white-space: nowrap;
+      }
+      #next {
+        background: #1d2023;
+        color: white;
+      }
+      #next:hover {
+        background: #363946;
+      }
+      #compact,
+      #device {
+        display: none;
+      }
+      @media (max-width: 1120px) {
+        main {
+          grid-template-columns: 227px minmax(0, 1fr);
+        }
+        aside {
+          padding: 12px 9px 28px;
+        }
+        .brand {
+          font-size: 15px;
+        }
+        .sizes button,
+        .action {
+          font-size: 13px;
+          padding: 8px 10px;
+        }
+        #space {
+          margin: 10px 14px;
+        }
+        h1 {
+          font-size: 17px;
+        }
+        .intro {
+          padding: 15px 14px 5px;
+        }
+        p {
+          font-size: 14px;
+        }
+        footer {
+          padding: 4px 14px 10px;
+        }
+      }
+      @media (max-width: 940px) {
+        .sizes {
+          display: none;
+        }
+        #device {
+          display: block;
+        }
+      }
+      @media (max-width: 790px) {
+        body {
+          grid-template-rows: 54px 1fr;
+        }
+        #compact {
+          display: block;
+          max-width: 65%;
+          font-size: 14px;
+          font-weight: 500;
+        }
+        aside,
+        h1,
+        .brand span,
+        footer span:first-child {
+          display: none;
+        }
+        article {
+          grid-template-rows: auto minmax(0, 1fr) auto;
+        }
+        main {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .intro {
+          flex-wrap: wrap;
+          gap: 8px;
+          padding: 8px 12px;
+        }
+        .intro div:first-child {
+          display: contents;
+        }
+        p {
+          order: 3;
+          font-size: 12px;
+        }
+        .bar {
+          gap: 6px;
+        }
+        .brand {
+          font-size: 14px;
+          gap: 7px;
+        }
+        .brand img {
+          width: 29px;
+        }
+        header {
+          padding: 0 12px;
+          gap: 4px;
+        }
+        footer {
+          padding: 2px 14px 6px;
+          justify-content: center;
+          font-size: 11px;
+        }
+        #device {
+          font-size: 13px;
+          max-width: 116px;
+        }
+        #space {
+          margin: 0 6px 5px;
+        }
+        .action {
+          font-size: 12px;
+          padding: 7px 8px;
+        }
+      }
+      @media (max-width: 460px) {
+        .brand div {
+          display: none;
+        }
+        #compact {
+          width: calc(100% - 130px);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <img src="MARK_MTS" alt="МТС" />
+        <div>Радио МТС<span>Просмотр сценариев</span></div>
+      </div>
+      <div class="sizes" id="sizes"></div>
+      <select id="device" aria-label="Размер макета"></select
+      ><button class="action" id="reset">Начать заново</button>
+    </header>
+    <main>
+      <aside id="nav" aria-label="Сценарии"></aside>
+      <article>
+        <div class="intro">
+          <div>
+            <h1 id="heading"></h1>
+            <select id="compact" aria-label="Выбрать сцену"></select>
+            <p id="desc"></p>
+          </div>
+          <div class="bar">
+            <button class="action" id="prev" aria-label="Предыдущая сцена">←</button
+            ><button class="action" id="next">Далее →</button>
+          </div>
+        </div>
+        <div id="space">
+          <div id="holder">
+            <iframe
+              allow="fullscreen; autoplay; picture-in-picture"
+              allowfullscreen
+              name="mts-review"
+              title="Интерактивный макет сайта"
+              srcdoc="PREVIEW_CONTENT"
+            ></iframe>
+          </div>
+        </div>
+        <footer>
+          <span>Радио и видео требуют интернета. Результаты остаются до перезагрузки.</span
+          ><span id="scale"></span>
+        </footer>
+      </article>
+    </main>
+    <script>
+      const sections = [
+        [
+          "Первое знакомство",
+          [
+            "home",
+            "Главный экран",
+            "Все 12 дверец доступны для просмотра. Нажмите на любую или перейдите к первому входу.",
+          ],
+          [
+            "login",
+            "Первый вход",
+            "Выберите компанию, город и отметьте согласие в демоформе. Для входа используйте код 123456.",
+          ],
+          [
+            "code",
+            "Код из письма",
+            "Проверьте ошибочный код, повторную отправку через минуту и смену почты. Письма не отправляются.",
+          ],
+          ["how", "Как участвовать", "Три шага от входа по рабочей почте до звонка в студию."],
+          [
+            "selection",
+            "Первый день",
+            "16 декабря доступно первое задание. Нажмите на закрытую дверцу, чтобы узнать дату открытия.",
+          ],
+          [
+            "week",
+            "Середина недели",
+            "20 декабря. Пройдите одно из первых пяти заданий. На телефоне полистайте крупные дверцы стрелками.",
+          ],
+        ],
+        [
+          "Задания календаря",
+          [
+            1,
+            "Новогодний тест",
+            "Пять ответов определяют персонажа. Попробуйте вернуться к предыдущему вопросу, сохранить результат и пройти заново.",
+          ],
+          [
+            2,
+            "Любимые треки",
+            "Выберите регион, отправьте до трёх песен. Попробуйте повторить название или закрыть форму с черновиком.",
+          ],
+          [
+            3,
+            "Прогноз на 2027 год",
+            "Выберите частоту BRAIN. Сохраните прогноз и поймайте другую волну. На каждой частоте свой результат.",
+          ],
+          [
+            4,
+            "Мой момент 2026",
+            "Выберите категорию, напишите от 20 до 500 знаков. После отправки измените историю или оцените историю коллеги.",
+          ],
+          [
+            5,
+            "Джингл",
+            "Выберите музыку, эффект и финальную фразу. Из 24 записей можно собрать 504 варианта джингла и сохранить свой в стерео WAV.",
+          ],
+          [
+            6,
+            "Открытка с фото",
+            "Используйте демофото, выберите оформление, отметьте согласие и запустите сборку. Готовую открытку можно открыть в профиле.",
+          ],
+          [
+            7,
+            "Как звучит Новый год",
+            "Выберите город и послушайте трек своего региона. Сравните 15 звуков и подтвердите один голос. После этого город загорится на карте. География и музыка демонстрационные.",
+          ],
+          [
+            "mapFinal",
+            "Итоговые треки №7",
+            "Сравните исходную и финальную версии в восьми регионах. Три звука в каждом демомиксе соответствуют лидерам тестового рейтинга.",
+          ],
+          [
+            "mapEditor",
+            "Пульт редакции №7",
+            "Замените MP3 только в этой вкладке, скачайте рейтинг или голоса в CSV. Отправьте традицию в сцене эфира и вернитесь сюда для модерации.",
+          ],
+        ],
+        [
+          "День эфира",
+          [
+            "show",
+            "Прямой эфир",
+            "Время старта и видео определяет COMDI. Проверьте сворачивание, переключение на радио и быстрый вход в активное задание.",
+          ],
+          [
+            "traditions",
+            "Поделиться традицией",
+            "Форма доступна только в прямом эфире 23 декабря. После отправки текст можно изменить до решения редактора. На голосование в №7 это не влияет.",
+          ],
+          [
+            "air",
+            "Хочу в эфир",
+            "Ознакомьтесь с инструкцией. Кнопка показывает пример вызова без фактического звонка.",
+          ],
+          [
+            "chat",
+            "Чат эфира",
+            "Напишите в чат и проследите статусы до публикации. Закройте окно, чтобы увидеть то же сообщение в ленте.",
+          ],
+          ...[8, 9, 10, 11].map((n, i) => [
+            n,
+            ["Открываем лучшее", "Открываем друг друга", "Открываем новое", "Открываем праздник"][i],
+            (n < 10 ? "0" : "") +
+              n +
+              ":00 МСК. Введите до трёх разных версий. Кнопка «Смотреть эфир» возвращает к плееру этого часа.",
+          ]),
+          [
+            "postgame",
+            "Раунд закрыт",
+            "Проверьте, как выглядит предыдущая игра после перехода к следующему часу. Список принятых ответов остаётся.",
+          ],
+          [
+            "final",
+            "Открытие финала",
+            "После команды режиссёра доступна двенадцатая дверца. Откройте её из календаря или кнопкой у плеера.",
+          ],
+          [12, "Финал", "Запустите демопоздравление. Автоматического звука и поля для ответа здесь нет."],
+          [
+            "end",
+            "После эфира",
+            "Новые ответы закрыты. Откройте пройденное задание или перейдите в профиль за готовыми результатами.",
+          ],
+        ],
+        [
+          "Личный кабинет",
+          [
+            "profile",
+            "Профиль",
+            "Проверьте данные участника, вернитесь к завершённому заданию или откройте галерею.",
+          ],
+          [
+            "gallery",
+            "Мои открытки",
+            "Сначала создайте открытку в окошке №6. Откройте миниатюру и проверьте просмотр в полном размере.",
+          ],
+          ["help", "Поддержка", "Выберите тему и опишите проблему. Заявка демонстрационная."],
+          [
+            "consent",
+            "Согласие",
+            "Место для утверждённого документа. При входе здесь можно вернуться к форме.",
+          ],
+          [
+            "policy",
+            "Политика",
+            "Экран документа и возврат. Юридический текст предстоит подключить отдельно.",
+          ],
+          ["logout", "Выход", "Отмените выход или подтвердите его, затем вернитесь по демо-коду."],
+        ],
+        [
+          "Ошибки и ограничения",
+          [
+            "lost",
+            "Обрыв связи",
+            "Выберите восстановление у плеера. До этого можно проверить повтор отправки в чате и ошибку ответа в игре.",
+          ],
+          [
+            "reject",
+            "Отклонение в чате",
+            "Введите сообщение и дождитесь решения модератора. Следующее сообщение пройдёт обычную проверку.",
+          ],
+          [
+            "pause",
+            "Пауза чата",
+            "Лента остаётся доступной для чтения. Для возврата к отправке выберите «Чат эфира».",
+          ],
+          [
+            "retry",
+            "Ошибка открытки",
+            "Создайте открытку с демофото. Первая попытка завершится ошибкой, после чего доступны повтор и резервный шаблон.",
+          ],
+          [
+            "review",
+            "Все настройки",
+            "Панель для проверки прототипа. Здесь можно переключить дату, открыть задание напрямую или изменить состояние чата.",
+          ],
+        ],
+      ];
+      const el = (id) => document.getElementById(id);
+      const nav = el("nav"),
+        holder = el("holder"),
+        screenFrame = document.querySelector("iframe"),
+        space = el("space"),
+        compact = el("compact");
+      const items = [],
+        buttons = [],
+        formats = [
+          ["Компьютер", 1440, 900],
+          ["Ноутбук", 1280, 720],
+          ["Планшет", 768, 1024],
+          ["Телефон", 390, 844],
+          ["Узкий", 320, 680],
+        ];
+      let format = window.innerWidth < 900 ? 3 : 0,
+        active = 0;
+      function button(parent, label, fn) {
+        let b = document.createElement("button");
+        b.textContent = label;
+        b.onclick = fn;
+        parent.append(b);
+        return b;
+      }
+      function mark(buttons, i) {
+        buttons.forEach((b, j) => {
+          b.classList.toggle("on", j === i);
+          b.setAttribute("aria-pressed", j === i);
+        });
+      }
+      function size() {
+        const [name, w, h] = formats[format],
+          factor = Math.min(space.clientWidth / w, space.clientHeight / h, 1);
+        if (!factor) return;
+        holder.style.width = w * factor + "px";
+        holder.style.height = h * factor + "px";
+        screenFrame.style.width = w + "px";
+        screenFrame.style.height = h + "px";
+        screenFrame.style.transform = "scale(" + factor + ")";
+        el("scale").textContent = name + " · " + w + " × " + h + " · " + Math.round(100 * factor) + " %";
+        mark(el("sizes").querySelectorAll("button"), format);
+        el("device").value = format;
+      }
+      function send(step) {
+        screenFrame.contentWindow.postMessage({ project: "mts-review", step }, "*");
+      }
+      function show(i, sendCommand = true) {
+        active = (i + items.length) % items.length;
+        const [key, label, info] = items[active];
+        el("heading").textContent = (typeof key === "number" ? "№" + key + " · " : "") + label;
+        el("desc").textContent = info;
+        mark(buttons, active);
+        compact.value = active;
+        buttons[active].scrollIntoView({ block: "nearest" });
+        if (sendCommand) send(key);
+        size();
+      }
+      sections.forEach(([heading, ...rows]) => {
+        let h = document.createElement("h3");
+        h.textContent = heading;
+        nav.append(h);
+        let group = document.createElement("optgroup");
+        group.label = heading;
+        compact.append(group);
+        rows.forEach((row) => {
+          let i = items.length;
+          items.push(row);
+          let [key, label] = row;
+          let b = button(nav, label, () => show(i));
+          buttons.push(b);
+          if (typeof key === "number") {
+            let tag = document.createElement("b");
+            tag.textContent = String(key).padStart(2, "0");
+            b.prepend(tag);
+          }
+          group.append(new Option((typeof key === "number" ? "№" + key + " · " : "") + label, i));
+        });
+      });
+      formats.forEach(([name, w], i) => {
+        button(el("sizes"), name, () => {
+          format = i;
+          size();
+        });
+        el("device").append(new Option(name + " · " + w, i));
+      });
+      el("device").onchange = (e) => {
+        format = +e.target.value;
+        size();
+      };
+      compact.onchange = (e) => show(+e.target.value);
+      el("next").onclick = () => show(active + 1);
+      el("prev").onclick = () => show(active - 1);
+      el("reset").onclick = () => {
+        show(0, false);
+        send("restart");
+      };
+      new ResizeObserver(size).observe(space);
+      show(0, false);
+    </script>
+  </body>
+</html>

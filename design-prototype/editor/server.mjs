@@ -1,0 +1,570 @@
+import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { readFileSync, mkdirSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { regions, queues, defaults, keyFor, onAir, phaseAt } from "./shared.mjs";
+import { examples } from "./fixtures.mjs";
+const root = fileURLToPath(new URL(".", import.meta.url));
+const token = () => randomBytes(32).toString("hex");
+const digest = (s) => createHash("sha256").update(s).digest("hex");
+const derive = (secret, salt) =>
+  scryptSync(secret, salt, 64, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 });
+function check(ok, message = "Проверьте заполненные поля", code = 422) {
+  if (!ok) throw Object.assign(new Error(message), { http: code });
+}
+function string(v, max = 300, min = 0) {
+  check(typeof v === "string" && v.length <= max && v.trim().length >= min);
+  return v.trim();
+}
+const list = (v) =>
+  v
+    .split(/[\n,]/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+function configOf(data) {
+  const c = {};
+  for (const [k, val] of Object.entries(defaults)) {
+    check(typeof data?.[k] === typeof val);
+    c[k] =
+      typeof val === "boolean"
+        ? data[k]
+        : string(data[k], ["companies", "allowed", "domains"].includes(k) ? 16000 : 1024);
+  }
+  for (const v of [c.start, c.date])
+    check(
+      /^\d{4}-\d\d-\d\d$/.test(v) &&
+        Number.isFinite(Date.parse(v)) &&
+        new Date(v).toISOString().slice(0, 10) === v,
+      "Проверьте даты",
+    );
+  check(
+    Date.parse(c.date) - Date.parse(c.start) >= 7 * 86400000,
+    "До эфира нужно оставить семь дней для окошек",
+  );
+  check(/^([01]\d|2[0-3]):[0-5]\d$/.test(c.time) && ["always", "live", "off"].includes(c.visibility));
+  for (const k of ["stream", "video", "ending"])
+    if (c[k]) {
+      check(URL.canParse(c[k]), "Проверьте ссылку");
+      const u = new URL(c[k]);
+      check(
+        u.protocol === "https:" && !u.username && !u.password,
+        "Допустимы только HTTPS-ссылки без логина и пароля",
+      );
+    }
+  check(c.title && c.header, "Заполните заголовки");
+  check(
+    list(c.domains).every((v) => /^[\p{L}0-9.-]+\.[\p{L}]+$/u.test(v)),
+    "Проверьте домены",
+  );
+  check(
+    list(c.allowed).every((v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)),
+    "Проверьте отдельные адреса",
+  );
+  return c;
+}
+function mediaOf(kind, url) {
+  if (!url && kind !== "cards") return {};
+  const m =
+    typeof url === "string" &&
+    url.match(/^data:(image\/jpeg|audio\/(?:mpeg|wav|mp4|webm));base64,([A-Za-z0-9+/]+=*)$/);
+  check(m, "Неподдерживаемый файл");
+  const file = Buffer.from(m[2], "base64"),
+    mime = m[1],
+    sig = file.subarray(0, 12);
+  check(file.length > 16 && file.length <= 6 * 1024 * 1024, "Проверьте размер файла");
+  const valid = {
+    "image/jpeg": sig.readUIntBE(0, 3) === 0xffd8ff,
+    "audio/wav": sig.toString().startsWith("RIFF") && sig.toString().endsWith("WAVE"),
+    "audio/mp4": sig.toString().slice(4, 8) === "ftyp",
+    "audio/webm": sig.toString("hex").startsWith("1a45dfa3"),
+    "audio/mpeg": sig.toString().startsWith("ID3") || (sig[0] === 255 && (sig[1] & 224) === 224),
+  };
+  check(
+    valid[mime] &&
+      ((kind === "cards" && mime === "image/jpeg") || (kind === "greetings" && mime.startsWith("audio/"))),
+    "Проверьте формат и размер файла",
+  );
+  return { file, mime };
+}
+async function body(req) {
+  let size = 0;
+  const buffers = [];
+  for await (const buf of req) {
+    size += buf.length;
+    check(size <= (req.url === "/local/entry" ? 8500000 : 80000), "Слишком большой файл", 413);
+    buffers.push(buf);
+  }
+  let v;
+  try {
+    v = JSON.parse(Buffer.concat(buffers).toString());
+  } catch {}
+  check(v && typeof v === "object" && !Array.isArray(v));
+  return v;
+}
+const publicFiles = {
+  "/admin": ["public/index.html", "text/html; charset=utf-8"],
+  "/admin/": ["public/index.html", "text/html; charset=utf-8"],
+  "/admin/app.js": ["public/app.js", "text/javascript; charset=utf-8"],
+  "/admin/style.css": ["style.css", "text/css; charset=utf-8"],
+  "/admin/logo.webp": ["../assets/img/kv/mts-logo.webp", "image/webp"],
+  "/admin/text.woff2": ["../assets/fonts/MTSText-Regular.woff2", "font/woff2"],
+  "/admin/medium.woff2": ["../assets/fonts/MTSText-Medium.woff2", "font/woff2"],
+  "/admin/wide.woff2": ["../assets/fonts/MTSWide-Medium.woff2", "font/woff2"],
+};
+export function editorServer(folder) {
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  check((statSync(folder).mode & 0o077) === 0, "Нужна личная папка для базы");
+  const db = new DatabaseSync(join(folder, "radio.sqlite"));
+  db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=2000;
+ CREATE TABLE IF NOT EXISTS admin(id INTEGER PRIMARY KEY CHECK(id=1), login TEXT NOT NULL,salt TEXT NOT NULL,hash BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,kind TEXT,author TEXT,status TEXT,data TEXT,rev INTEGER DEFAULT 0,file BLOB,mime TEXT);
+ CREATE INDEX IF NOT EXISTS owner ON entries(author,kind);
+ CREATE TABLE IF NOT EXISTS blocks(author TEXT PRIMARY KEY);
+ CREATE TABLE IF NOT EXISTS events(author TEXT, name TEXT, value TEXT, created INTEGER);
+ CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, data TEXT,rev INTEGER DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS log(at INTEGER, action TEXT, target INTEGER);`);
+  const run = (q, ...a) => db.prepare(q).run(...a),
+    get = (q, ...a) => db.prepare(q).get(...a),
+    all = (q, ...a) => db.prepare(q).all(...a);
+  const insert = ({ kind, author, status, file = null, mime = null, ...data }) =>
+    Number(
+      run(
+        "INSERT INTO entries(kind,author,status,data,file,mime) VALUES(?,?,?,?,?,?)",
+        kind,
+        author,
+        status,
+        JSON.stringify(data),
+        file,
+        mime,
+      ).lastInsertRowid,
+    );
+  const audit = (event, id = null) => run("INSERT INTO log VALUES(?,?,?)", Date.now(), event, id);
+  if (!get("SELECT id FROM settings")) {
+    db.exec("BEGIN IMMEDIATE");
+    run("INSERT INTO settings(id,data) VALUES(1,?)", JSON.stringify(defaults));
+    examples(insert);
+    db.exec("COMMIT");
+  }
+  const limits = new Map();
+  function rate(key, max, interval) {
+    const now = Date.now();
+    if (!limits.has(key) || limits.get(key).end <= now) limits.set(key, { end: now + interval, hits: 0 });
+    check(++limits.get(key).hits <= max, "Слишком много попыток. Попробуйте позже", 429);
+  }
+  const unpack = (x) => ({
+    ...JSON.parse(x.data),
+    id: x.id,
+    kind: x.kind,
+    author: x.author,
+    status: x.status,
+    rev: x.rev,
+    mime: x.mime,
+  });
+  const server = createServer(async (req, res) => {
+    const path = req.url,
+      post = req.method === "POST",
+      origin = "http://127.0.0.1:" + server.address().port;
+    const send = (content, type = "application/json; charset=utf-8", code = 200) => {
+      res.writeHead(code, { "Content-Type": type });
+      res.end(type.startsWith("application/json") ? JSON.stringify(content) : content);
+    };
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    res.setHeader(
+      "Content-Security-Policy",
+      path === "/"
+        ? "frame-ancestors 'none'; base-uri 'none'"
+        : "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'",
+    );
+    try {
+      check(req.headers.host === origin.slice(7), "Локальный доступ", 403);
+      check(post || req.method === "GET", "Метод не поддерживается", 405);
+      if (!post && Object.hasOwn(publicFiles, path)) {
+        let [file, type] = publicFiles[path];
+        return send(readFileSync(join(root, file)), type);
+      }
+      if (!post && path === "/") {
+        const site = readFileSync(join(root, "../../RadioMTS-design.html"), "utf8")
+          .replace("<head>", '<head><meta name="radio-local" content="1">')
+          .replace("connect-src data: blob:", "connect-src 'self' data: blob:")
+          .replace("media-src data: blob:", "media-src https: data: blob:")
+          .replace("frame-src 'self' https://broadcast.comdi.com", "frame-src 'self' https:");
+        return send(site, "text/html; charset=utf-8");
+      }
+      if (post)
+        check(
+          req.headers.origin === origin &&
+            req.headers["content-type"]?.split(";")[0] === "application/json",
+          "Запрос отклонён",
+          403,
+        );
+      const cookie = (k) =>
+        req.headers.cookie
+          ?.split(/;\s*/)
+          .find((x) => x.startsWith(k + "="))
+          ?.split("=")[1] || "";
+      const setCookie = (k, value, dir, seconds) =>
+        res.setHeader(
+          "Set-Cookie",
+          k + "=" + value + "; Path=" + dir + "; HttpOnly; SameSite=Strict; Max-Age=" + seconds,
+        );
+      const b = post ? await body(req) : {};
+      const settings = get("SELECT * FROM settings"),
+        config = JSON.parse(settings.data);
+      if (path.startsWith("/local/")) {
+        const visitor = cookie("radioVisitor");
+        const id = /^[a-f0-9]{64}$/.test(visitor) ? visitor : token();
+        if (id !== visitor) setCookie("radioVisitor", id, "/local", 86400 * 30);
+        const profile = string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
+        const author = digest("visitor/" + id + "/" + profile);
+        function validEmail() {
+          check(
+            /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile) &&
+              (!config.domains.trim() ||
+                list(config.domains).includes(profile.split("@")[1]) ||
+                list(config.allowed).includes(profile)),
+            "Адрес отсутствует в списке разрешённых",
+          );
+        }
+        const blocked = !!get("SELECT 1 FROM blocks WHERE author=?", author);
+        if (post && path === "/local/check-email") {
+          validEmail();
+          return send({ ok: true });
+        }
+        if (path === "/local/state") {
+          const { domains, allowed, ...visible } = config;
+          const chat = config.chat
+            ? all(
+                "SELECT id,kind,author,status,data FROM entries WHERE kind='chat' AND (status='approved' OR author=?) ORDER BY id DESC LIMIT 100",
+                author,
+              )
+                .reverse()
+                .map(unpack)
+                .filter((x) => !x.sample)
+                .map((x) => ({
+                  id: x.id,
+                  text: x.text,
+                  host: !!x.host,
+                  name: x.host ? x.name : x.name.split(" ")[0],
+                  mine: x.author === author,
+                  status: x.status,
+                  created: x.created,
+                }))
+            : [];
+          const mine = all(
+            "SELECT id,kind,status,data,author FROM entries WHERE author=? AND kind!='chat' ORDER BY id DESC",
+            author,
+          )
+            .map(unpack)
+            .map(({ id, kind, status, text, region, category, round, created }) => ({
+              id,
+              kind,
+              status,
+              text,
+              region,
+              category,
+              round,
+              created,
+            }));
+          const stories = all(
+            "SELECT id,data FROM entries WHERE kind='stories' AND status='approved' AND author<>? ORDER BY id DESC LIMIT 100",
+            author,
+          )
+            .map(unpack)
+            .filter((x) => !x.sample)
+            .map((x) => [x.name.split(" ")[0] + " · " + x.city, x.text, 0, x.id]);
+          return send({ config: visible, phase: phaseAt(config), chat, blocked, mine, stories });
+        }
+        check(post && id === visitor, "Обновите страницу участника", 403);
+        check(!blocked, "Редактор ограничил доступ к отправке", 403);
+        rate("participant", 200, 60000);
+        if (path === "/local/event") {
+          check(
+            [
+              "visit",
+              "quiz",
+              "forecast",
+              "forecastSave",
+              "receiver",
+              "jingle",
+              "jingleSave",
+              "map",
+            ].includes(b.name),
+          );
+          const value = string(b.value ?? "", 60);
+          const events = {
+            visit: /^$/,
+            quiz: /^[0-3]$/,
+            forecast: /^[0-4]$/,
+            forecastSave: /^$/,
+            receiver: /^$/,
+            jingle: /^[0-8],[0-6],[0-7]$/,
+            jingleSave: /^$/,
+            map: /^[0-7],(?:[0-9]|1[0-4])$/,
+          };
+          check(events[b.name].test(value));
+          if (b.name === "map" && get("SELECT 1 FROM events WHERE author=? AND name='map'", author))
+            return send({ ok: true });
+          run("INSERT INTO events VALUES(?,?,?,?)", author, b.name, value, Date.now());
+          return send({ ok: true });
+        }
+        check(path === "/local/entry" && queues.includes(b.kind), "Заявка не распознана");
+        const kind = b.kind,
+          phase = phaseAt(config);
+        validEmail();
+        const email = profile;
+        check(b.email, "Выберите рабочую почту");
+        const row = {
+          author,
+          kind,
+          email,
+          name: string(b.name, 150, 1),
+          city: string(b.city, 150, 1),
+          created: Date.now(),
+          text: string(b.text, kind === "chat" ? 300 : 3000, kind === "greetings" ? 0 : 1),
+          status: kind === "chat" && !config.moderated ? "approved" : "pending",
+          ...mediaOf(kind, b.media),
+        };
+        const mine = all(
+          "SELECT id,kind,author,status,data,rev FROM entries WHERE kind=? AND author=?",
+          kind,
+          author,
+        ).map(unpack);
+        if (!config.preview) {
+          if (kind === "traditions" || kind === "chat")
+            check(phase >= 8 && phase <= 12, "Доступно во время эфира");
+          if (kind === "answers") check(phase === b.round, "Приём ответов завершён");
+          const door = { stories: 4, tracks: 2, cards: 6 }[kind];
+          if (door) check(phase >= door && phase < 13, "Приём закрыт");
+        }
+        if (kind === "chat") check(config.chat, "Чат отключён");
+        if (kind === "air")
+          Object.assign(row, {
+            phone: string(b.phone, 40, 5),
+            team: string(b.team, 120),
+            category: string(b.category, 80, 1),
+          });
+        if (kind === "greetings") {
+          check(row.text || row.file, "Напишите привет или приложите запись");
+          Object.assign(row, { to: string(b.to, 140, 1), consent: b.consent === true });
+        }
+        if (kind === "stories") {
+          row.category = string(b.category, 120, 1);
+          check(row.text.length >= 20 && row.text.length <= 500);
+          check(b.edit || mine.length < 3, "Уже отправлено три истории");
+        }
+        if (kind === "tracks") {
+          check(regions.includes(b.region) && keyFor(row.text).length >= 2 && row.text.length <= 100);
+          check(mine.length < 3, "Уже отправлено три трека");
+          check(!mine.some((x) => keyFor(x.text) === keyFor(row.text)), "Этот трек уже предложен");
+          row.region = b.region;
+        }
+        if (kind === "cards") check(mine.length < 5, "Исчерпан лимит открыток");
+        if (kind === "answers") {
+          check([8, 9, 10, 11].includes(b.round));
+          row.round = b.round;
+          const previous = mine.filter((x) => x.round === b.round);
+          check(
+            previous.length < 3 && !previous.some((x) => keyFor(x.text) === keyFor(row.text)),
+            "Ответ уже принят или исчерпаны попытки",
+          );
+        }
+        if (kind === "traditions")
+          check(
+            row.text.length >= 5 && row.text.length <= 300 && (!mine.length || b.edit),
+            "Проверьте текст или ранее отправленную традицию",
+          );
+        if (b.edit) {
+          const old = mine.find((x) => x.id === b.edit);
+          check(
+            ["traditions", "stories"].includes(kind) && old?.status === "pending",
+            "Редактор уже обработал заявку",
+            409,
+          );
+          const { author: a, kind: k, status, ...info } = row;
+          run("UPDATE entries SET data=?,rev=rev+1 WHERE id=?", JSON.stringify(info), old.id);
+          return send({ id: old.id });
+        }
+        return send({ id: insert(row) });
+      }
+      const admin = get("SELECT * FROM admin"),
+        sid = digest(cookie("radioEditor"));
+      const logged = !!admin && !!get("SELECT 1 FROM sessions WHERE hash=? AND expires>?", sid, Date.now());
+      const duration = 8 * 3600;
+      function session() {
+        const secret = token();
+        run("DELETE FROM sessions WHERE expires<=? OR hash=?", Date.now(), sid);
+        run("INSERT INTO sessions VALUES(?,?)", digest(secret), Date.now() + duration * 1000);
+        setCookie("radioEditor", secret, "/admin", duration);
+        limits.delete("auth");
+      }
+      function credential(password) {
+        check(
+          typeof password === "string" && password.trim().length >= 12 && password.length <= 256,
+          "Пароль должен содержать от 12 до 256 знаков",
+        );
+        const salt = token();
+        return [salt, derive(password, salt)];
+      }
+      function verify(pass) {
+        rate("auth", 10, 900000);
+        const valid =
+          typeof pass === "string" &&
+          pass.length <= 256 &&
+          admin &&
+          timingSafeEqual(derive(pass, admin.salt), admin.hash);
+        check(valid, "Неверный логин или пароль", 401);
+      }
+      if (!post && path === "/admin/api/session")
+        return send({ setup: !admin, login: logged ? admin.login : null });
+      if (post && path === "/admin/api/setup") {
+        check(!admin, "Администратор уже создан. Войдите в кабинет", 409);
+        const login = string(b.login, 96, 3);
+        check(!/\s/.test(login), "Укажите логин без пробелов");
+        run("INSERT INTO admin VALUES(1,?,?,?)", login, ...credential(b.password));
+        session();
+        audit("setup");
+        return send({ login });
+      }
+      if (post && path === "/admin/api/login") {
+        verify(b.password);
+        check(b.login === admin.login, "Неверный логин или пароль", 401);
+        session();
+        audit("login");
+        return send({ login: admin.login });
+      }
+      check(logged, "Войдите в кабинет", 401);
+      if (post && ["/admin/api/logout", "/admin/api/logout-all"].includes(path)) {
+        if (path.endsWith("-all")) run("DELETE FROM sessions");
+        else run("DELETE FROM sessions WHERE hash=?", sid);
+        setCookie("radioEditor", "", "/admin", 0);
+        audit(path);
+        return send({ ok: true });
+      }
+      if (post && path === "/admin/api/password") {
+        verify(b.old);
+        check(b.password !== b.old, "Укажите другой пароль");
+        run("UPDATE admin SET salt=?,hash=? WHERE id=1", ...credential(b.password));
+        run("DELETE FROM sessions");
+        session();
+        audit("password");
+        return send({ ok: true });
+      }
+      if (!post && path === "/admin/api/state") {
+        const rows = all("SELECT id,kind,author,status,data,rev,mime FROM entries ORDER BY id DESC").map(
+          unpack,
+        );
+        const events = all(
+          "SELECT name,value,COUNT(*) n,COUNT(DISTINCT author) people FROM events GROUP BY name,value",
+        );
+        const metrics = get(
+          "SELECT COUNT(DISTINCT author) total, COUNT(DISTINCT CASE WHEN created>? THEN author END) today,COUNT(DISTINCT CASE WHEN name='jingle' THEN author END) makers,COUNT(DISTINCT CASE WHEN name='forecast' THEN author END) listeners FROM events",
+          Date.now() - 86400000,
+        );
+        return send({
+          rows,
+          config,
+          version: settings.rev,
+          events,
+          metrics,
+          blocked: all("SELECT author FROM blocks").map((r) => r.author),
+        });
+      }
+      if (!post && /^\/admin\/media\/\d+$/.test(path)) {
+        const row = get("SELECT file,mime,data FROM entries WHERE id=?", Number(path.split("/").pop()));
+        check(row, "Файл не найден", 404);
+        const fixture = JSON.parse(row.data).fixture;
+        if (fixture === "audio")
+          return send(readFileSync(join(root, "../assets/snd/v1.mp3")), "audio/mpeg");
+        if (fixture === "card")
+          return send(readFileSync(join(root, "../assets/img/p13/radio.webp")), "image/webp");
+        check(row.file, "Файл не найден", 404);
+        return send(row.file, row.mime);
+      }
+      if (post && path === "/admin/api/settings") {
+        const next = configOf(b.config);
+        check(b.version === settings.rev, "Настройки уже изменились. Откройте раздел заново", 409);
+        run("UPDATE settings SET rev=rev+1,data=? WHERE id=1", JSON.stringify(next));
+        audit("settings");
+        return send({ ok: true });
+      }
+      if (post && path === "/admin/api/message") {
+        check(config.chat, "Включите чат в настройках");
+        const id = insert({
+          kind: "chat",
+          name: string(b.name, 60, 1),
+          text: string(b.text, 300, 1),
+          host: true,
+          author: "studio",
+          created: Date.now(),
+          status: "approved",
+        });
+        audit("message", id);
+        return send({ id });
+      }
+      if (post && path === "/admin/api/edit") {
+        check(Number.isSafeInteger(b.id));
+        const x = get("SELECT * FROM entries WHERE id=?", b.id);
+        check(x && x.rev === b.rev, "Заявка уже изменилась. Обновите список", 409);
+        const data = JSON.parse(x.data);
+        if (b.action === "block") {
+          check(!data.host && typeof b.blocked === "boolean");
+          if (b.blocked) run("INSERT OR IGNORE INTO blocks VALUES(?)", x.author);
+          else run("DELETE FROM blocks WHERE author=?", x.author);
+          run("UPDATE entries SET rev=rev+1 WHERE author=?", x.author);
+        } else {
+          let status = x.status;
+          if (b.action === "status") {
+            check(
+              ["approved", "rejected", "pending"].includes(b.status) ||
+                (onAir.includes(x.kind) && b.status === "aired"),
+            );
+            check(
+              !(x.kind === "greetings" && !data.consent && b.status === "aired"),
+              "Автор не разрешил передачу в эфир",
+            );
+            status = b.status;
+          } else if (b.action === "track") {
+            check(x.kind === "tracks" && regions.includes(b.region));
+            data.original ??= data.text;
+            data.text = string(b.text, 160, 2);
+            data.region = b.region;
+          } else {
+            check(x.kind === "stories" && ["interesting", "selected"].includes(b.action));
+            data[b.action] = !data[b.action];
+          }
+          run(
+            "UPDATE entries SET data=?,status=?,rev=rev+1 WHERE id=?",
+            JSON.stringify(data),
+            status,
+            x.id,
+          );
+        }
+        audit(b.action === "status" ? b.status : b.action, x.id);
+        return send({ ok: true });
+      }
+      send({ error: "Страница не найдена" }, undefined, 404);
+    } catch (e) {
+      if (!res.headersSent)
+        send({ error: e.http ? e.message : "Не удалось выполнить операцию" }, undefined, e.http || 500);
+    }
+  });
+  server.on("close", () => db.close());
+  return server;
+}
+if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.umask(0o077);
+  const port = Number(process.env.PORT || 48207);
+  const folder =
+    process.env.RADIO_LOCAL_DIR || join(homedir(), "Library", "Application Support", "RadioMTS-local");
+  editorServer(folder).listen(port, "127.0.0.1", () =>
+    console.log("Кабинет редактора · http://127.0.0.1:" + port + "/admin"),
+  );
+}

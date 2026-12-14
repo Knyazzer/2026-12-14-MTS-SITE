@@ -1,0 +1,1141 @@
+import { createRoot } from "react-dom/client";
+import { useState as state, useEffect as effect, useRef as ref } from "react";
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  FileDown,
+  X,
+  Eye,
+  EyeOff,
+  Search,
+  ArrowUpRight,
+  LockKeyhole,
+  RotateCw,
+  ShieldCheck,
+  Menu,
+  Pencil,
+  ListMusic,
+  Play,
+  Star,
+  Mic,
+  ChartNoAxesColumn,
+  ArrowLeft,
+  Ban,
+} from "lucide-react";
+import { regions, states, sections, queues, onAir, csv, keyFor, topTracks, phaseAt } from "./shared.mjs";
+import { topics, names, bands, jingle } from "../content.js";
+const localTime = (ts) =>
+  new Date(ts).toLocaleString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Moscow",
+  });
+const yes = (v) => (v ? "Да" : "Нет");
+const buttonText = {
+  approved: "Одобрить",
+  aired: "В эфире",
+  rejected: "Отклонить",
+  pending: "На модерацию",
+};
+async function api(action, body) {
+  const res = await fetch(
+    "/admin/api/" + action,
+    body
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      : { cache: "no-store" },
+  );
+  let value = await res.json();
+  if (!res.ok)
+    throw Object.assign(new Error(value.error || "Не удалось сохранить"), { status: res.status });
+  return value;
+}
+function download(name, rows) {
+  const url = URL.createObjectURL(new Blob([csv(rows)], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name + ".csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+function Select({ label, value, onChange, options }) {
+  return (
+    <label className="select">
+      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+        {options.map((o) => {
+          const [key, label] = Array.isArray(o) ? o : [o, o];
+          return (
+            <option value={key} key={key}>
+              {label}
+            </option>
+          );
+        })}
+      </select>
+      <ChevronDown />
+    </label>
+  );
+}
+function Password({ title, name, fresh }) {
+  const [show, toggle] = state(false);
+  return (
+    <label>
+      {title}
+      <div className="pass">
+        <input
+          required
+          type={show ? "text" : "password"}
+          name={name}
+          maxLength={256}
+          minLength={fresh ? 12 : 1}
+          autoComplete={fresh ? "new-password" : "current-password"}
+        />
+        <button
+          type="button"
+          aria-label={show ? "Скрыть пароль" : "Показать пароль"}
+          onClick={() => toggle(!show)}
+        >
+          {show ? <EyeOff /> : <Eye />}
+        </button>
+      </div>
+    </label>
+  );
+}
+function Login({ setup, onLogin }) {
+  const [err, error] = state(""),
+    [busy, lock] = state(false);
+  async function submit(e) {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(e.target));
+    error("");
+    if (setup && v.password !== v.confirm) return error("Пароли не совпадают");
+    lock(true);
+    try {
+      onLogin(await api(setup ? "setup" : "login", { login: v.login.trim(), password: v.password }));
+    } catch (e) {
+      error(e.message);
+      lock(false);
+    }
+  }
+  return (
+    <main className="gate">
+      <form onSubmit={submit} className="paper login">
+        <div className="brand">
+          <img src="/admin/logo.webp" alt="МТС" />
+          Радио МТС
+        </div>
+        <div>
+          <h1>{setup ? "Создание администратора" : "Вход в кабинет редактора"}</h1>
+          <p>
+            {setup
+              ? "Задайте отдельные данные для первого входа в локальный кабинет."
+              : "Введите логин и пароль администратора."}
+          </p>
+        </div>
+        <label>
+          Логин
+          <input
+            required
+            name="login"
+            autoComplete="username"
+            placeholder="Логин администратора"
+            minLength={3}
+            maxLength={96}
+          />
+        </label>
+        <Password name="password" fresh={setup} title={setup ? "Пароль от 12 знаков" : "Пароль"} />
+        {setup && <Password name="confirm" title="Повторите пароль" fresh />}
+        {err && <p role="alert">{err}</p>}
+        <button disabled={busy} className="primary">
+          {setup ? "Создать и войти" : "Войти"}
+          <ArrowUpRight />
+        </button>
+        <small>
+          <LockKeyhole />
+          Локальная версия · /admin
+        </small>
+      </form>
+    </main>
+  );
+}
+function Panel() {
+  const [user, auth] = state(),
+    [data, set] = state(),
+    [tab, go] = state("tracks"),
+    [drawer, expand] = state(false),
+    [error, fail] = state(""),
+    [notice, tell] = state(""),
+    [busy, lock] = state(false),
+    [demo, showDemo] = state(() => localStorage.getItem("radio-show-examples") !== "no");
+  const counter = ref(0),
+    timer = ref(),
+    inFlight = ref(false);
+  const toast = (text) => {
+    clearTimeout(timer.current);
+    tell(text);
+    timer.current = setTimeout(() => tell(""), 3200);
+  };
+  function leave() {
+    counter.current++;
+    set(null);
+    auth({});
+    go("tracks");
+    expand(false);
+    tell("");
+    fail("");
+  }
+  async function refresh() {
+    const n = ++counter.current;
+    try {
+      const d = await api("state");
+      if (n === counter.current) {
+        set(d);
+        fail("");
+      }
+    } catch (e) {
+      if (n !== counter.current) return;
+      if (e.status === 401) leave();
+      else fail("Нет связи с кабинетом. Проверьте локальный сервер.");
+    }
+  }
+  function start() {
+    api("session")
+      .then((info) => {
+        auth(info);
+        fail("");
+      })
+      .catch(() => fail("Не удалось открыть кабинет"));
+  }
+  effect(start, []);
+  effect(() => {
+    if (!user?.login) return;
+    refresh();
+    const interval = setInterval(() => {
+      if (!document.hidden && !inFlight.current) refresh();
+    }, 5000);
+    const onFocus = () => {
+      if (!inFlight.current) refresh();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [user?.login]);
+  async function mutate(action, fields = {}, msg = "") {
+    if (inFlight.current) return false;
+    inFlight.current = true;
+    lock(true);
+    try {
+      await api(action, fields);
+      if (action.startsWith("logout")) {
+        leave();
+        return true;
+      }
+      await refresh();
+      if (msg) toast(msg);
+      return true;
+    } catch (e) {
+      if (e.status === 401 && action !== "password") leave();
+      else {
+        toast(e.message);
+        await refresh();
+      }
+      return false;
+    } finally {
+      inFlight.current = false;
+      lock(false);
+    }
+  }
+  if (!user || (user.login && !data))
+    return (
+      <main className="gate">
+        {error ? <button onClick={user?.login ? refresh : start}>{error} · Повторить</button> : "Загрузка…"}
+      </main>
+    );
+  if (!user.login) return <Login setup={user.setup} onLogin={auth} />;
+  const rows = data.rows.filter((x) => demo || !x.sample);
+  const jump = (key) => {
+    go(key);
+    expand(false);
+    window.scrollTo(0, 0);
+  };
+  const props = { data, rows, tab, mutate, busy, jump, toast };
+  return (
+    <>
+      <header>
+        <div className="brand">
+          <button
+            className="hamburger"
+            aria-label="Разделы"
+            aria-expanded={drawer}
+            onClick={() => expand(!drawer)}
+          >
+            {drawer ? <X /> : <Menu />}
+          </button>
+          <img src="/admin/logo.webp" alt="МТС" />
+          Кабинет редактора
+        </div>
+        <div className="who">
+          <span>{user.login}</span>
+          <button disabled={busy} onClick={() => mutate("logout")}>
+            Выйти
+          </button>
+        </div>
+      </header>
+      <div className="shell">
+        <aside className={drawer ? "open" : ""}>
+          <nav aria-label="Разделы">
+            {Object.entries(sections).map(([key, title]) => {
+              const n = rows.filter((x) => x.kind === key && x.status === "pending").length;
+              return (
+                <button key={key} aria-current={tab === key ? "page" : undefined} onClick={() => jump(key)}>
+                  {title}
+                  {n > 0 && <b>{n}</b>}
+                </button>
+              );
+            })}
+          </nav>
+          <div className="environment">
+            <label>
+              <input
+                type="checkbox"
+                checked={demo}
+                onChange={(e) => {
+                  localStorage.setItem("radio-show-examples", e.target.checked ? "yes" : "no");
+                  showDemo(e.target.checked);
+                }}
+              />
+              Показывать примеры
+            </label>
+            <a href="/" target="_blank" rel="noopener">
+              Открыть макет сайта <ArrowUpRight />
+            </a>
+            <small>Локальная версия · МСК</small>
+          </div>
+        </aside>
+        {drawer && <button className="veil" aria-label="Закрыть меню" onClick={() => expand(false)} />}
+        <main>
+          {error && (
+            <div role="alert">
+              {error} <button onClick={refresh}>Повторить</button>
+            </div>
+          )}
+          {tab === "stats" ? (
+            <Stats {...props} />
+          ) : tab === "settings" ? (
+            <Settings {...props} />
+          ) : (
+            <Queue key={tab} {...props} />
+          )}
+        </main>
+      </div>
+      {notice && (
+        <div className="notice" role="status">
+          {notice}
+        </div>
+      )}
+    </>
+  );
+}
+function Modal({ title, children, close }) {
+  const element = ref();
+  effect(() => {
+    let d = element.current;
+    d.showModal();
+    return () => d.close();
+  }, []);
+  return (
+    <dialog ref={element} onCancel={close} aria-label={title}>
+      <div className="between">
+        <h2>{title}</h2>
+        <button className="icon" aria-label="Закрыть" onClick={close}>
+          <X />
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+function Composer({ mutate, busy, enabled }) {
+  const [name, sign] = state("Ведущие"),
+    [text, type] = state("");
+  return (
+    <form
+      className="paper compose"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (await mutate("message", { name, text }, "Сообщение опубликовано в локальном чате")) type("");
+      }}
+    >
+      <label>
+        Подпись
+        <input value={name} onChange={(e) => sign(e.target.value)} maxLength={60} />
+      </label>
+      <label>
+        Сообщение
+        <input
+          value={text}
+          onChange={(e) => type(e.target.value)}
+          maxLength={300}
+          placeholder="Сообщение от ведущих"
+        />
+      </label>
+      <button className="primary" disabled={!enabled || busy || !name.trim() || !text.trim()}>
+        {enabled ? "Написать в чат" : "Чат отключён"}
+      </button>
+    </form>
+  );
+}
+function Card({ item: x, data, rows, mutate, busy, show }) {
+  const blocked = data.blocked.includes(x.author),
+    media = "/admin/media/" + x.id;
+  const edit = (action, extra = {}) => mutate("edit", { id: x.id, rev: x.rev, action, ...extra });
+  const buttons =
+    x.kind === "chat"
+      ? x.status === "approved"
+        ? ["rejected"]
+        : ["approved", "rejected"]
+      : ["approved", ...(onAir.includes(x.kind) ? ["aired"] : []), "rejected"];
+  return (
+    <article className="paper entry">
+      <div className="meta">
+        <span>№{x.id}</span>
+        <time>{localTime(x.created)}</time>
+        <strong>
+          {x.name}
+          {x.city ? ", " + x.city : ""}
+        </strong>
+        {x.email && <span>{x.email}</span>}
+        {x.sample === 1 && <small>Пример</small>}
+        <span className={"status " + x.status}>{states[x.status]}</span>
+      </div>
+      {x.category && (
+        <div className="details">
+          {x.category}
+          {x.ready ? " · Готов к эфиру" : ""}
+        </div>
+      )}
+      {x.to && (
+        <div className="details">
+          Кому — {x.to} · {x.consent ? "Можно в эфир" : "Без разрешения на эфир"}
+        </div>
+      )}
+      <p>{x.text}</p>
+      {x.original && <small>Исходное название — {x.original}</small>}
+      {x.team && <div className="details">{x.team}</div>}
+      {x.phone && <div className="details">Телефон · {x.phone}</div>}
+      {x.round && (
+        <div className="details">
+          Окошко №{x.round} · {String(x.round).padStart(2, "0")}:00
+        </div>
+      )}
+      {x.region && (
+        <div className="details">
+          Регион · <b>{x.region}</b>　 Запросов в регионе ·{" "}
+          <b>
+            {
+              new Set(
+                rows
+                  .filter(
+                    (v) =>
+                      v.kind === "tracks" &&
+                      v.status !== "rejected" &&
+                      v.region === x.region &&
+                      keyFor(x.text) === keyFor(v.text),
+                  )
+                  .map((v) => v.email || v.author),
+              ).size
+            }
+          </b>
+        </div>
+      )}
+      {(x.mime || x.fixture) && (
+        <div className="media">
+          {x.kind === "cards" ? (
+            <button className="preview" onClick={() => show({ mode: "image", x })}>
+              <img src={media} alt="Посмотреть открытку" />
+            </button>
+          ) : (
+            <audio
+              src={media}
+              controls
+              preload="none"
+              onPlay={(e) =>
+                document.querySelectorAll("audio").forEach((a) => {
+                  if (a !== e.target) a.pause();
+                })
+              }
+            />
+          )}
+          <a
+            href={media}
+            download={
+              "radio-" +
+              x.id +
+              "." +
+              ({ "image/jpeg": "jpg", "audio/wav": "wav", "audio/webm": "webm", "audio/mp4": "m4a" }[
+                x.mime
+              ] || (x.fixture === "card" ? "webp" : "mp3"))
+            }
+          >
+            <Download />
+            Скачать {x.kind === "cards" ? "открытку" : "запись"}
+          </a>
+        </div>
+      )}
+      <div className="actions">
+        {x.kind === "stories" && (
+          <>
+            <button aria-pressed={!!x.interesting} onClick={() => edit("interesting")}>
+              <Star />
+              {x.interesting ? "Интересная" : "Отметить интересной"}
+            </button>
+            <button aria-pressed={!!x.selected} onClick={() => edit("selected")}>
+              <Mic />
+              {x.selected ? "В подборке для эфира" : "В подборку для эфира"}
+            </button>
+          </>
+        )}
+        {buttons
+          .filter((k) => k !== x.status)
+          .map((k) => (
+            <button
+              key={k}
+              className={k}
+              disabled={busy || (k === "aired" && x.consent === false)}
+              onClick={() => edit("status", { status: k })}
+            >
+              {k === "approved" ? <Check /> : k === "rejected" ? <X /> : <Play />}
+              {x.kind === "chat" ? (k === "approved" ? "Показать" : "Скрыть") : buttonText[k]}
+            </button>
+          ))}
+        {x.kind === "tracks" && (
+          <button onClick={() => show({ mode: "track", x })}>
+            <Pencil />
+            Уточнить трек
+          </button>
+        )}
+        {!x.host && (
+          <button className="block" onClick={() => show({ mode: "block", x, blocked })}>
+            {blocked ? "Вернуть доступ автору" : "Закрыть доступ автору"}
+          </button>
+        )}
+      </div>
+    </article>
+  );
+}
+function ActionModal({ dialog, show, mutate, busy }) {
+  const { mode, x, blocked } = dialog;
+  const close = () => show(null);
+  async function send(fields) {
+    if (await mutate("edit", { id: x.id, rev: x.rev, ...fields }, "Изменения сохранены")) close();
+  }
+  if (mode === "image")
+    return (
+      <Modal title={"Открытка №" + x.id} close={close}>
+        <img className="enlarged" alt={x.text} src={"/admin/media/" + x.id} />
+      </Modal>
+    );
+  if (mode === "block")
+    return (
+      <Modal title={blocked ? "Вернуть доступ автору?" : "Закрыть доступ автору?"} close={close}>
+        <p>
+          <b>{x.name}</b>{" "}
+          {blocked
+            ? "снова сможет отправлять заявки и писать в чат."
+            : "не сможет отправлять новые заявки и писать в чате. Прежние записи останутся в кабинете."}
+        </p>
+        <div className="actions">
+          <button
+            disabled={busy}
+            className="primary"
+            onClick={() => send({ action: "block", blocked: !blocked })}
+          >
+            {blocked ? "Вернуть доступ" : "Закрыть доступ"}
+          </button>
+          <button onClick={close}>Отмена</button>
+        </div>
+      </Modal>
+    );
+  return (
+    <Modal title="Уточнить трек" close={close}>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send({ action: "track", ...Object.fromEntries(new FormData(e.target)) });
+        }}
+      >
+        <p>Одинаковые названия объединяются в рейтинге. Исходная заявка сохранится.</p>
+        <label>
+          Исполнитель и название
+          <input name="text" defaultValue={x.text} minLength={2} maxLength={160} required />
+        </label>
+        <label>
+          Регион
+          <select name="region" defaultValue={x.region}>
+            {regions.map((r) => (
+              <option key={r}>{r}</option>
+            ))}
+          </select>
+        </label>
+        <button disabled={busy} className="primary">
+          Сохранить
+        </button>
+      </form>
+    </Modal>
+  );
+}
+function exportQueue(tab, rows) {
+  const fields = {
+    id: "Номер",
+    created: "Дата (МСК)",
+    name: "Автор",
+    city: "Город",
+    email: "Почта",
+    status: "Статус",
+    text: "Текст",
+    region: "Регион",
+    original: "Исходный трек",
+    category: "Категория",
+    phone: "Телефон",
+    team: "Отдел",
+    ready: "Готов к эфиру",
+    interesting: "Интересная",
+    selected: "Подборка",
+    to: "Кому",
+    consent: "Согласие на эфир",
+    round: "Окошко",
+    sample: "Пример",
+  };
+  const keys = Object.keys(fields).filter((k) => rows.some((x) => x[k] != null));
+  download(sections[tab], [
+    keys.map((k) => fields[k]),
+    ...rows.map((x) =>
+      keys.map((k) =>
+        k === "created"
+          ? localTime(x[k])
+          : k === "status"
+            ? states[x.status]
+            : typeof x[k] === "boolean"
+              ? yes(x[k])
+              : x[k],
+      ),
+    ),
+  ]);
+}
+const regionOptions = [["", "Все регионы"], ...regions.slice().sort((a, b) => a.localeCompare(b, "ru"))];
+function Leaders({ rows, region, chooseRegion, drill, country = false }) {
+  const [approved, only] = state(false);
+  const groups = region ? [region] : country ? ["", ...regions] : regions;
+  const charts = groups.map((r) => [r, topTracks(rows, r, approved)]);
+  function exportAll() {
+    download("Топ-10 — " + (region || "регионы") + (rows.some((x) => x.sample) ? " (с примерами)" : ""), [
+      ["Регион", "Место", "Трек", "Участники"],
+      ...charts.flatMap(([r, items]) => items.map((t, i) => [r || "Вся страна", i + 1, t.title, t.count])),
+    ]);
+  }
+  return (
+    <div className="stack charts">
+      <div className="between">
+        <Select label="Регион рейтинга" value={region} onChange={chooseRegion} options={regionOptions} />
+        <label className="check">
+          <input type="checkbox" checked={approved} onChange={(e) => only(e.target.checked)} />
+          Только одобренные
+        </label>
+        <button className="export" onClick={exportAll}>
+          <FileDown />
+          Выгрузить топ-10 (CSV)
+        </button>
+      </div>
+      <p className="hint">
+        {rows.some((x) => x.sample) && <b>Включены примеры. </b>}Один запрос на трек от участника.
+        Отклонённые заявки исключены. {drill ? "Нажмите на трек, чтобы увидеть заявки." : ""}
+      </p>
+      <div className={"chartsGrid " + (region ? "single" : "")}>
+        {charts.map(([r, items]) => (
+          <section className="paper chart" key={r}>
+            <div className="between">
+              <h2>{r || "Вся страна"}</h2>
+              <small>Запросы</small>
+            </div>
+            {items.length === 0 && <p className="empty">Нет подходящих заявок</p>}
+            {items.map((item, i) => {
+              const Tag = drill ? "button" : "div";
+              return (
+                <Tag
+                  key={item.key}
+                  className="trackRow"
+                  onClick={drill ? () => drill(r, item, approved) : undefined}
+                >
+                  <b>{i + 1}</b>
+                  <span>
+                    {item.title}
+                    <i style={{ width: (100 * item.count) / items[0].count + "%" }} />
+                  </span>
+                  <strong>{item.count}</strong>
+                  {drill && <ChevronRight />}
+                </Tag>
+              );
+            })}
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}
+function Queue(props) {
+  const { rows, tab, data } = props;
+  const tracks = tab === "tracks";
+  const [filter, status] = state(tab === "chat" ? "all" : "pending"),
+    [q, search] = state(""),
+    [region, select] = state(""),
+    [view, mode] = state("list"),
+    [order, sort] = state("new"),
+    [cat, category] = state(""),
+    [selection, selectStory] = state(""),
+    [page, paginate] = state(0),
+    [dialog, show] = state(),
+    [match, focus] = state(null);
+  const filtered = rows.filter(
+    (x) =>
+      x.kind === tab &&
+      (filter === "all" || filter === x.status) &&
+      (!region || x.region === region) &&
+      (!cat || x.category === cat || String(x.round) === cat) &&
+      (!selection || x[selection]) &&
+      (!match || (keyFor(x.text) === match.key && x.status !== "rejected")) &&
+      (!q ||
+        keyFor(
+          [
+            x.name,
+            x.email,
+            x.city,
+            x.text,
+            x.to,
+            x.phone,
+            x.team,
+            x.region,
+            x.category,
+            x.original,
+            x.id,
+          ].join(" "),
+        ).includes(keyFor(q))),
+  );
+  filtered.sort((a, b) =>
+    order === "region"
+      ? a.region.localeCompare(b.region, "ru") || b.created - a.created
+      : order === "old"
+        ? a.created - b.created
+        : b.created - a.created,
+  );
+  const pages = Math.max(1, Math.ceil(filtered.length / 15)),
+    index = Math.min(page, pages - 1);
+  const change = (fn) => (v) => {
+    paginate(0);
+    focus(null);
+    fn(v);
+  };
+  function clear() {
+    search("");
+    category("");
+    selectStory("");
+    select("");
+    status("all");
+    paginate(0);
+    focus(null);
+  }
+  function drill(r, item, approved) {
+    clear();
+    select(r);
+    focus(item);
+    status(approved ? "approved" : "all");
+    mode("list");
+    window.scrollTo(0, 0);
+  }
+  const statuses = ["all", "pending", "approved", ...(onAir.includes(tab) ? ["aired"] : []), "rejected"];
+  return (
+    <div className="stack">
+      <div className="between heading">
+        <h1>{sections[tab]}</h1>
+        {tracks && (
+          <div className="pills modes">
+            {[
+              ["list", "Заявки"],
+              ["top", "Топ-10 по регионам"],
+            ].map(([key, title]) => (
+              <button key={key} aria-pressed={view === key} onClick={() => mode(key)}>
+                {title}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {view === "top" ? (
+        <Leaders region={region} chooseRegion={change(select)} rows={rows} drill={drill} />
+      ) : (
+        <>
+          <div className="tools">
+            <div className="pills" aria-label="Статус">
+              {statuses.map((k) => (
+                <button key={k} aria-pressed={filter === k} onClick={() => change(status)(k)}>
+                  {states[k]}
+                </button>
+              ))}
+            </div>
+            <div className="search">
+              <Search />
+              <input
+                type="search"
+                aria-label="Поиск"
+                placeholder="Поиск"
+                value={q}
+                onChange={(e) => change(search)(e.target.value)}
+              />
+            </div>
+            <button
+              className="export"
+              disabled={!filtered.length}
+              onClick={() => exportQueue(tab, filtered)}
+            >
+              <FileDown />
+              Выгрузить в Excel (CSV)
+            </button>
+          </div>
+          <div className="line">
+            {tracks && (
+              <>
+                <Select label="Регион" value={region} onChange={change(select)} options={regionOptions} />
+                <Select
+                  label="Сортировка"
+                  value={order}
+                  onChange={sort}
+                  options={[
+                    ["new", "Сначала новые"],
+                    ["old", "Сначала старые"],
+                    ["region", "По регионам А–Я"],
+                  ]}
+                />
+              </>
+            )}
+            {tab === "stories" && (
+              <>
+                <Select
+                  label="Категория"
+                  value={cat}
+                  onChange={change(category)}
+                  options={[["", "Все категории"], ...topics]}
+                />
+                <Select
+                  label="Подборка"
+                  value={selection}
+                  onChange={change(selectStory)}
+                  options={[
+                    ["", "Все истории"],
+                    ["interesting", "Интересные"],
+                    ["selected", "В подборке для эфира"],
+                    ["ready", "Готовы к эфиру"],
+                  ]}
+                />
+              </>
+            )}
+            {tab === "answers" && (
+              <Select
+                label="Окошко"
+                value={cat}
+                onChange={change(category)}
+                options={[["", "Все окошки"], ...[8, 9, 10, 11].map((n) => [n, "Окошко №" + n])]}
+              />
+            )}
+            {match && (
+              <button onClick={() => mode("top")}>
+                <ArrowLeft />К топ-10
+              </button>
+            )}
+            {(match || q || region || cat || selection) && (
+              <button onClick={clear}>
+                <X />
+                Сбросить
+              </button>
+            )}
+            <small>Найдено · {filtered.length}</small>
+          </div>
+          {match && <h2>{match.title}</h2>}
+          {tab === "chat" && <Composer {...props} enabled={data.config.chat} />}
+          {filtered.length === 0 && <div className="paper empty">Здесь пока пусто</div>}
+          {filtered.slice(index * 15, index * 15 + 15).map((x) => (
+            <Card key={x.id} item={x} show={show} {...props} />
+          ))}
+          {pages > 1 && (
+            <div className="pager">
+              <button
+                disabled={!index}
+                onClick={() => {
+                  paginate(index - 1);
+                  window.scrollTo(0, 0);
+                }}
+              >
+                <ChevronLeft />
+                Назад
+              </button>
+              {index + 1} из {pages}
+              <button
+                disabled={index >= pages - 1}
+                onClick={() => {
+                  paginate(index + 1);
+                  window.scrollTo(0, 0);
+                }}
+              >
+                Далее
+                <ChevronRight />
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      {dialog && <ActionModal {...props} dialog={dialog} show={show} />}
+    </div>
+  );
+}
+function Stats({ rows, data, jump }) {
+  const [region, select] = state("");
+  const { metrics, events } = data;
+  const total = (n) => events.filter((x) => x.name === n).reduce((a, x) => a + x.n, 0);
+  const panels = [
+    ["Типажи теста", "quiz", names, 0, "Прошли тест — " + total("quiz")],
+    [
+      "Частоты BRAIN",
+      "forecast",
+      bands.map((s, i) => "BRAIN"[i] + " · " + s),
+      0,
+      "Открыли — " +
+        total("receiver") +
+        " · Получили прогноз — " +
+        metrics.listeners +
+        " · Скачали — " +
+        total("forecastSave"),
+    ],
+    ...["Стиль", "Эффект", "Фраза"].map((n, i) => [
+      "Джингл · " + n,
+      "jingle",
+      jingle[i].map((x) => x.label),
+      i,
+      i === 0
+        ? "Собрали — " +
+          total("jingle") +
+          " · Участников — " +
+          metrics.makers +
+          " · Скачали — " +
+          total("jingleSave")
+        : "",
+    ]),
+    ["Звуковая карта · Голоса", "map", regions, 0, "Всего — " + total("map")],
+  ];
+  return (
+    <div className="stack">
+      <h1>Статистика</h1>
+      {rows.some((x) => x.sample) && (
+        <small>В количестве заявок и рейтингах учтены примеры. Их можно отключить в меню.</small>
+      )}
+      <div className="numbers">
+        {[
+          [metrics.total, "Вошли на сайт"],
+          [metrics.today, "Были за сутки"],
+          [total("forecast"), "Предсказания"],
+          ...queues.map((k) => [rows.filter((x) => x.kind === k).length, sections[k], k]),
+        ].map(([n, label, key]) => (
+          <button key={label} disabled={!key} onClick={() => jump(key)} className="paper">
+            <strong>{n}</strong>
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+      <div className="chartsGrid">
+        {panels.map(([title, event, labels, col, note]) => (
+          <section className="paper chart" key={title}>
+            <h2>{title}</h2>
+            {labels.map((label, i) => {
+              const n = events
+                .filter((x) => x.name === event && +x.value.split(",")[col] === i)
+                .reduce((a, x) => a + x.n, 0);
+              const pct = Math.round((100 * n) / (total(event) || 1));
+              return (
+                <div key={i} className="metric">
+                  <span>{label}</span>
+                  <b>
+                    {n} · {pct}%
+                  </b>
+                  <div>
+                    <i style={{ width: pct + "%" }} />
+                  </div>
+                </div>
+              );
+            })}
+            {note && <small>{note}</small>}
+          </section>
+        ))}
+      </div>
+      <h2>Топ-10 треков по стране и регионам</h2>
+      <Leaders country rows={rows} region={region} chooseRegion={select} />
+    </div>
+  );
+}
+function Settings({ data, mutate, busy, toast }) {
+  const [c, change] = state(data.config),
+    [version, rev] = state(data.version),
+    [confirm, ask] = state(false);
+  function input(k, label, type = "text", hint = "") {
+    const props = { value: c[k], onChange: (e) => change({ ...c, [k]: e.target.value }) };
+    return (
+      <label>
+        {label}
+        {type === "area" ? <textarea {...props} /> : <input type={type} {...props} />}
+        {hint && <small>{hint}</small>}
+      </label>
+    );
+  }
+  const checkbox = (k, label) => (
+    <label className="check">
+      <input type="checkbox" checked={c[k]} onChange={(e) => change({ ...c, [k]: e.target.checked })} />
+      {label}
+    </label>
+  );
+  async function submit(e) {
+    e.preventDefault();
+    if (await mutate("settings", { config: c, version }, "Настройки сохранены")) rev(version + 1);
+  }
+  const phase = phaseAt(c);
+  return (
+    <div className="stack settings">
+      <h1>Настройки</h1>
+      <form onSubmit={submit} className="stack">
+        <section className="paper stack">
+          <h2>Даты</h2>
+          <div className="fields">
+            {input("start", "Первое окошко открывается", "date")}
+            {input("date", "Дата эфира", "date")}
+            {input("time", "Начало эфира по Москве", "time")}
+          </div>
+          <p>Окошки 1–7 открываются в полночь. Окошки 8–11 сменяют друг друга каждый час с начала эфира.</p>
+          {input("header", "Подпись эфира в шапке")}
+          {checkbox("final", "Открыть финальное окошко №12 по команде режиссёра в эфире")}
+          {checkbox("preview", "Открыть все окошки сейчас для проверки")}
+          <small>
+            {phase === 0
+              ? "Макет открыт для проверки всех заданий"
+              : phase < 0
+                ? "До старта"
+                : phase === 13
+                  ? "Эфир завершён"
+                  : "Сейчас открыто окошко №" + phase}
+          </small>
+        </section>
+        <section className="paper stack">
+          <h2>Эфир</h2>
+          {input("title", "Название передачи")}
+          {input("subtitle", "Подпись под названием")}
+          {input(
+            "stream",
+            "Аудиопоток",
+            "url",
+            "Прямая HTTPS-ссылка. Оставьте поле пустым, чтобы отключить радио.",
+          )}
+          {input(
+            "video",
+            "Видео эфира",
+            "url",
+            "Ссылка для встраивания. При пустом поле используется виджет COMDI из макета.",
+          )}
+          <label>
+            Когда показывать видео
+            <select value={c.visibility} onChange={(e) => change({ ...c, visibility: e.target.value })}>
+              <option value="always">Всегда</option>
+              <option value="live">Только в эфире</option>
+              <option value="off">Только заставка</option>
+            </select>
+          </label>
+          {input(
+            "ending",
+            "Ролик в финальном окошке №12",
+            "url",
+            "Прямая ссылка на MP4 или встраивание. Пустое поле оставляет демонстрационный ролик.",
+          )}
+          {checkbox("chat", "Чат включён")}
+          {checkbox("moderated", "Показывать сообщения только после проверки редактором")}
+        </section>
+        <section className="paper stack">
+          <h2>Вход участников</h2>
+          {input(
+            "domains",
+            "Разрешённые домены почты",
+            "area",
+            "По одному в строке. Проверяется полное совпадение домена.",
+          )}
+          {input(
+            "allowed",
+            "Отдельные адреса для входа",
+            "area",
+            "Через запятую или с новой строки. Для демонстрационного профиля оставьте anna@example.org.",
+          )}
+          <h2>Регистрация</h2>
+          {input("companies", "Компании", "area", "По одной компании в строке.")}
+        </section>
+        <section className="paper stack">
+          <h2>ИИ-открытки</h2>
+          {checkbox("ai", "Запросить ИИ-обработку открыток")}
+          <small>
+            Сохранение параметра не подключает внешний сервис. В макете открытки создаются в браузере.
+          </small>
+        </section>
+        <div className="stickySave">
+          <button disabled={busy} className="primary">
+            Сохранить настройки
+          </button>
+        </div>
+      </form>
+      <section className="paper stack">
+        <h2>Безопасность</h2>
+        <form
+          className="stack"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const form = e.target;
+            if (
+              await mutate(
+                "password",
+                Object.fromEntries(new FormData(form)),
+                "Пароль изменён. Остальные сеансы завершены",
+              )
+            )
+              form.reset();
+          }}
+        >
+          <Password title="Старый пароль" name="old" />
+          <Password title="Новый пароль от 12 знаков" name="password" fresh />
+          <div className="actions">
+            <button disabled={busy}>Сменить пароль</button>
+            <button type="button" className="block" onClick={() => ask(true)}>
+              Выйти на всех устройствах
+            </button>
+          </div>
+        </form>
+      </section>
+      {confirm && (
+        <Modal title="Завершить все сеансы?" close={() => ask(false)}>
+          <p>Потребуется снова войти в кабинет на всех устройствах, включая это.</p>
+          <div className="actions">
+            <button className="primary" onClick={() => mutate("logout-all")}>
+              Завершить сеансы
+            </button>
+            <button onClick={() => ask(false)}>Отмена</button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+createRoot(document.getElementById("root")).render(<Panel />);
