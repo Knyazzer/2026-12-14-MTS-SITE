@@ -171,8 +171,8 @@ small,
   border-radius: 16px;
   background: var(--red);
   color: white;
-  min-height: 52px;
-  padding: 14px 22px;
+  min-height: 44px;
+  padding: 9px 16px;
   font: 700 12px/16px Wide, Text, sans-serif;
   letter-spacing: 0.05em;
   text-align: center;
@@ -193,8 +193,13 @@ small,
   opacity: 1;
 }
 .button svg {
-  width: 24px;
-  height: 24px;
+  width: 18px;
+  height: 18px;
+}
+.button.guide,
+.videoDetails .button {
+  min-height: 40px;
+  padding-block: 8px;
 }
 .button.secondary {
   color: var(--ink);
@@ -308,7 +313,8 @@ small,
   background: linear-gradient(#d9d4fb, #b9b2f2);
 }
 .account button:last-child {
-  padding-inline: 12px;
+  min-height: 36px;
+  padding: 6px 12px;
 }
 .account button:first-child:hover,
 footer button:not(.button):hover {
@@ -855,8 +861,8 @@ aside {
 }
 .chatForm .button {
   padding: 0;
-  width: 52px;
-  flex: 0 0 52px;
+  width: 44px;
+  flex: 0 0 44px;
 }
 .latest {
   position: absolute;
@@ -1328,12 +1334,27 @@ dialog::-webkit-scrollbar {
   text-transform: uppercase;
   margin: 5px 0 12px;
 }
+.quizResultDetails {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
 .quizResultNote {
-  margin-top: 16px;
+  padding: 10px 12px;
+  border: 1px solid #e8e2fa;
+  border-radius: 14px;
+  background: #f5f2ff;
+  font-size: 14px;
 }
 .quizResultNote strong {
   display: block;
   margin-bottom: 4px;
+  color: #41377e;
+}
+.quizResultNote + .quizResultNote {
+  border-color: #e1e6fa;
+  background: #f1f5ff;
 }
 .resultBtns {
   display: flex;
@@ -1342,6 +1363,13 @@ dialog::-webkit-scrollbar {
 }
 .resultBtns .button {
   flex: auto;
+}
+.quizResult + .resultBtns {
+  justify-content: center;
+}
+.quizResult + .resultBtns .button {
+  flex: 0 1 auto;
+  max-width: 100%;
 }
 .success > svg {
   width: 56px;
@@ -2031,6 +2059,9 @@ dialog .toast {
     grid-template-columns: 1fr;
     gap: 16px;
   }
+  .quizResultDetails {
+    grid-template-columns: 1fr;
+  }
   .portrait {
     width: min(68%, 240px);
     margin: auto;
@@ -2044,6 +2075,9 @@ dialog .toast {
   }
   .resultBtns .button:last-child {
     flex-basis: 100%;
+  }
+  .quizResult + .resultBtns .button:last-child {
+    flex-basis: auto;
   }
   .snow:not(.entry) .banner {
     gap: 6px;

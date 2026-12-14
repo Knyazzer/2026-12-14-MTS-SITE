@@ -1864,6 +1864,8 @@ function Quiz() {
             <p className="muted">Твой новогодний персонаж</p>
             <h3>{result.name}</h3>
             <p>{result.description}</p>
+          </div>
+          <div className="quizResultDetails">
             <p className="quizResultNote">
               <strong>Твоя суперсила:</strong> {result.superpower}
             </p>
