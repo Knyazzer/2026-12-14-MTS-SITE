@@ -1316,6 +1316,7 @@ dialog::-webkit-scrollbar {
 }
 .quizBack {
   align-self: flex-start;
+  color: var(--red);
 }
 @media (prefers-reduced-motion: reduce) {
   .quizProgressTrack > div {
