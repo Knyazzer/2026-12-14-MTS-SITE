@@ -1290,16 +1290,37 @@ dialog::-webkit-scrollbar {
   color: var(--red);
   padding: 6px;
 }
-.progress {
+.quizProgress {
+  display: grid;
+  gap: 8px;
+}
+.quizProgressLabel {
+  color: var(--mut);
+  font-size: 13px;
+}
+.quizProgressLabel span {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.quizProgressTrack {
   height: 6px;
+  overflow: hidden;
   background: #e4e6f4;
   border-radius: 6px;
 }
-.progress div {
+.quizProgressTrack > div {
   height: 100%;
   background: var(--red);
-  border-radius: 6px;
-  transition: width 0.25s;
+  border-radius: inherit;
+  transition: width 0.25s ease;
+}
+.quizBack {
+  align-self: flex-start;
+}
+@media (prefers-reduced-motion: reduce) {
+  .quizProgressTrack > div {
+    transition: none;
+  }
 }
 .swap {
   animation: enter 0.32s ease both;
