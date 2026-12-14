@@ -1,0 +1,14 @@
+{
+  "scripts": {
+    "build": "node build.cjs && node editor/build.cjs",
+    "test": "node --test editor/server.test.mjs media.test.mjs",
+    "start": "node editor/server.mjs"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "lucide-react": "^1.91.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "russia-cities-data": "^1.0.6"
+  }
+}

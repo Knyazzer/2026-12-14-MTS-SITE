@@ -1,0 +1,52 @@
+name: Check MTS deployment
+
+on:
+  push:
+    branches: [dev, master]
+  pull_request:
+    branches: [dev, master]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build and test the current prototype
+        working-directory: design-prototype
+        run: |
+          npm ci
+          npm run build
+          npm test
+      - name: Validate deployment scripts and configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n deploy/release.sh
+          for revision in '' master ../../etc/passwd 123 'deadbeef;id'; do
+            status=0
+            bash deploy/release.sh "$revision" || status=$?
+            test "$status" = 2
+          done
+          config=$(mktemp -d)
+          trap 'rm -rf -- "$config"' EXIT
+          touch "$config/runtime.env"
+          MTS_IMAGE=mts-site:ci MTS_BIND_PORT=18000 \
+            docker compose --project-directory "$config" -f deploy/compose.yaml config --quiet
+      - name: Build and verify the application image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --tag mts-site:ci .
+          user=$(docker image inspect --format '{{.Config.User}}' mts-site:ci)
+          test -n "$user" && test "${user%%:*}" != root && test "${user%%:*}" != 0
+          health=$(docker image inspect --format '{{json .Config.Healthcheck.Test}}' mts-site:ci)
+          test "$health" != null && test "$health" != '["NONE"]' && test "$health" != '[]'

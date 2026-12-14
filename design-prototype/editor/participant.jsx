@@ -1,0 +1,239 @@
+import { useEffect, useRef, useState } from "react";
+import { defaults } from "./shared.mjs";
+export const linked = !!document.querySelector('meta[name="radio-local"]');
+async function local(path, data) {
+  const r = await fetch(
+    "/local/" + path,
+    data
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }
+      : { cache: "no-store" },
+  );
+  let res = await r.json();
+  if (!r.ok) throw Error(res.error);
+  return res;
+}
+let currentProfile;
+export async function allowedEmail(email) {
+  return local("check-email", { email });
+}
+export function event(name, value = "") {
+  if (linked) local("event", { name, value: String(value), email: currentProfile }).catch(() => {});
+}
+const status = { pending: "На проверке", approved: "Одобрено", rejected: "Отклонено", aired: "В эфире" };
+export function usePortal(user, mode, patch, setMapData, notify) {
+  const [config, configure] = useState(defaults),
+    last = useRef(),
+    generation = useRef(0),
+    saved = useRef(""),
+    first = useRef(true);
+  function apply(data) {
+    const c = data.config;
+    configure(c);
+    if (last.current !== data.phase) {
+      mode(data.phase);
+      last.current = data.phase;
+    }
+    if (!user) return;
+    currentProfile = user.email;
+    if (first.current) {
+      first.current = false;
+      event("visit");
+    }
+    const next = JSON.stringify([data.mine, data.stories, data.chat, data.blocked, user.email]);
+    if (saved.current === next) return;
+    saved.current = next;
+    const filter = (k) =>
+      data.mine
+        .filter((x) => x.kind === k)
+        .map((x) => ({ ...x, cat: x.category, status: status[x.status] }));
+    const songs = filter("tracks"),
+      stories = filter("stories"),
+      traditions = filter("traditions"),
+      guesses = {};
+    filter("answers").forEach((x) => (guesses[x.round] ??= []).push({ ...x, time: time(x.created) }));
+    const posts = data.chat.map((x) => ({
+      ...x,
+      time: time(x.created),
+      status: x.mine
+        ? { pending: "На проверке", approved: "Опубликовано", rejected: "Не опубликовано" }[x.status]
+        : null,
+    }));
+    patch((old) => ({
+      ...old,
+      songs,
+      stories,
+      guesses,
+      posts,
+      blocked: data.blocked,
+      publishedStories: data.stories,
+      done: [
+        ...new Set([
+          ...old.done,
+          ...(songs.length ? [2] : []),
+          ...(stories.length ? [4] : []),
+          ...Object.keys(guesses).map(Number),
+        ]),
+      ],
+    }));
+    setMapData((old) => ({
+      ...old,
+      traditions: traditions.map((x) => ({
+        ...x,
+        account: user.email.trim().toLowerCase(),
+        name: user.first,
+        city: CITIES[user.city][0],
+      })),
+    }));
+  }
+  function time(t) {
+    return new Date(t).toLocaleTimeString("ru-RU", {
+      timeZone: "Europe/Moscow",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+  async function refresh() {
+    const n = ++generation.current;
+    const data = await local("state", { email: user?.email });
+    if (n === generation.current) apply(data);
+  }
+  useEffect(() => {
+    if (!linked) return;
+    first.current = true;
+    saved.current = "";
+    const poll = () =>
+      refresh().catch(() => {
+        if (first.current) notify("Нет связи с кабинетом редактора");
+      });
+    poll();
+    const clock = setInterval(() => {
+      if (!document.hidden) poll();
+    }, 3500);
+    window.addEventListener("focus", poll);
+    return () => {
+      clearInterval(clock);
+      window.removeEventListener("focus", poll);
+      generation.current++;
+    };
+  }, [user?.email]);
+  async function submit(kind, data) {
+    if (!linked) return {};
+    const request = {
+      ...data,
+      kind,
+      name: user.first + " " + user.last,
+      city: CITIES[user.city][0],
+      email: user.email,
+    };
+    let result;
+    try {
+      result = await local("entry", request);
+    } catch (e) {
+      throw Error(e.message || "Нет связи с редакцией");
+    }
+    await refresh().catch(() => notify("Заявка сохранена. Ожидаем обновления списка"));
+    return result;
+  }
+  return { config, submit };
+}
+export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
+  const [sent, done] = useState(false),
+    [err, error] = useState(""),
+    [busy, lock] = useState(false),
+    [dirty, mark] = useState(false);
+  if (sent)
+    return (
+      <div className="stack">
+        <h3>{air ? "Заявка передана редактору" : "Привет передан редактору"}</h3>
+        <p>Статус можно проверить в локальном кабинете.</p>
+        <Btn onClick={home}>К эфиру</Btn>
+      </div>
+    );
+  async function send(e) {
+    e.preventDefault();
+    if (busy) return;
+    lock(true);
+    error("");
+    try {
+      const data = Object.fromEntries(new FormData(e.target));
+      if (!air) {
+        data.consent = !!data.consent;
+        const file = data.recording;
+        delete data.recording;
+        if (file?.size) {
+          if (file.size > 6000000) throw Error("Размер записи до 6 МБ");
+          data.media = await new Promise((ok, fail) => {
+            const reader = new FileReader();
+            reader.onload = () => ok(reader.result.replace("audio/x-wav;", "audio/wav;"));
+            reader.onerror = () => fail(Error("Ошибка чтения"));
+            reader.readAsDataURL(file);
+          });
+        }
+      }
+      await portal.submit(air ? "air" : "greetings", data);
+      done(true);
+    } catch (e) {
+      error(e.message);
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <form className="stack" onSubmit={send} onChange={() => mark(true)} data-dirty={dirty}>
+      <small>Заявка сохранится в локальном кабинете редактора. Используй тестовые данные.</small>
+      <Owner />
+      {air ? (
+        <>
+          <Line title="Рубрика">
+            <select name="category">
+              {["История года", "Поздравление", "Традиция", "Будущее", "Игра", "Музыкальный привет"].map(
+                (x) => (
+                  <option key={x}>{x}</option>
+                ),
+              )}
+            </select>
+          </Line>
+          <Line title="Отдел">
+            <input name="team" maxLength={120} />
+          </Line>
+          <Line title="Телефон для связи">
+            <input
+              type="tel"
+              name="phone"
+              minLength={5}
+              maxLength={40}
+              required
+              placeholder="+7 000 000-00-00"
+            />
+          </Line>
+        </>
+      ) : (
+        <Line title="Кому">
+          <input required name="to" maxLength={140} />
+        </Line>
+      )}
+      <Line title={air ? "О чём хочешь рассказать?" : "Текст привета"}>
+        <textarea name="text" maxLength={500} required={air} />
+      </Line>
+      {!air && (
+        <>
+          <Line title="Голосовой привет · MP3 или WAV до 6 МБ">
+            <input name="recording" type="file" accept="audio/mpeg,audio/wav" />
+          </Line>
+          <label className="terms">
+            <input type="checkbox" name="consent" />
+            Разрешаю использовать привет в эфире
+          </label>
+        </>
+      )}
+      {err && (
+        <p role="alert" className="error">
+          {err}
+        </p>
+      )}
+      <Btn disabled={busy} type="submit">
+        {air ? "Отправить заявку" : "Отправить привет"}
+      </Btn>
+    </form>
+  );
+}

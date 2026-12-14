@@ -1,0 +1,28 @@
+name: Deploy MTS production
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mts-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'Megapolis-Media/2026-12-14-MTS-SITE' && github.ref == 'refs/heads/master' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://mts.knzteam.ru
+    steps:
+      - name: Authorize the master commit for the VPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          printf 'Approved %s for the MTS VPS. The timed server job checks CI and applies this revision.\n' "$GITHUB_SHA"

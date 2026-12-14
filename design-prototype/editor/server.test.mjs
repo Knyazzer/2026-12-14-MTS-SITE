@@ -1,0 +1,216 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { once } from "node:events";
+import { editorServer } from "./server.mjs";
+import { regions, defaults, phaseAt, topTracks, csv, queues } from "./shared.mjs";
+
+test("Закрытое HTTPS-превью не открывает кабинет и выдаёт защищённую сессию", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "radio-preview-"));
+  const previewPassword = randomBytes(24).toString("hex");
+  const editorPassword = randomBytes(24).toString("hex");
+  const origin = "https://mts.test";
+  const server = editorServer(dir, { publicOrigin: origin, previewPassword, editorPassword }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true });
+  });
+  const local = "http://127.0.0.1:" + server.address().port;
+  const authorization = "Basic " + Buffer.from("review:" + previewPassword).toString("base64");
+  function request(path, { auth, data, cookie, host = "mts.test" } = {}) {
+    const headers = { host };
+    if (auth) headers.authorization = authorization;
+    if (cookie) headers.cookie = cookie;
+    if (data) Object.assign(headers, { origin, "content-type": "application/json" });
+    return new Promise((resolve, reject) => {
+      const req = httpRequest(local + path, { headers, method: data ? "POST" : "GET" }, (response) => {
+        const buffers = [];
+        response.on("data", (value) => buffers.push(value));
+        response.once("error", reject);
+        response.once("end", () => resolve({
+          status: response.statusCode,
+          headers: response.headers,
+          json: () => JSON.parse(Buffer.concat(buffers).toString()),
+        }));
+      });
+      req.once("error", reject);
+      req.end(data && JSON.stringify(data));
+    });
+  }
+  assert.equal((await request("/healthz")).status, 200);
+  assert.equal((await request("/admin")).status, 401);
+  assert.equal((await request("/admin", { auth: true, host: "other.test" })).status, 403);
+  assert.deepEqual(await (await request("/admin/api/session", { auth: true })).json(),
+    { setup: false, login: null, passwordOnly: true });
+  assert.equal((await request("/admin/api/setup", { auth: true, data: { password: editorPassword } })).status, 404);
+  const login = await request("/admin/api/login", { auth: true, data: { password: editorPassword } });
+  assert.equal(login.status, 200);
+  const [cookie] = login.headers["set-cookie"];
+  assert.match(cookie, /; Secure$/);
+  const result = await request("/admin/api/state", { auth: true, cookie: cookie.split(";")[0] });
+  assert.equal(result.status, 200);
+  assert.deepEqual((await result.json()).rows, []);
+});
+
+test("Региональный топ, уникальность и выгрузка", () => {
+  const r = regions[0],
+    row = { kind: "tracks", region: r, status: "pending", author: "a", text: "Трек — Ёлка" };
+  const records = [
+    row,
+    { ...row, text: " трек  - елка  " },
+    { ...row, author: "b", status: "approved" },
+    { ...row, author: "c", region: regions[1] },
+    { ...row, author: "d", status: "rejected" },
+  ];
+  assert.equal(topTracks(records, r)[0].count, 2);
+  assert.equal(topTracks(records, r, true)[0].count, 1);
+  assert.equal(topTracks(records)[0].count, 3);
+  assert.equal(topTracks(records, regions[2]).length, 0);
+  assert.equal(csv([["=1+1", 'трек;"джаз"']]), '\ufeff"\'=1+1";"трек;""джаз"""');
+});
+test("Этапы по московскому времени", () => {
+  const c = { ...defaults, preview: false };
+  for (const [date, v] of [
+    ["15T20:59", -1],
+    ["15T21:00", 1],
+    ["22T22:00", 7],
+    ["23T05:00", 8],
+    ["23T08:30", 11],
+    ["23T09:00", 13],
+  ]) {
+    assert.equal(phaseAt(c, Date.parse("2026-12-" + date + ":00Z")), v);
+  }
+  assert.equal(phaseAt({ ...c, final: true }, Date.parse("2026-12-23T08:45:00Z")), 12);
+});
+test("Сервер кабинета и восемь типов заявок", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "radio-test-"));
+  let server, base;
+  async function boot() {
+    server = editorServer(dir).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    base = "http://127.0.0.1:" + server.address().port;
+  }
+  await boot();
+  t.after(async () => {
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true });
+  });
+  const cookie = {};
+  async function call(path, who = "admin", data, code = 200, origin = base) {
+    const res = await fetch(base + path, {
+      method: data ? "POST" : "GET",
+      headers: { Origin: origin, Cookie: cookie[who] || "", "Content-Type": "application/json" },
+      body: data ? JSON.stringify(data) : undefined,
+    });
+    assert.equal(res.status, code, path + " " + who);
+    const c = res.headers.get("set-cookie");
+    if (c) {
+      assert.match(c, /HttpOnly; SameSite=Strict/);
+      cookie[who] = c.split(";")[0];
+    }
+    return res.headers.get("Content-Type").startsWith("application/json")
+      ? res.json()
+      : new Uint8Array(await res.arrayBuffer());
+  }
+  const endpoint = (action, data, status = 200, who = "admin") =>
+    call("/admin/api/" + action, who, data, status);
+  const login = { login: "qa", password: randomBytes(20).toString("hex") };
+  login.login += "admin";
+  const getSession = () => endpoint("session"),
+    state = () => endpoint("state");
+  assert.equal((await getSession()).setup, true);
+  await endpoint("state", undefined, 401);
+  await call("/admin/api/setup", "admin", login, 403, "http://outside.invalid");
+  await endpoint("setup", { ...login, password: "bad" }, 422);
+  await endpoint("setup", login);
+  await endpoint("setup", login, 409);
+  await endpoint("login", { ...login, password: "incorrect" }, 401, "guest");
+  await endpoint("login", login, 200, "second");
+  const first = await state();
+  assert.equal(
+    first.rows.some((x) => "hash" in x),
+    false,
+  );
+  for (const r of regions) assert.equal(topTracks(first.rows, r).length, 10);
+  const visitor = { name: "Тестовый слушатель", email: "anna@example.org", city: "Тула" };
+  const getSite = (who = "listener", email = visitor.email) => call("/local/state", who, { email });
+  assert.equal((await getSite()).config.allowed, undefined);
+  await getSite("other");
+  const create = (kind, info, code = 200, who = "listener") =>
+    call(
+      "/local/entry",
+      who,
+      { ...visitor, kind, text: "Проверка работы локального кабинета", ...info },
+      code,
+    );
+  const audio = readFileSync(new URL("../assets/snd/v1.mp3", import.meta.url));
+  const jpg = readFileSync(new URL("../assets/characters.jpg", import.meta.url));
+  const fixtures = {
+    air: { phone: "+7 000 000-00-00", team: "Отдел", category: "История" },
+    greetings: {
+      to: "Студия",
+      consent: false,
+      media: "data:audio/mpeg;base64," + audio.toString("base64"),
+    },
+    stories: { category: "Другое" },
+    tracks: { region: "Центр", text: "Группа — Новая песня" },
+    cards: { media: "data:image/jpeg;base64," + jpg.toString("base64") },
+    answers: { round: 9 },
+  };
+  for (const kind of queues) await create(kind, fixtures[kind]);
+  const data = await state(),
+    rows = data.rows.filter((x) => !x.sample);
+  assert.equal(rows.length, 8);
+  const entry = (kind) => rows.find((x) => x.kind === kind);
+  assert.equal((await getSite("other")).mine.length, 0);
+  assert.equal((await getSite("listener", "other@mts.ru")).mine.length, 0);
+  assert.equal((await getSite()).mine.length, 7);
+  assert.equal((await getSite("other")).chat.length, 0);
+  await create("tracks", { text: "группа - новая песня", region: "Центр" }, 422);
+  await create("tracks", { region: "Центр", email: "wrong@example.org" }, 422);
+  await create("stories", { edit: entry("stories").id, category: "Победа" }, 409, "other");
+  const media = "/admin/media/" + entry("greetings").id;
+  await call(media, "guest", undefined, 401);
+  assert.equal((await call(media)).length, audio.length);
+  await create("cards", { media: "data:image/jpeg;base64,IA==" }, 422);
+  const edit = (kind, action, other = {}, code = 200) =>
+    endpoint("edit", { id: entry(kind).id, rev: 0, action, ...other }, code);
+  await edit("greetings", "status", { status: "aired" }, 422);
+  await edit("stories", "selected");
+  await edit("stories", "interesting", {}, 409);
+  await edit("chat", "status", { status: "approved" });
+  assert.equal((await getSite("other")).chat.length, 1);
+  await endpoint("message", { name: "Студия", text: "Привет из студии" });
+  assert.equal((await getSite("other")).chat[1].host, true);
+  await edit("tracks", "track", { region: "Юг", text: "Группа — Другая песня" });
+  assert.equal((await getSite()).mine.find((x) => x.kind === "tracks").region, "Юг");
+  await edit("air", "block", { blocked: true });
+  await create("chat", {}, 403);
+  await endpoint("edit", { id: entry("air").id, action: "block", blocked: false, rev: 1 });
+  await create("chat", {});
+  await endpoint("settings", { version: 0, config: { ...defaults, chat: false } });
+  await create("chat", {}, 422);
+  await endpoint("settings", { version: 0, config: defaults }, 409);
+  await endpoint("settings", { version: 1, config: { ...defaults, stream: "http://example.org" } }, 422);
+  const replacement = randomBytes(18).toString("hex");
+  await endpoint("password", { old: login.password, password: replacement });
+  await endpoint("state", undefined, 401, "second");
+  await endpoint("login", login, 401, "second");
+  login.password = replacement;
+  await endpoint("login", login, 200, "second");
+  await endpoint("logout-all", {});
+  await endpoint("state", undefined, 401, "second");
+  await endpoint("state", undefined, 401);
+  await new Promise((resolve) => server.close(resolve));
+  await boot();
+  await endpoint("login", login);
+  assert.equal((await state()).config.chat, false);
+  assert.equal((await state()).rows.filter((x) => !x.sample).length, 10);
+  await endpoint("logout", {});
+  await endpoint("state", undefined, 401);
+});

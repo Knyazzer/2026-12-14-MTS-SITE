@@ -60,3 +60,12 @@ Thumbs.db
 
 # Ready site assets (e.g. public/assets and src/assets) remain tracked.
 # Do not add blanket image ignores such as *.png, *.jpg or *.svg.
+
+# Local Radio MTS builds, session storage and collected media.
+/RadioMTS-design.html
+/RadioMTS-review.html
+/RadioMTS-concept.html
+/design-prototype/editor/public/app.js
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
