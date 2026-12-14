@@ -79,7 +79,7 @@ function Select({ label, value, onChange, options }) {
     </label>
   );
 }
-function Password({ title, name, fresh }) {
+function Password({ title, name, fresh, minimum = 12 }) {
   const [show, toggle] = state(false);
   return (
     <label>
@@ -90,7 +90,7 @@ function Password({ title, name, fresh }) {
           type={show ? "text" : "password"}
           name={name}
           maxLength={256}
-          minLength={fresh ? 12 : 1}
+          minLength={fresh ? minimum : 1}
           autoComplete={fresh ? "new-password" : "current-password"}
         />
         <button
@@ -265,7 +265,7 @@ function Panel() {
     expand(false);
     window.scrollTo(0, 0);
   };
-  const props = { data, rows, tab, mutate, busy, jump, toast };
+  const props = { data, rows, tab, mutate, busy, jump, toast, passwordOnly: user.passwordOnly };
   return (
     <>
       <header>
@@ -986,7 +986,7 @@ function Stats({ rows, data, jump }) {
     </div>
   );
 }
-function Settings({ data, mutate, busy, toast }) {
+function Settings({ data, mutate, busy, toast, passwordOnly }) {
   const [c, change] = state(data.config),
     [version, rev] = state(data.version),
     [confirm, ask] = state(false);
@@ -1117,7 +1117,8 @@ function Settings({ data, mutate, busy, toast }) {
           }}
         >
           <Password title="Старый пароль" name="old" />
-          <Password title="Новый пароль от 12 знаков" name="password" fresh />
+          <Password title={passwordOnly ? "Новый пароль от 6 знаков" : "Новый пароль от 12 знаков"}
+            name="password" fresh minimum={passwordOnly ? 6 : 12} />
           <div className="actions">
             <button disabled={busy}>Сменить пароль</button>
             <button type="button" className="block" onClick={() => ask(true)}>

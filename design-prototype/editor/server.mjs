@@ -114,14 +114,12 @@ const publicFiles = {
   "/admin/medium.woff2": ["../assets/fonts/MTSText-Medium.woff2", "font/woff2"],
   "/admin/wide.woff2": ["../assets/fonts/MTSWide-Medium.woff2", "font/woff2"],
 };
-export function editorServer(folder, { publicOrigin, previewPassword, editorPassword } = {}) {
+export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
+  const minimumPasswordLength = publicOrigin ? 6 : 12;
   if (publicOrigin) {
     const url = new URL(publicOrigin);
     check(url.protocol === "https:" && url.origin === publicOrigin, "Нужен канонический HTTPS-адрес");
-    check(previewPassword?.length >= 24 && editorPassword?.length >= 24 && previewPassword !== editorPassword,
-      "Нужны два разных пароля для превью и редактора");
   }
-  const previewKey = publicOrigin && digest("Basic " + Buffer.from("review:" + previewPassword).toString("base64"));
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   check((statSync(folder).mode & 0o077) === 0, "Нужна личная папка для базы");
   const db = new DatabaseSync(join(folder, "radio.sqlite"));
@@ -157,8 +155,15 @@ export function editorServer(folder, { publicOrigin, previewPassword, editorPass
     db.exec("COMMIT");
   }
   if (publicOrigin && !get("SELECT id FROM admin")) {
+    run("INSERT OR IGNORE INTO admin VALUES(1,?,?,?)", "editor", ...credential(editorPassword));
+  }
+  function credential(password) {
+    check(
+      typeof password === "string" && password.trim().length >= minimumPasswordLength && password.length <= 256,
+      `Пароль должен содержать от ${minimumPasswordLength} до 256 знаков`,
+    );
     const salt = token();
-    run("INSERT OR IGNORE INTO admin VALUES(1,?,?,?)", "editor", salt, derive(editorPassword, salt));
+    return [salt, derive(password, salt)];
   }
   const limits = new Map();
   function rate(key, max, interval) {
@@ -201,17 +206,13 @@ export function editorServer(folder, { publicOrigin, previewPassword, editorPass
         get("SELECT id FROM settings WHERE id=1");
         return send({ ok: true });
       }
-      if (publicOrigin && !timingSafeEqual(Buffer.from(digest(req.headers.authorization || ""), "hex"), Buffer.from(previewKey, "hex"))) {
-        res.setHeader("WWW-Authenticate", 'Basic realm="MTS preview", charset="UTF-8"');
-        return send({ error: "Доступ к превью по паролю" }, undefined, 401);
-      }
       if (!post && Object.hasOwn(publicFiles, path)) {
         let [file, type] = publicFiles[path];
         return send(readFileSync(join(root, file)), type);
       }
       if (!post && path === "/") {
         const site = readFileSync(join(root, "../../RadioMTS-design.html"), "utf8")
-          .replace("<head>", '<head><meta name="radio-local" content="1">')
+          .replace("<head>", `<head><meta name="radio-local" content="${publicOrigin ? "public-preview" : "1"}">`)
           .replace("connect-src data: blob:", "connect-src 'self' data: blob:")
           .replace("media-src data: blob:", "media-src https: data: blob:")
           .replace("frame-src 'self' https://broadcast.comdi.com", "frame-src 'self' https:");
@@ -238,6 +239,9 @@ export function editorServer(folder, { publicOrigin, previewPassword, editorPass
       const settings = get("SELECT * FROM settings"),
         config = JSON.parse(settings.data);
       if (path.startsWith("/local/")) {
+        if (publicOrigin && ["/local/check-email", "/local/entry"].includes(path)) {
+          return send({ error: "Регистрация и приём заявок пока закрыты" }, undefined, 403);
+        }
         const visitor = cookie("radioVisitor");
         const id = /^[a-f0-9]{64}$/.test(visitor) ? visitor : token();
         if (id !== visitor) setCookie("radioVisitor", id, "/local", 86400 * 30);
@@ -261,8 +265,8 @@ export function editorServer(folder, { publicOrigin, previewPassword, editorPass
           const { domains, allowed, ...visible } = config;
           const chat = config.chat
             ? all(
-                "SELECT id,kind,author,status,data FROM entries WHERE kind='chat' AND (status='approved' OR author=?) ORDER BY id DESC LIMIT 100",
-                author,
+                 "SELECT id,kind,author,status,data FROM entries WHERE kind='chat' AND (status='approved' OR (author=? AND ?=0)) ORDER BY id DESC LIMIT 100",
+                 author, Number(Boolean(publicOrigin)),
               )
                 .reverse()
                 .map(unpack)
@@ -277,7 +281,7 @@ export function editorServer(folder, { publicOrigin, previewPassword, editorPass
                   created: x.created,
                 }))
             : [];
-          const mine = all(
+           const mine = publicOrigin ? [] : all(
             "SELECT id,kind,status,data,author FROM entries WHERE author=? AND kind!='chat' ORDER BY id DESC",
             author,
           )
@@ -424,14 +428,6 @@ export function editorServer(folder, { publicOrigin, previewPassword, editorPass
         setCookie("radioEditor", secret, "/admin", duration);
         limits.delete("auth");
       }
-      function credential(password) {
-        check(
-          typeof password === "string" && password.trim().length >= 12 && password.length <= 256,
-          "Пароль должен содержать от 12 до 256 знаков",
-        );
-        const salt = token();
-        return [salt, derive(password, salt)];
-      }
       function verify(pass) {
         rate("auth", 10, 900000);
         const valid =
@@ -439,7 +435,7 @@ export function editorServer(folder, { publicOrigin, previewPassword, editorPass
           pass.length <= 256 &&
           admin &&
           timingSafeEqual(derive(pass, admin.salt), admin.hash);
-        check(valid, "Неверный логин или пароль", 401);
+        check(valid, publicOrigin ? "Неверный пароль" : "Неверный логин или пароль", 401);
       }
       if (!post && path === "/admin/api/session")
         return send({ setup: !admin && !publicOrigin, login: logged ? admin.login : null, ...(publicOrigin ? { passwordOnly: true } : {}) });
@@ -587,7 +583,6 @@ if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const publicOrigin = process.env.MTS_PUBLIC_ORIGIN;
   editorServer(folder, {
     publicOrigin,
-    previewPassword: process.env.MTS_PREVIEW_PASSWORD,
     editorPassword: process.env.MTS_EDITOR_PASSWORD,
   }).listen(port, publicOrigin ? "0.0.0.0" : "127.0.0.1", () =>
     console.log("Кабинет редактора «Радио МТС» запущен"),

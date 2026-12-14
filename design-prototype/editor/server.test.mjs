@@ -9,22 +9,19 @@ import { once } from "node:events";
 import { editorServer } from "./server.mjs";
 import { regions, defaults, phaseAt, topTracks, csv, queues } from "./shared.mjs";
 
-test("Закрытое HTTPS-превью не открывает кабинет и выдаёт защищённую сессию", async (t) => {
+test("Публичный сайт и защищённый кабинет с паролем из шести знаков", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "radio-preview-"));
-  const previewPassword = randomBytes(24).toString("hex");
-  const editorPassword = randomBytes(24).toString("hex");
+  const editorPassword = randomBytes(3).toString("hex");
   const origin = "https://mts.test";
-  const server = editorServer(dir, { publicOrigin: origin, previewPassword, editorPassword }).listen(0, "127.0.0.1");
+  const server = editorServer(dir, { publicOrigin: origin, editorPassword }).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(async () => {
     await new Promise((resolve) => server.close(resolve));
     rmSync(dir, { recursive: true });
   });
   const local = "http://127.0.0.1:" + server.address().port;
-  const authorization = "Basic " + Buffer.from("review:" + previewPassword).toString("base64");
-  function request(path, { auth, data, cookie, host = "mts.test" } = {}) {
+  function request(path, { data, cookie, host = "mts.test" } = {}) {
     const headers = { host };
-    if (auth) headers.authorization = authorization;
     if (cookie) headers.cookie = cookie;
     if (data) Object.assign(headers, { origin, "content-type": "application/json" });
     return new Promise((resolve, reject) => {
@@ -43,18 +40,31 @@ test("Закрытое HTTPS-превью не открывает кабинет
     });
   }
   assert.equal((await request("/healthz")).status, 200);
-  assert.equal((await request("/admin")).status, 401);
-  assert.equal((await request("/admin", { auth: true, host: "other.test" })).status, 403);
-  assert.deepEqual(await (await request("/admin/api/session", { auth: true })).json(),
+  const home = await request("/");
+  assert.equal(home.status, 200);
+  assert.equal(home.headers["www-authenticate"], undefined);
+  assert.equal((await request("/local/state")).status, 200);
+  assert.equal((await request("/local/entry", { data: {} })).status, 403);
+  assert.equal((await request("/admin")).status, 200);
+  assert.equal((await request("/admin/api/state")).status, 401);
+  assert.equal((await request("/admin", { host: "other.test" })).status, 403);
+  assert.deepEqual(await (await request("/admin/api/session")).json(),
     { setup: false, login: null, passwordOnly: true });
-  assert.equal((await request("/admin/api/setup", { auth: true, data: { password: editorPassword } })).status, 404);
-  const login = await request("/admin/api/login", { auth: true, data: { password: editorPassword } });
+  assert.equal((await request("/admin/api/setup", { data: { password: editorPassword } })).status, 404);
+  const login = await request("/admin/api/login", { data: { password: editorPassword } });
   assert.equal(login.status, 200);
   const [cookie] = login.headers["set-cookie"];
   assert.match(cookie, /; Secure$/);
-  const result = await request("/admin/api/state", { auth: true, cookie: cookie.split(";")[0] });
+  const result = await request("/admin/api/state", { cookie: cookie.split(";")[0] });
   assert.equal(result.status, 200);
   assert.deepEqual((await result.json()).rows, []);
+  const replacement = editorPassword[0] === "A" ? "B" + editorPassword.slice(1) : "A" + editorPassword.slice(1);
+  const rotation = await request("/admin/api/password", { cookie: cookie.split(";")[0],
+    data: { old: editorPassword, password: replacement } });
+  assert.equal(rotation.status, 200);
+  assert.equal((await request("/admin/api/state", { cookie: cookie.split(";")[0] })).status, 401);
+  assert.equal((await request("/admin/api/login", { data: { password: editorPassword } })).status, 401);
+  assert.equal((await request("/admin/api/login", { data: { password: replacement } })).status, 200);
 });
 
 test("Региональный топ, уникальность и выгрузка", () => {
