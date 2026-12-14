@@ -637,7 +637,7 @@ function Calendar() {
         }}
       >
         <img src={door(n, "o")} alt="" />
-        {n === 1 ? <img className="symbol" src={ART["img/dv2/podcast.png"]} alt="" /> : <Icon className="symbol" />}
+        {n === 1 ? <img className="symbol" src={ART["img/dv2/time.png"]} alt="" /> : <Icon className="symbol" />}
         <img className="leaf" draggable="false" src={door(n)} alt="" />
         {!available(n) && (
           <span className="lockedDate">
