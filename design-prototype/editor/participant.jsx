@@ -214,7 +214,7 @@ export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
           <input required name="to" maxLength={140} />
         </Line>
       )}
-      <Line title={air ? "О чём хочешь рассказать?" : "Текст привета"}>
+      <Line title={air ? "О чем хочешь рассказать?" : "Текст привета"}>
         <textarea name="text" maxLength={500} required={air} />
       </Line>
       {!air && (

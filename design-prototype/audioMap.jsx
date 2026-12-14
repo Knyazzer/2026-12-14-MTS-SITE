@@ -63,7 +63,7 @@ export const effects = [
   ["Скрип снежных качелей или санок"],
   ["Волшебство", 5],
   ["Хруст бенгальского огня"],
-  ["Новогодний обратный отсчёт"],
+  ["Новогодний обратный отсчет"],
   ["Хоровое «С Новым годом!»"],
 ];
 const effectURL = (i) => ART[(effects[i][1] ? "snd/e" + effects[i][1] : "map-demo/fx" + (i + 1)) + ".mp3"];
@@ -158,7 +158,7 @@ function usePlayback({ stop, notify, mapData }) {
     } catch {
       if (token !== generation.current) return false;
       silence();
-      notify("Не удалось включить звук. Попробуй ещё раз");
+      notify("Не удалось включить звук. Попробуй еще раз");
     }
   }
   return {
@@ -301,7 +301,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
                 ) : (
                   <small>
                     {place
-                      ? "Для Минска ещё уточняем регион МТС. Пока можно слушать карту."
+                      ? "Для Минска еще уточняем регион МТС. Пока можно слушать карту."
                       : "Выбери город из списка, чтобы проголосовать"}
                   </small>
                 )}
@@ -314,7 +314,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
                   <CheckCircle2 />
                   <div>
                     <strong>
-                      Голос учтён · {place[0]}
+                      Голос учтен · {place[0]}
                       {area}
                     </strong>
                     <p>
@@ -510,7 +510,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
             </div>
             <button
               className="disc7"
-              aria-label={active ? "Остановить звук" : "Послушать ещё раз"}
+              aria-label={active ? "Остановить звук" : "Послушать еще раз"}
               onClick={() => sample(fx)}
             >
               {active ? <Square /> : <Play />}
@@ -562,7 +562,7 @@ export function TraditionForm({ demo, Btn, Owner, Line }) {
   async function submit(e) {
     e.preventDefault();
     if (text.trim().length < 5) return error("Опиши традицию чуть подробнее");
-    if (offline) return error("Нет связи. Текст сохранён в форме");
+    if (offline) return error("Нет связи. Текст сохранен в форме");
     if (linked) {
       try {
         await demo.portal.submit("traditions", { text, edit: mine?.id });

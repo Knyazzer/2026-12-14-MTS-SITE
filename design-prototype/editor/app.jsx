@@ -26,7 +26,7 @@ import {
   Ban,
 } from "lucide-react";
 import { regions, states, sections, queues, onAir, csv, keyFor, topTracks, phaseAt } from "./shared.mjs";
-import { topics, names, bands, jingle } from "../content.js";
+import { topics, quizResults, bands, jingle } from "../content.js";
 const localTime = (ts) =>
   new Date(ts).toLocaleString("ru-RU", {
     day: "2-digit",
@@ -79,7 +79,7 @@ function Select({ label, value, onChange, options }) {
     </label>
   );
 }
-function Password({ title, name, fresh, minimum = 12 }) {
+function Password({ title, name, fresh }) {
   const [show, toggle] = state(false);
   return (
     <label>
@@ -90,7 +90,7 @@ function Password({ title, name, fresh, minimum = 12 }) {
           type={show ? "text" : "password"}
           name={name}
           maxLength={256}
-          minLength={fresh ? minimum : 1}
+          minLength={fresh ? 6 : 1}
           autoComplete={fresh ? "new-password" : "current-password"}
         />
         <button
@@ -104,19 +104,16 @@ function Password({ title, name, fresh, minimum = 12 }) {
     </label>
   );
 }
-function Login({ setup, passwordOnly, onLogin }) {
+function Login({ onLogin }) {
   const [err, error] = state(""),
     [busy, lock] = state(false);
   async function submit(e) {
     e.preventDefault();
-    const v = Object.fromEntries(new FormData(e.target));
+    const password = new FormData(e.target).get("password");
     error("");
-    if (setup && v.password !== v.confirm) return error("Пароли не совпадают");
     lock(true);
     try {
-      onLogin(await api(setup ? "setup" : "login", {
-        ...(!passwordOnly ? { login: v.login.trim() } : {}), password: v.password,
-      }));
+      onLogin(await api("login", { password }));
     } catch (e) {
       error(e.message);
       lock(false);
@@ -130,29 +127,12 @@ function Login({ setup, passwordOnly, onLogin }) {
           Радио МТС
         </div>
         <div>
-          <h1>{setup ? "Создание администратора" : "Вход в кабинет редактора"}</h1>
-          <p>
-            {setup
-              ? "Задайте отдельные данные для первого входа в локальный кабинет."
-              : passwordOnly ? "Введите пароль администратора." : "Введите логин и пароль администратора."}
-          </p>
+          <h1>Вход в кабинет редактора</h1>
         </div>
-        {!passwordOnly && <label>
-          Логин
-          <input
-            required
-            name="login"
-            autoComplete="username"
-            placeholder="Логин администратора"
-            minLength={3}
-            maxLength={96}
-          />
-        </label>}
-        <Password name="password" fresh={setup} title={setup ? "Пароль от 12 знаков" : "Пароль"} />
-        {setup && <Password name="confirm" title="Повторите пароль" fresh />}
+        <Password name="password" title="Пароль" />
         {err && <p role="alert">{err}</p>}
         <button disabled={busy} className="primary">
-          {setup ? "Создать и войти" : "Войти"}
+          Войти
           <ArrowUpRight />
         </button>
         <small>
@@ -183,7 +163,7 @@ function Panel() {
   function leave() {
     counter.current++;
     set(null);
-    auth({ passwordOnly: user?.passwordOnly });
+    auth({ login: null });
     go("tracks");
     expand(false);
     tell("");
@@ -258,14 +238,14 @@ function Panel() {
         {error ? <button onClick={user?.login ? refresh : start}>{error} · Повторить</button> : "Загрузка…"}
       </main>
     );
-  if (!user.login) return <Login setup={user.setup} passwordOnly={user.passwordOnly} onLogin={auth} />;
+  if (!user.login) return <Login onLogin={auth} />;
   const rows = data.rows.filter((x) => demo || !x.sample);
   const jump = (key) => {
     go(key);
     expand(false);
     window.scrollTo(0, 0);
   };
-  const props = { data, rows, tab, mutate, busy, jump, toast, passwordOnly: user.passwordOnly };
+  const props = { data, rows, tab, mutate, busy, jump, toast };
   return (
     <>
       <header>
@@ -387,7 +367,7 @@ function Composer({ mutate, busy, enabled }) {
         />
       </label>
       <button className="primary" disabled={!enabled || busy || !name.trim() || !text.trim()}>
-        {enabled ? "Написать в чат" : "Чат отключён"}
+        {enabled ? "Написать в чат" : "Чат отключен"}
       </button>
     </form>
   );
@@ -656,7 +636,7 @@ function Leaders({ rows, region, chooseRegion, drill, country = false }) {
       </div>
       <p className="hint">
         {rows.some((x) => x.sample) && <b>Включены примеры. </b>}Один запрос на трек от участника.
-        Отклонённые заявки исключены. {drill ? "Нажмите на трек, чтобы увидеть заявки." : ""}
+        Отклоненные заявки исключены. {drill ? "Нажмите на трек, чтобы увидеть заявки." : ""}
       </p>
       <div className={"chartsGrid " + (region ? "single" : "")}>
         {charts.map(([r, items]) => (
@@ -908,7 +888,7 @@ function Stats({ rows, data, jump }) {
   const { metrics, events } = data;
   const total = (n) => events.filter((x) => x.name === n).reduce((a, x) => a + x.n, 0);
   const panels = [
-    ["Типажи теста", "quiz", names, 0, "Прошли тест — " + total("quiz")],
+    ["Типажи теста", "quiz", quizResults.map((result) => result.name), 0, "Прошли тест — " + total("quiz")],
     [
       "Частоты BRAIN",
       "forecast",
@@ -986,7 +966,7 @@ function Stats({ rows, data, jump }) {
     </div>
   );
 }
-function Settings({ data, mutate, busy, toast, passwordOnly }) {
+function Settings({ data, mutate, busy, toast }) {
   const [c, change] = state(data.config),
     [version, rev] = state(data.version),
     [confirm, ask] = state(false);
@@ -1024,7 +1004,7 @@ function Settings({ data, mutate, busy, toast, passwordOnly }) {
           </div>
           <p>Окошки 1–7 открываются в полночь. Окошки 8–11 сменяют друг друга каждый час с начала эфира.</p>
           {input("header", "Подпись эфира в шапке")}
-          {checkbox("final", "Открыть финальное окошко №12 по команде режиссёра в эфире")}
+          {checkbox("final", "Открыть финальное окошко №12 по команде режиссера в эфире")}
           {checkbox("preview", "Открыть все окошки сейчас для проверки")}
           <small>
             {phase === 0
@@ -1032,7 +1012,7 @@ function Settings({ data, mutate, busy, toast, passwordOnly }) {
               : phase < 0
                 ? "До старта"
                 : phase === 13
-                  ? "Эфир завершён"
+                  ? "Эфир завершен"
                   : "Сейчас открыто окошко №" + phase}
           </small>
         </section>
@@ -1066,14 +1046,14 @@ function Settings({ data, mutate, busy, toast, passwordOnly }) {
             "url",
             "Прямая ссылка на MP4 или встраивание. Пустое поле оставляет демонстрационный ролик.",
           )}
-          {checkbox("chat", "Чат включён")}
+          {checkbox("chat", "Чат включен")}
           {checkbox("moderated", "Показывать сообщения только после проверки редактором")}
         </section>
         <section className="paper stack">
           <h2>Вход участников</h2>
           {input(
             "domains",
-            "Разрешённые домены почты",
+            "Разрешенные домены почты",
             "area",
             "По одному в строке. Проверяется полное совпадение домена.",
           )}
@@ -1110,15 +1090,14 @@ function Settings({ data, mutate, busy, toast, passwordOnly }) {
               await mutate(
                 "password",
                 Object.fromEntries(new FormData(form)),
-                "Пароль изменён. Остальные сеансы завершены",
+                "Пароль изменен. Остальные сеансы завершены",
               )
             )
               form.reset();
           }}
         >
           <Password title="Старый пароль" name="old" />
-          <Password title={passwordOnly ? "Новый пароль от 6 знаков" : "Новый пароль от 12 знаков"}
-            name="password" fresh minimum={passwordOnly ? 6 : 12} />
+          <Password title="Новый пароль от 6 знаков" name="password" fresh />
           <div className="actions">
             <button disabled={busy}>Сменить пароль</button>
             <button type="button" className="block" onClick={() => ask(true)}>

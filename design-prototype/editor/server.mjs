@@ -115,7 +115,6 @@ const publicFiles = {
   "/admin/wide.woff2": ["../assets/fonts/MTSWide-Medium.woff2", "font/woff2"],
 };
 export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
-  const minimumPasswordLength = publicOrigin ? 6 : 12;
   if (publicOrigin) {
     const url = new URL(publicOrigin);
     check(url.protocol === "https:" && url.origin === publicOrigin, "Нужен канонический HTTPS-адрес");
@@ -148,19 +147,25 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
       ).lastInsertRowid,
     );
   const audit = (event, id = null) => run("INSERT INTO log VALUES(?,?,?)", Date.now(), event, id);
+  if (!get("SELECT id FROM admin")) {
+    try {
+      check(editorPassword, "Для первого запуска задайте MTS_EDITOR_PASSWORD");
+      run("INSERT OR IGNORE INTO admin VALUES(1,?,?,?)", "editor", ...credential(editorPassword));
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
   if (!get("SELECT id FROM settings")) {
     db.exec("BEGIN IMMEDIATE");
     run("INSERT INTO settings(id,data) VALUES(1,?)", JSON.stringify(defaults));
     if (!publicOrigin) examples(insert);
     db.exec("COMMIT");
   }
-  if (publicOrigin && !get("SELECT id FROM admin")) {
-    run("INSERT OR IGNORE INTO admin VALUES(1,?,?,?)", "editor", ...credential(editorPassword));
-  }
   function credential(password) {
     check(
-      typeof password === "string" && password.trim().length >= minimumPasswordLength && password.length <= 256,
-      `Пароль должен содержать от ${minimumPasswordLength} до 256 знаков`,
+      typeof password === "string" && password.trim().length >= 6 && password.length <= 256,
+      "Пароль должен содержать от 6 до 256 знаков",
     );
     const salt = token();
     return [salt, derive(password, salt)];
@@ -222,7 +227,7 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
         check(
           req.headers.origin === origin &&
             req.headers["content-type"]?.split(";")[0] === "application/json",
-          "Запрос отклонён",
+          "Запрос отклонен",
           403,
         );
       const cookie = (k) =>
@@ -240,7 +245,7 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
         config = JSON.parse(settings.data);
       if (path.startsWith("/local/")) {
         if (publicOrigin && ["/local/check-email", "/local/entry"].includes(path)) {
-          return send({ error: "Регистрация и приём заявок пока закрыты" }, undefined, 403);
+          return send({ error: "Регистрация и прием заявок пока закрыты" }, undefined, 403);
         }
         const visitor = cookie("radioVisitor");
         const id = /^[a-f0-9]{64}$/.test(visitor) ? visitor : token();
@@ -253,7 +258,7 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
               (!config.domains.trim() ||
                 list(config.domains).includes(profile.split("@")[1]) ||
                 list(config.allowed).includes(profile)),
-            "Адрес отсутствует в списке разрешённых",
+            "Адрес отсутствует в списке разрешенных",
           );
         }
         const blocked = !!get("SELECT 1 FROM blocks WHERE author=?", author);
@@ -363,11 +368,11 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
         if (!config.preview) {
           if (kind === "traditions" || kind === "chat")
             check(phase >= 8 && phase <= 12, "Доступно во время эфира");
-          if (kind === "answers") check(phase === b.round, "Приём ответов завершён");
+          if (kind === "answers") check(phase === b.round, "Прием ответов завершен");
           const door = { stories: 4, tracks: 2, cards: 6 }[kind];
-          if (door) check(phase >= door && phase < 13, "Приём закрыт");
+          if (door) check(phase >= door && phase < 13, "Прием закрыт");
         }
-        if (kind === "chat") check(config.chat, "Чат отключён");
+        if (kind === "chat") check(config.chat, "Чат отключен");
         if (kind === "air")
           Object.assign(row, {
             phone: string(b.phone, 40, 5),
@@ -435,26 +440,17 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
           pass.length <= 256 &&
           admin &&
           timingSafeEqual(derive(pass, admin.salt), admin.hash);
-        check(valid, publicOrigin ? "Неверный пароль" : "Неверный логин или пароль", 401);
+        check(valid, "Неверный пароль", 401);
       }
       if (!post && path === "/admin/api/session")
-        return send({ setup: !admin && !publicOrigin, login: logged ? admin.login : null, ...(publicOrigin ? { passwordOnly: true } : {}) });
-      if (post && path === "/admin/api/setup") {
-        check(!publicOrigin, "Настройка редактора закрыта", 404);
-        check(!admin, "Администратор уже создан. Войдите в кабинет", 409);
-        const login = string(b.login, 96, 3);
-        check(!/\s/.test(login), "Укажите логин без пробелов");
-        run("INSERT INTO admin VALUES(1,?,?,?)", login, ...credential(b.password));
-        session();
-        audit("setup");
-        return send({ login });
-      }
+        return send({ login: logged ? admin.login : null });
+      if (path === "/admin/api/setup")
+        return send({ error: "Страница не найдена" }, undefined, 404);
       if (post && path === "/admin/api/login") {
         verify(b.password);
-        check(publicOrigin || b.login === admin.login, "Неверный логин или пароль", 401);
         session();
         audit("login");
-        return send({ login: admin.login, ...(publicOrigin ? { passwordOnly: true } : {}) });
+        return send({ login: admin.login });
       }
       check(logged, "Войдите в кабинет", 401);
       if (post && ["/admin/api/logout", "/admin/api/logout-all"].includes(path)) {

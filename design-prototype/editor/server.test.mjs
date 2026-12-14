@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { once } from "node:events";
 import { editorServer } from "./server.mjs";
 import { regions, defaults, phaseAt, topTracks, csv, queues } from "./shared.mjs";
 
-test("Публичный сайт и защищённый кабинет с паролем из шести знаков", async (t) => {
+test("Публичный сайт и защищенный кабинет с паролем из шести знаков", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "radio-preview-"));
   const editorPassword = randomBytes(3).toString("hex");
   const origin = "https://mts.test";
@@ -48,8 +48,7 @@ test("Публичный сайт и защищённый кабинет с па
   assert.equal((await request("/admin")).status, 200);
   assert.equal((await request("/admin/api/state")).status, 401);
   assert.equal((await request("/admin", { host: "other.test" })).status, 403);
-  assert.deepEqual(await (await request("/admin/api/session")).json(),
-    { setup: false, login: null, passwordOnly: true });
+  assert.deepEqual(await (await request("/admin/api/session")).json(), { login: null });
   assert.equal((await request("/admin/api/setup", { data: { password: editorPassword } })).status, 404);
   const login = await request("/admin/api/login", { data: { password: editorPassword } });
   assert.equal(login.status, 200);
@@ -100,16 +99,19 @@ test("Этапы по московскому времени", () => {
 test("Сервер кабинета и восемь типов заявок", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "radio-test-"));
   let server, base;
-  async function boot() {
-    server = editorServer(dir).listen(0, "127.0.0.1");
+  async function boot(editorPassword) {
+    server = editorServer(dir, { editorPassword }).listen(0, "127.0.0.1");
     await once(server, "listening");
     base = "http://127.0.0.1:" + server.address().port;
   }
-  await boot();
   t.after(async () => {
-    if (server.listening) await new Promise((resolve) => server.close(resolve));
+    if (server?.listening) await new Promise((resolve) => server.close(resolve));
     rmSync(dir, { recursive: true });
   });
+  assert.throws(() => editorServer(dir), /MTS_EDITOR_PASSWORD/);
+  assert.throws(() => editorServer(dir, { editorPassword: "12345" }), /от 6 до 256/);
+  const login = { password: String(randomInt(100000, 1000000)) };
+  await boot(login.password);
   const cookie = {};
   async function call(path, who = "admin", data, code = 200, origin = base) {
     const res = await fetch(base + path, {
@@ -129,17 +131,14 @@ test("Сервер кабинета и восемь типов заявок", as
   }
   const endpoint = (action, data, status = 200, who = "admin") =>
     call("/admin/api/" + action, who, data, status);
-  const login = { login: "qa", password: randomBytes(20).toString("hex") };
-  login.login += "admin";
   const getSession = () => endpoint("session"),
     state = () => endpoint("state");
-  assert.equal((await getSession()).setup, true);
+  assert.deepEqual(await getSession(), { login: null });
   await endpoint("state", undefined, 401);
-  await call("/admin/api/setup", "admin", login, 403, "http://outside.invalid");
-  await endpoint("setup", { ...login, password: "bad" }, 422);
-  await endpoint("setup", login);
-  await endpoint("setup", login, 409);
-  await endpoint("login", { ...login, password: "incorrect" }, 401, "guest");
+  await call("/admin/api/login", "admin", login, 403, "http://outside.invalid");
+  await endpoint("setup", login, 404);
+  await endpoint("login", { password: "incorrect" }, 401, "guest");
+  await endpoint("login", login);
   await endpoint("login", login, 200, "second");
   const first = await state();
   assert.equal(
