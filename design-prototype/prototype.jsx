@@ -137,9 +137,9 @@ function Line({ title, children }) {
     </label>
   );
 }
-function ErrorText({ text }) {
+function ErrorText({ text, id }) {
   return text ? (
-    <p role="alert" className="error">
+    <p id={id} role="alert" className="error">
       {text}
     </p>
   ) : null;
@@ -1704,16 +1704,15 @@ function Login() {
         </>
       ) : (
         <>
-          <p>
-            Отправили код на <b>{data.email.replace(/^(.).*@/, "$1•••@")}</b>. Если письма нет, проверь
-            папку со спамом
-          </p>
-          <Line title="Код из письма">
+          <p>Письмо не&nbsp;отправляется. Для&nbsp;входа в&nbsp;демоверсию введи код&nbsp;123456.</p>
+          <Line title="Код входа">
             <input
               autoFocus
               className="code"
               inputMode="numeric"
               placeholder="••••••"
+              aria-invalid={Boolean(err)}
+              aria-describedby={err ? "login-code-error" : undefined}
               value={code}
               onChange={(e) => {
                 enter(e.target.value.replace(/\D/g, "").slice(0, 6));
@@ -1721,10 +1720,17 @@ function Login() {
               }}
             />
           </Line>
-          <button type="button" className="link" onClick={() => enter("123456")}>
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              enter("123456");
+              error("");
+            }}
+          >
             Подставить демо-код 123456
           </button>
-          <ErrorText text={err} />
+          <ErrorText id="login-code-error" text={err} />
           <Btn type="submit">Войти</Btn>
           <div className="row">
             <button
@@ -1738,7 +1744,7 @@ function Login() {
                 notify("Демо-код 123456");
               }}
             >
-              {wait ? "Новый код через " + wait + " с" : "Прислать снова"}
+              {wait ? "Подсказка через " + wait + " с" : "Показать демо-код"}
             </button>
             <button
               type="button"

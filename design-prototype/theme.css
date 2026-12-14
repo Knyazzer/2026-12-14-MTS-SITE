@@ -28,6 +28,7 @@
   --mut: #5d5f86;
   --red: #ff0032;
   --blue: #2b3fd6;
+  --error-ink: #c50027;
   --soft: #f2f3f7;
   --glass: #ffffff66;
   --winter: linear-gradient(105deg, #c9b5f2, #bdb9f4 50%, #bfd3f5);
@@ -88,8 +89,11 @@ button:disabled {
 button:active:not(:disabled) {
   scale: 0.975;
 }
+a[href]:focus-visible,
 button:focus-visible,
-input[type="checkbox"]:focus-visible {
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
   outline: 3px solid var(--blue);
   outline-offset: 3px;
 }
@@ -1196,7 +1200,6 @@ dialog::-webkit-scrollbar {
   border-radius: 14px;
   background: var(--soft);
   padding: 12px 14px;
-  outline: none;
   font-size: 16px;
   line-height: 1.23;
   min-width: 0;
@@ -1210,6 +1213,9 @@ dialog::-webkit-scrollbar {
 .line select:focus,
 .line textarea:focus {
   border-color: var(--blue);
+}
+.line input[aria-invalid="true"] {
+  border-color: var(--error-ink);
 }
 .line textarea + small {
   text-align: right;
@@ -1259,7 +1265,7 @@ dialog::-webkit-scrollbar {
   letter-spacing: 10px;
 }
 .error {
-  color: #c50027;
+  color: var(--error-ink);
   font-size: 14px;
 }
 .status {
@@ -1315,9 +1321,12 @@ dialog::-webkit-scrollbar {
   animation: enter 0.32s ease both;
 }
 .quizResult {
+  --quiz-columns: minmax(0, 0.95fr) minmax(0, 1fr);
+  --quiz-column-gap: 22px;
   display: grid;
-  grid-template-columns: 0.95fr 1fr;
-  gap: 22px;
+  grid-template-columns: var(--quiz-columns);
+  gap: 16px var(--quiz-column-gap);
+  line-height: 1.45;
 }
 .portrait {
   aspect-ratio: 270/361;
@@ -1337,8 +1346,8 @@ dialog::-webkit-scrollbar {
 .quizResultDetails {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: var(--quiz-columns);
+  gap: var(--quiz-column-gap);
 }
 .quizResultNote {
   padding: 10px 12px;
@@ -2056,11 +2065,14 @@ dialog .toast {
 }
 @media (max-width: 560px) {
   .quizResult {
-    grid-template-columns: 1fr;
-    gap: 16px;
+    grid-template-columns: minmax(0, 1fr);
   }
   .quizResultDetails {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .quizResultNote {
+    padding-inline: 9px;
   }
   .portrait {
     width: min(68%, 240px);
