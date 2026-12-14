@@ -124,9 +124,9 @@ function blank() {
     mix: null,
   };
 }
-function Btn({ children, soft, styleName = "", ...props }) {
+function Btn({ children, soft, variant = soft ? "secondary" : "", styleName = "", ...props }) {
   return (
-    <button type="button" className={"button " + (soft ? "secondary " : "") + styleName} {...props}>
+    <button type="button" className={["button", variant, styleName].filter(Boolean).join(" ")} {...props}>
       {children}
     </button>
   );
@@ -493,9 +493,9 @@ function HomePage() {
     <div className={"layout " + (live ? "live " : "") + (big ? "expanded" : "")}>
       <header>
         <img className="logo" src={kv("mts-logo")} alt="МТС" />
-        <button className="guide" onClick={() => go("how")}>
+        <Btn soft styleName="guide" onClick={() => go("how")}>
           Как участвовать
-        </button>
+        </Btn>
         <span className="date">
           <i />
           {live ? "В эфире" : after ? "Эфир завершен" : config.header}
@@ -508,16 +508,18 @@ function HomePage() {
             </span>
             {s.job && <b className="jobDot" aria-label={s.job} />}
           </button>
-          <button onClick={() => go("logout")}>Выйти</button>
+          <Btn variant="alternate" onClick={() => go("logout")}>Выйти</Btn>
         </div>}
       </header>
       <div className="broadcastLayout">
         {big && (
           <div className="expandedVid">
-            <Btn soft onClick={() => grow(false)}>
-              <Minimize2 />
-              Свернуть
-            </Btn>
+            <div className="expandedVidAction">
+              <Btn variant="blur" onClick={() => grow(false)}>
+                <Minimize2 />
+                Свернуть
+              </Btn>
+            </div>
           </div>
         )}
         <main>
@@ -563,7 +565,7 @@ function HomePage() {
         </main>
       </div>
       <footer>
-        <button onClick={() => go("how")}>Как участвовать</button>Новогодний радиоэфир <span>·</span>
+        <Btn soft onClick={() => go("how")}>Как участвовать</Btn>Новогодний радиоэфир <span>·</span>
         <button onClick={() => go("consent")}>Согласие на обработку данных</button>
         <span>·</span>
         <button onClick={() => go("policy")}>Политика конфиденциальности</button>
@@ -1045,9 +1047,9 @@ function Chat({ large = false }) {
               value={input}
               onChange={(e) => type(e.target.value)}
             />
-            <button type="submit" aria-label="Отправить" disabled={!input.trim()}>
+            <Btn type="submit" aria-label="Отправить" disabled={!input.trim()}>
               <Send />
-            </button>
+            </Btn>
           </form>
         ))}
     </div>
