@@ -15,7 +15,7 @@ const widgetOverride = embedId("COMDI_WIDGET_KEY");
 if (!!watchOverride !== !!widgetOverride) throw Error("Для COMDI нужны оба идентификатора");
 const watchId = watchOverride || comdi.watchKey;
 const widgetId = widgetOverride || comdi.widgetKey;
-const studioPhone = process.env.STUDIO_PHONE || widget.STUDIO_PHONE || "8 800 000 00 00";
+const studioPhone = process.env.STUDIO_PHONE || widget.STUDIO_PHONE || "8 800 200 08 30";
 if (!/^[\d+() -]{5,32}$/.test(studioPhone)) throw Error("Проверьте STUDIO_PHONE");
 const files = {};
 for (const key of fs.readdirSync("assets", { recursive: true })) {
