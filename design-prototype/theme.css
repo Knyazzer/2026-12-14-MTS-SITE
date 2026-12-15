@@ -1369,6 +1369,11 @@ dialog::-webkit-scrollbar {
 .songFields {
   align-items: start;
 }
+.songList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .songTitleField {
   display: grid;
   gap: 4px;

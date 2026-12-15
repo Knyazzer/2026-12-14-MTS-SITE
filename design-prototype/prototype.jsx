@@ -1888,6 +1888,7 @@ function Profile() {
         <Picture />
         Мои открытки · {s.cards.length}
       </Btn>
+      <SongList songs={s.songs} />
       <h4>Мои результаты · {s.done.length} из 12</h4>
       {s.done.length === 0 ? (
         <p className="muted">Здесь появятся результаты заданий.</p>
@@ -2047,6 +2048,21 @@ function Quiz() {
     </div>
   );
 }
+function SongList({ songs }) {
+  if (!songs.length) return null;
+  return (
+    <>
+      <h4>Твои песни</h4>
+      <ul className="stack songList" role="list">
+        {songs.map(({ id, text, region }) => (
+          <li key={id ?? text} className="box">
+            <b>{text}</b> · {region}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
 function Songs() {
   const { portal, s, complete, after } = useDemo(),
     [text, type] = state(""),
@@ -2127,19 +2143,7 @@ function Songs() {
       ) : (
         <div className="box">{after ? "Прием завершен" : "Ты отправил три песни"}</div>
       )}
-      {!!s.songs.length && (
-        <>
-          <h4>Твои песни</h4>
-          {s.songs.map((x) => (
-            <div key={x.text} className="spread box">
-              <b>
-                {x.text} · {x.region}
-              </b>
-              <span className="status">{x.status || "На проверке"}</span>
-            </div>
-          ))}
-        </>
-      )}
+      <SongList songs={s.songs} />
     </div>
   );
 }
