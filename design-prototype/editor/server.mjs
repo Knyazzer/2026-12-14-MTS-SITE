@@ -256,7 +256,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         config = JSON.parse(settings.data);
       if (path.startsWith("/local/")) {
         if (publicOrigin && (path === "/local/check-email" ||
-          (path === "/local/entry" && !(sendParticipantCode && b.kind === "answers")))) {
+          (path === "/local/entry" && !sendParticipantCode))) {
           return send({ error: "Регистрация и прием заявок пока закрыты" }, undefined, 403);
         }
         const visitor = cookie("radioVisitor");
@@ -267,7 +267,11 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         const account = sendParticipantCode && get(
           "SELECT profile FROM participant_sessions WHERE hash=? AND expires>?", memberHash, Date.now(),
         );
-        const member = account ? JSON.parse(account.profile) : null;
+        function allowedParticipantEmail(email) {
+          return list(config.domains).includes(email.split("@")[1]) || list(config.allowed).includes(email);
+        }
+        const savedMember = account ? JSON.parse(account.profile) : null;
+        const member = savedMember && allowedParticipantEmail(savedMember.email) ? savedMember : null;
         const profile = member?.email ?? string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
         const author = member ? digest("participant/" + profile) : digest("visitor/" + id + "/" + profile);
         const storyReader = publicOrigin ? digest("story-reader/" + id) : author;
@@ -287,13 +291,14 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
           const email = string(b.email, 160, 3).toLowerCase();
           check(/^[\p{L}\p{N}._%+'-]+@[a-z\d.-]+\.[a-z]{2,}$/iu.test(email), "Проверьте адрес почты");
           check(
-            list(config.domains).includes(email.split("@")[1]) || list(config.allowed).includes(email),
+            allowedParticipantEmail(email),
             "Адрес отсутствует в списке разрешенных", 403,
           );
-          check(Number.isSafeInteger(b.city) && Boolean(profileCities[b.city]));
+          const city = Number.isSafeInteger(b.city) ? profileCities[b.city] : undefined;
+          check(b.city === undefined || Boolean(city));
           const info = {
             email, first: string(b.first, 40, 1), last: string(b.last, 40, 1),
-            city: b.city, cityName: profileCities[b.city].name.replaceAll("ё", "е"),
+            city: b.city ?? null, cityName: city?.name.replaceAll("ё", "е") || "",
             company: string(b.company, 120, 1),
             verified: true,
           };
@@ -321,13 +326,15 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
           run("UPDATE participant_codes SET attempts=attempts+1 WHERE visitor=?", visitorHash);
           const code = string(b.code, 6, 6);
           check(timingSafeEqual(Buffer.from(attempt.code), Buffer.from(digest(id + "/" + code))), "Код не подошел", 401);
+          const member = JSON.parse(attempt.profile);
+          check(allowedParticipantEmail(member.email), "Адрес отсутствует в списке разрешенных", 403);
           run("DELETE FROM participant_codes WHERE visitor=?", visitorHash);
           const secret = token();
           const seconds = 7 * 86400;
           run("DELETE FROM participant_sessions WHERE expires<=? OR hash=?", Date.now(), memberHash);
           run("INSERT INTO participant_sessions VALUES(?,?,?)", digest(secret), attempt.profile, Date.now() + seconds * 1000);
           setCookie("radioMember", secret, "/local", seconds);
-          return send({ member: JSON.parse(attempt.profile) });
+          return send({ member });
         }
         if (post && path === "/local/account-logout") {
           run("DELETE FROM participant_sessions WHERE hash=?", memberHash);
@@ -340,7 +347,8 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         }
         if (path === "/local/state") {
           const { domains, allowed, ...visible } = config;
-          const chat = config.chat
+          const canParticipate = !sendParticipantCode || Boolean(member);
+          const chat = config.chat && canParticipate
             ? all(
                  "SELECT id,kind,author,status,data FROM entries WHERE kind='chat' AND (status='approved' OR (author=? AND ?=0)) ORDER BY id DESC LIMIT 100",
                  author, Number(Boolean(publicOrigin)),
@@ -358,9 +366,9 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
                   created: x.created,
                 }))
             : [];
-           const mine = publicOrigin && !member ? [] : all(
-            "SELECT id,kind,status,data,author FROM entries WHERE author=? AND kind!='chat' AND (?=0 OR kind='answers') ORDER BY id DESC",
-            author, Number(Boolean(publicOrigin)),
+          const mine = publicOrigin && !member ? [] : all(
+            "SELECT id,kind,status,data,author FROM entries WHERE author=? AND kind!='chat' ORDER BY id DESC",
+            author,
           )
             .map(unpack)
             .map(({ id, kind, status, text, region, category, round, created }) => ({
@@ -373,7 +381,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
               round,
               created,
             }));
-          const stories = all(
+          const stories = canParticipate ? all(
             `SELECT e.id,e.data,COUNT(l.author) AS likes,MAX(l.author=?) AS liked
               FROM entries e LEFT JOIN story_likes l ON l.story=e.id
               WHERE e.kind='stories' AND e.status='approved'
@@ -382,11 +390,13 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
             storyReader,
           ).map((row) => {
             const story = unpack(row);
-            return [story.name.split(" ")[0] + " · " + story.city, story.text, row.likes, story.id, story.category, !!row.liked];
-          });
+            const byline = [story.name.split(" ")[0], story.city].filter(Boolean).join(" · ");
+            return [byline, story.text, row.likes, story.id, story.category, !!row.liked];
+          }) : [];
           return send({ config: visible, phase: phaseAt(config), chat, blocked, mine, stories, member });
         }
         check(post && id === visitor, "Обновите страницу участника", 403);
+        if (sendParticipantCode) check(member, "Войдите с подтвержденной почтой", 401);
         check(!blocked, "Редактор ограничил доступ к отправке", 403);
         if (path === "/local/story-like") {
           rate("story-likes", 1200, 60000);
@@ -439,8 +449,6 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         const kind = b.kind,
           phase = phaseAt(config);
         validEmail();
-        if (kind === "answers" && sendParticipantCode)
-          check(member, "Войдите с подтвержденной почтой", 401);
         const email = profile;
         check(member || b.email, "Выберите рабочую почту");
         const row = {

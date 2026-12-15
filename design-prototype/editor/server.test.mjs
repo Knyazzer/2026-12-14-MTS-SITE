@@ -146,6 +146,9 @@ test("Подтвержденные ответы и неизменяемый пр
   const entry = { kind: "answers", round: 8, name: "Подмена Имени", email: "wrong@mts.ru", city: "Подмена", text: "Ёлка" };
   await send("anna", "/local/state", {});
   await send("anna", "/local/entry", entry, 401);
+  await send("anna", "/local/story-like", { story: 1, liked: true }, 401);
+  await send("anna", "/local/account-code", { email: "anna@unlisted.mts.ru" }, 403);
+  assert.equal(codes.size, 0);
   for (const [first, last, email, response] of [
     ["Анна", "Смирнова", "anna@mts.ru", "Ёлка"],
     ["Иван", "Орлов", "ivan@mts.ru", "елка"],
@@ -153,9 +156,10 @@ test("Подтвержденные ответы и неизменяемый пр
   ]) {
     await send(first === "Анна" ? "anna" : email, "/local/state", {});
     const who = first === "Анна" ? "anna" : email;
-    await send(who, "/local/account-code", { first, last, email, city: 0, company: "МТС" });
+    await send(who, "/local/account-code", { first, last, email, company: "МТС" });
     await send(who, "/local/account-verify", { code: "000000" }, 401);
-    await send(who, "/local/account-verify", { code: codes.get(email) });
+    const { member } = await send(who, "/local/account-verify", { code: codes.get(email) });
+    assert.equal(member.city, null);
     await send(who, "/local/entry", { ...entry, text: response });
     await send(who, "/local/entry", { ...entry, text: response }, 422);
   }

@@ -34,6 +34,7 @@ export function event(name, value = "") {
 const status = { pending: "На проверке", approved: "Одобрено", rejected: "Отклонено", aired: "В эфире" };
 export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
   const [config, configure] = useState(defaults),
+    [memberReady, setMemberReady] = useState(!accountLogin),
     last = useRef(),
     generation = useRef(0),
     saved = useRef(""),
@@ -47,9 +48,11 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
     }
     if (accountLogin && (data.member?.email !== (user?.verified ? user.email : undefined))) {
       syncMember(data.member);
+      setMemberReady(true);
       return;
     }
-    if (!user) return;
+    if (accountLogin) setMemberReady(true);
+    if (!user || (accountLogin && !data.member)) return;
     currentProfile = user.email;
     if (first.current) {
       first.current = false;
@@ -97,7 +100,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
         ...x,
         account: user.email.trim().toLowerCase(),
         name: user.first,
-        city: CITIES[user.city][0],
+        city: CITIES[user.city]?.[0] || "",
       })),
     }));
   }
@@ -138,7 +141,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
       ...data,
       kind,
       name: user.first + " " + user.last,
-      city: CITIES[user.city][0],
+      city: CITIES[user.city]?.[0] || "",
       email: user.email,
     };
     let result;
@@ -154,7 +157,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
     await local("story-like", { story, liked, email: publicPreview ? undefined : user.email });
     await refresh().catch(() => notify("Оценка сохранена. Ожидаем обновления списка"));
   }
-  return { config, submit, likeStory };
+  return { config, memberReady, submit, likeStory };
 }
 export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
   const [sent, done] = useState(false),

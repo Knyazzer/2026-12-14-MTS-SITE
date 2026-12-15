@@ -278,8 +278,7 @@ function App() {
     note("");
   };
   const leave = () => {
-    if (screen === "login" && !accountLogin) return;
-    if (screen === "login") loginRound = null;
+    if (screen === "login") return;
     if (["consent", "policy", "help", "reset", "logout", "gallery"].includes(screen) && before.current) {
       change(before.current);
       before.current = null;
@@ -287,6 +286,9 @@ function App() {
     }
     home();
   };
+  effect(() => {
+    if (accountLogin && portal.memberReady && !s.user.verified && screen === null) change("login");
+  }, [portal.memberReady, s.user.verified, screen]);
   effect(() => {
     let onBack = () => {
       if (!historyOpen.current || !requestClose.current) return;
@@ -477,7 +479,11 @@ function App() {
   return (
     <Ctx.Provider value={ctx}>
       <div className="backdrop" />
-      {s.user && <HomePage key={scene} />}
+      {s.user && (accountLogin && !s.user.verified ? (
+        <div className="layout participant-guest">
+          <header><img className="logo" src={kv("mts-logo")} alt="МТС" /></header>
+        </div>
+      ) : <HomePage key={scene} />)}
       {!modal && !reviewing && !publicPreview && (
         <button className="scenarios" onClick={() => go("review")} title="Сценарии прототипа">
           <SlidersHorizontal size={15} />
@@ -516,9 +522,7 @@ function HomePage() {
           <i />
           {live ? "В эфире" : after ? "Эфир завершен" : config.header}
         </span>
-        {accountLogin && !s.user.verified ? (
-          <Btn soft onClick={() => go("login")}>Войти</Btn>
-        ) : (!publicPreview || s.user.verified) && <div className="account">
+        {(!publicPreview || s.user.verified) && <div className="account">
           <button onClick={() => go("profile")} aria-label="Мой профиль">
             <UserRound />
             <span>
@@ -1012,7 +1016,7 @@ function Chat({ large = false }) {
             {!linked && messages.map(bubble)}
             {s.posts.map((m) =>
               bubble([
-                m.name || (m.host ? "Студия МТС" : s.user.first + ", " + CITIES[s.user.city][0]),
+                m.name || (m.host ? "Студия МТС" : [s.user.first, CITIES[s.user.city]?.[0]].filter(Boolean).join(", ")),
                 m.text,
                 m.host,
                 m.status,
@@ -1075,7 +1079,8 @@ function Modal({ id }) {
     [tag, label, sub] = isDoor ? days[id] : labels[id],
     title = id === 7 ? "Новогодняя карта" : label,
     gate = id === "login",
-    dismissible = !gate || accountLogin,
+    participantGate = gate && accountLogin,
+    dismissible = !gate,
     air = id === "air";
   useLayoutEffect(() => {
     const el = d.current;
@@ -1126,7 +1131,8 @@ function Modal({ id }) {
       ref={d}
       tabIndex={-1}
       className={
-        (closing ? "closing " : "") + (gate ? "gate " : "") + (isDoor ? "activity " : "") + "modal-" + id
+        (closing ? "closing " : "") + (gate ? "gate " : "") +
+        (participantGate ? "participant-gate " : "") + (isDoor ? "activity " : "") + "modal-" + id
       }
       onCancel={(e) => {
         e.preventDefault();
@@ -1156,7 +1162,8 @@ function Modal({ id }) {
           <div>
             {tag && <small>{tag}</small>}
             <h2 id="modalTitle">{title}</h2>
-            {sub && <p>{sub}</p>}
+            {participantGate ? <p>Войдите по рабочей почте: окошки, эфир и чат откроются сразу после входа</p> :
+              sub && <p>{sub}</p>}
           </div>
           {(isDoor || gate || air) && (
             <img alt="" src={gate ? kv("mts-logo") : air ? kv("air-mic") : door(id)} />
@@ -1514,14 +1521,16 @@ function Success({ title, text, back, icon, children }) {
     </div>
   );
 }
-function Suggest({ label, items, initial, placeholder, choose }) {
+function Suggest({ label, items, initial, placeholder, choose, optionLimit = 7, searchAnywhere = false }) {
   const [value, type] = state(initial || ""),
     [open, show] = state(false),
     [current, focus] = state(0);
+  const query = norm(value);
   const filtered = items
     .map((it, i) => [it, i])
-    .filter(([it]) => !value || value === initial || norm(it[0]).startsWith(norm(value)))
-    .slice(0, 7);
+    .filter(([it]) => !query || value === initial ||
+      (searchAnywhere ? norm(it[0]).includes(query) : norm(it[0]).startsWith(query)))
+    .slice(0, optionLimit);
   if (label === "Компания" && !filtered.some(([it]) => it[0] === items.at(-1)[0]))
     filtered.push([items.at(-1), items.length - 1]);
   effect(() => {
@@ -1614,7 +1623,7 @@ const defaultCompanies = [
   "МТС Web Services",
   "Другая компания",
 ];
-let draft = accountLogin ? { first: "", last: "", email: "", company: "", city: -1 } : { ...sample },
+let draft = accountLogin ? { first: "", last: "", email: "", company: "" } : { ...sample },
   loginStep = null,
   loginRound = null;
 function Login() {
@@ -1640,8 +1649,7 @@ function Login() {
     [code, enter] = state(loginStep ? "" : null),
     [err, error] = state(""),
     [busy, lock] = state(false),
-    [wait, tick] = state(loginStep ? Math.max(0, Math.ceil((loginStep - Date.now()) / 1000)) : 0),
-    [terms, agree] = state(!!loginStep);
+    [wait, tick] = state(loginStep ? Math.max(0, Math.ceil((loginStep - Date.now()) / 1000)) : 0);
   function update(o) {
     draft = { ...data, ...o };
     edit(draft);
@@ -1656,7 +1664,7 @@ function Login() {
   async function requestCode() {
     lock(true);
     try {
-      if (accountLogin) await sendAccountCode({ ...data, company });
+      if (accountLogin) await sendAccountCode({ first: data.first, last: data.last, email: data.email, company });
       else if (linked) await allowedEmail(data.email);
       error("");
       loginStep = Date.now() + 60000;
@@ -1677,8 +1685,8 @@ function Login() {
         return error("Заполни имя, фамилию и почту");
       if (!data.company || (data.company === companies.at(-1) && !data.other?.trim()))
         return error("Укажи компанию");
-      if (data.city < 0) return error("Выбери город из списка");
-      if (!terms) return error("Подтверди согласие");
+      if (!accountLogin && data.city < 0) return error("Выбери город из списка");
+      if (!data.terms) return error("Подтверди согласие");
       return requestCode();
     }
     lock(true);
@@ -1686,6 +1694,7 @@ function Login() {
       if (!accountLogin && code !== "123456") return error("Код не подошел. Введи 123456");
       identify(accountLogin ? await verifyAccountCode(code) : { ...data, company });
       loginStep = null;
+      if (accountLogin) draft = { first: "", last: "", email: "", company: "" };
       if (loginRound) visit(loginRound);
       else home();
       loginRound = null;
@@ -1701,27 +1710,44 @@ function Login() {
     <form className="stack loginForm" onSubmit={next} autoComplete="off">
       {code === null ? (
         <>
-          <div className="row">
+          <div className="row loginNames">
             <Line title="Имя">
               <input
                 maxLength={40}
                 value={data.first}
+                placeholder={accountLogin ? "Ольга" : undefined}
+                autoComplete={accountLogin ? "given-name" : undefined}
                 onChange={(e) => update({ first: e.target.value })}
               />
             </Line>
             <Line title="Фамилия">
-              <input maxLength={40} value={data.last} onChange={(e) => update({ last: e.target.value })} />
+              <input
+                maxLength={40}
+                value={data.last}
+                placeholder={accountLogin ? "Смирнова" : undefined}
+                autoComplete={accountLogin ? "family-name" : undefined}
+                onChange={(e) => update({ last: e.target.value })}
+              />
             </Line>
           </div>
           <Line title="Рабочая почта">
-            <input type="email" value={data.email} onChange={(e) => update({ email: e.target.value })} />
-            {!accountLogin && <small>В макете письмо не отправляется. Используй тестовый профиль.</small>}
+            <input
+              type="email"
+              value={data.email}
+              placeholder={accountLogin ? "name@mts.ru" : undefined}
+              autoComplete={accountLogin ? "email" : undefined}
+              onChange={(e) => update({ email: e.target.value })}
+            />
+            <small>{accountLogin ? "На нее мы отправим код из 6 цифр" :
+              "В макете письмо не отправляется. Используй тестовый профиль."}</small>
           </Line>
           <Suggest
             label="Компания"
-            placeholder="Начни вводить название или выбери из списка"
+            placeholder={accountLogin ? "Начните вводить или выберите" : "Начни вводить название или выбери из списка"}
             initial={draft.company}
             items={companies.map((x) => [x])}
+            optionLimit={accountLogin ? companies.length : undefined}
+            searchAnywhere={accountLogin}
             choose={(i) => update({ company: companies[i] })}
           />
           {data.company === companies.at(-1) && (
@@ -1733,19 +1759,19 @@ function Login() {
               />
             </Line>
           )}
-          <Suggest
+          {!accountLogin && <Suggest
             label="Город"
             placeholder="Начни вводить название города"
             initial={CITIES[data.city]?.[0] || ""}
             items={CITIES}
             choose={(i) => update({ city: i })}
-          />
+          />}
           <div className="terms">
             <input
               type="checkbox"
               aria-label="Согласен с условиями"
-              checked={terms}
-              onChange={(e) => agree(e.target.checked)}
+              checked={!!data.terms}
+              onChange={(e) => update({ terms: e.target.checked })}
             />
             <span>
               Даю{" "}
@@ -1770,6 +1796,7 @@ function Login() {
               autoFocus
               className="code"
               inputMode="numeric"
+              autoComplete={accountLogin ? "one-time-code" : undefined}
               placeholder="••••••"
               aria-invalid={Boolean(err)}
               aria-describedby={err ? "login-code-error" : undefined}
@@ -1821,13 +1848,13 @@ function Login() {
           </div>
         </>
       )}
-      <small>
-        Не получается войти?　
+      <small className="loginHelp">
+        Не получается войти?{" "}
         <button type="button" className="link" onClick={() => go("help")}>
           Техническая поддержка
         </button>
       </small>
-      <button
+      {!accountLogin && <button
         type="button"
         className="link skip"
         onClick={() => {
@@ -1838,7 +1865,7 @@ function Login() {
         }}
       >
         Вернуться к демонстрации
-      </button>
+      </button>}
     </form>
   );
 }
@@ -1852,7 +1879,7 @@ function Profile() {
           {first} {last}
         </h3>
         <p>
-          {company} · {CITIES[city][0]}
+          {[company, CITIES[city]?.[0]].filter(Boolean).join(" · ")}
         </p>
         <p>{email}</p>
       </div>
@@ -2302,7 +2329,7 @@ function Stories() {
         </Btn>
       </Success>
     );
-  const canSubmit = !publicPreview && !after && (!phase || phase >= 4);
+  const canSubmit = (!publicPreview || s.user.verified) && !after && (!phase || phase >= 4);
   return (
     <div className="stack">
       {canSubmit && (s.stories.length < 3 || editing >= 0) ? (
@@ -2416,14 +2443,13 @@ function Stories() {
 }
 function Owner() {
   let { s } = useDemo();
+  const city = CITIES[s.user.city]?.[0];
   return (
     <div className="row">
       <Line title="Имя">
         <input readOnly value={s.user.first} />
       </Line>
-      <Line title="Город">
-        <input readOnly value={CITIES[s.user.city][0]} />
-      </Line>
+      {city && <Line title="Город"><input readOnly value={city} /></Line>}
     </div>
   );
 }
