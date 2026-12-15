@@ -1415,6 +1415,9 @@ dialog::-webkit-scrollbar {
   margin: 4px 0 0;
   font-weight: 500;
 }
+.profileCityAction {
+  margin-top: 12px;
+}
 .songCounter {
   background: var(--soft);
   color: var(--ink);
