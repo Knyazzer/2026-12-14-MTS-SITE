@@ -247,7 +247,7 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
       const settings = get("SELECT * FROM settings"),
         config = JSON.parse(settings.data);
       if (path.startsWith("/local/")) {
-        if (publicOrigin && ["/local/check-email", "/local/entry", "/local/story-like"].includes(path)) {
+        if (publicOrigin && ["/local/check-email", "/local/entry"].includes(path)) {
           return send({ error: "Регистрация и прием заявок пока закрыты" }, undefined, 403);
         }
         const visitor = cookie("radioVisitor");
@@ -255,6 +255,7 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
         if (id !== visitor) setCookie("radioVisitor", id, "/local", 86400 * 30);
         const profile = string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
         const author = digest("visitor/" + id + "/" + profile);
+        const storyReader = publicOrigin ? digest("story-reader/" + id) : author;
         function validEmail() {
           check(
             /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile) &&
@@ -307,10 +308,10 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
           const stories = all(
             `SELECT e.id,e.data,COUNT(l.author) AS likes,MAX(l.author=?) AS liked
               FROM entries e LEFT JOIN story_likes l ON l.story=e.id
-              WHERE e.kind='stories' AND e.status='approved' AND e.author<>?
+              WHERE e.kind='stories' AND e.status='approved'
                 AND COALESCE(json_extract(e.data,'$.sample'),0)=0
               GROUP BY e.id ORDER BY likes DESC,e.id DESC`,
-            author, author,
+            storyReader,
           ).map((row) => {
             const story = unpack(row);
             return [story.name.split(" ")[0] + " · " + story.city, story.text, row.likes, story.id, story.category, !!row.liked];
@@ -319,21 +320,21 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
         }
         check(post && id === visitor, "Обновите страницу участника", 403);
         check(!blocked, "Редактор ограничил доступ к отправке", 403);
-        rate("participant", 200, 60000);
         if (path === "/local/story-like") {
-          validEmail();
-          check(phaseAt(config) < 13, "Голосование завершено");
+          rate("story-likes", 1200, 60000);
+          if (!publicOrigin) validEmail();
           check(Number.isSafeInteger(b.story) && typeof b.liked === "boolean");
           check(
             get(`SELECT 1 FROM entries WHERE id=? AND kind='stories' AND status='approved'
-              AND author<>? AND COALESCE(json_extract(data,'$.sample'),0)=0`, b.story, author),
+              AND COALESCE(json_extract(data,'$.sample'),0)=0`, b.story),
             "История недоступна для оценки",
             404,
           );
-          if (b.liked) run("INSERT OR IGNORE INTO story_likes(story,author) VALUES(?,?)", b.story, author);
-          else run("DELETE FROM story_likes WHERE story=? AND author=?", b.story, author);
+          if (b.liked) run("INSERT OR IGNORE INTO story_likes(story,author) VALUES(?,?)", b.story, storyReader);
+          else run("DELETE FROM story_likes WHERE story=? AND author=?", b.story, storyReader);
           return send({ ok: true });
         }
+        rate("participant", 200, 60000);
         if (path === "/local/event") {
           check(
             [

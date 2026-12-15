@@ -137,7 +137,7 @@ export function usePortal(user, mode, patch, setMapData, notify) {
     return result;
   }
   async function likeStory(story, liked) {
-    await local("story-like", { story, liked, email: user.email });
+    await local("story-like", { story, liked, email: publicPreview ? undefined : user.email });
     await refresh().catch(() => notify("Оценка сохранена. Ожидаем обновления списка"));
   }
   return { config, submit, likeStory };

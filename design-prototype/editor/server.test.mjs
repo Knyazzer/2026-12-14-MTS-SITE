@@ -6,6 +6,7 @@ import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
+import { DatabaseSync } from "node:sqlite";
 import { editorServer } from "./server.mjs";
 import { regions, defaults, phaseAt, topTracks, csv, queues } from "./shared.mjs";
 
@@ -43,9 +44,13 @@ test("Публичный сайт и защищенный кабинет с па
   const home = await request("/");
   assert.equal(home.status, 200);
   assert.equal(home.headers["www-authenticate"], undefined);
-  assert.equal((await request("/local/state")).status, 200);
+  const guestState = await request("/local/state");
+  assert.equal(guestState.status, 200);
+  const [guestCookie] = guestState.headers["set-cookie"][0].split(";");
+  const stateForGuest = async () => (await request("/local/state", { cookie: guestCookie })).json();
+  const likeStory = (story, liked, cookie = guestCookie) =>
+    request("/local/story-like", { cookie, data: { story, liked } });
   assert.equal((await request("/local/entry", { data: {} })).status, 403);
-  assert.equal((await request("/local/story-like", { data: {} })).status, 403);
   assert.equal((await request("/admin")).status, 200);
   assert.equal((await request("/admin/api/state")).status, 401);
   assert.equal((await request("/admin", { host: "other.test" })).status, 403);
@@ -58,6 +63,34 @@ test("Публичный сайт и защищенный кабинет с па
   const result = await request("/admin/api/state", { cookie: cookie.split(";")[0] });
   assert.equal(result.status, 200);
   assert.deepEqual((await result.json()).rows, []);
+  const db = new DatabaseSync(join(dir, "radio.sqlite"));
+  const text = "Мы запустили новый проект вместе с коллегами.";
+  const { lastInsertRowid: story } = db.prepare(
+    "INSERT INTO entries(kind,author,status,data) VALUES('stories','participant','pending',?)",
+  ).run(JSON.stringify({
+    name: "Анна Смирнова", city: "Москва", category: "Победа команды", text, email: "private@example.org",
+  }));
+  db.close();
+  const moderate = (status, rev) => request("/admin/api/edit", {
+    cookie: cookie.split(";")[0], data: { id: story, rev, action: "status", status },
+  });
+  assert.deepEqual((await stateForGuest()).stories, []);
+  assert.equal((await likeStory(story, true)).status, 404);
+  assert.equal((await moderate("approved", 0)).status, 200);
+  const published = ["Анна · Москва", text, 0, story, "Победа команды", false];
+  assert.deepEqual((await stateForGuest()).stories, [published]);
+  assert.equal((await likeStory(story, true, "")).status, 403);
+  assert.equal((await likeStory(story, true)).status, 200);
+  assert.equal((await likeStory(story, true)).status, 200);
+  assert.deepEqual((await stateForGuest()).stories, [[...published.slice(0, 2), 1, story, published[4], true]]);
+  const otherGuest = await request("/local/state");
+  assert.equal(otherGuest.json().stories[0][2], 1);
+  assert.equal(otherGuest.json().stories[0][5], false);
+  assert.equal((await likeStory(story, false)).status, 200);
+  assert.deepEqual((await stateForGuest()).stories, [published]);
+  assert.equal((await moderate("rejected", 1)).status, 200);
+  assert.deepEqual((await stateForGuest()).stories, []);
+  assert.equal((await likeStory(story, true)).status, 404);
   const replacement = editorPassword[0] === "A" ? "B" + editorPassword.slice(1) : "A" + editorPassword.slice(1);
   const rotation = await request("/admin/api/password", { cookie: cookie.split(";")[0],
     data: { old: editorPassword, password: replacement } });
@@ -204,7 +237,7 @@ test("Сервер кабинета и восемь типов заявок", as
   const newer = await create("stories", { category: "Победа команды" });
   await endpoint("edit", { id: newer.id, rev: 0, action: "status", status: "approved" });
   assert.deepEqual((await getSite("other")).stories.map((row) => row[3]), [newer.id, storyId]);
-  await like("listener", storyId, true, 404);
+  assert.deepEqual((await getSite("listener")).stories.map((row) => row[3]), [newer.id, storyId]);
   await like("other", storyId, true);
   await like("other", storyId, true);
   let published = (await getSite("other")).stories;

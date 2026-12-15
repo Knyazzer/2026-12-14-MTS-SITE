@@ -309,7 +309,7 @@ function App() {
   };
   const live = phase >= 8 && phase <= 12,
     after = phase === 13,
-    available = (n) => !phase || n <= phase,
+    available = (n) => !phase || n <= phase || (n === 4 && Boolean(s.publishedStories?.length)),
     closed = (n) => after || (n > 7 && n < phase && n < 12);
   const reset = () => {
     if (linked) {
@@ -2181,7 +2181,7 @@ const stories = [
   ],
 ];
 function Stories() {
-  const { portal, s, complete, patch, after } = useDemo(),
+  const { portal, s, complete, patch, after, phase } = useDemo(),
     feed = linked ? s.publishedStories || [] : stories,
     [text, type] = state(""),
     [cat, pick] = state(""),
@@ -2256,9 +2256,10 @@ function Stories() {
         </Btn>
       </Success>
     );
+  const canSubmit = !publicPreview && !after && (!phase || phase >= 4);
   return (
     <div className="stack">
-      {!after && (s.stories.length < 3 || editing >= 0) ? (
+      {canSubmit && (s.stories.length < 3 || editing >= 0) ? (
         <form className="stack storyForm" onSubmit={submit}>
           <Line title="Категория">
             <select className="activitySelect" value={cat} onChange={(e) => {
@@ -2300,8 +2301,10 @@ function Stories() {
             </Btn>
           )}
         </form>
-      ) : (
-        <p>{after ? "Сбор историй завершен" : "Ты уже отправил три истории."}</p>
+      ) : after ? (
+        <p>Сбор историй завершен</p>
+      ) : canSubmit && (
+        <p>Ты уже отправил три истории.</p>
       )}
       {!!s.stories.length && (
         <>
@@ -2311,7 +2314,7 @@ function Stories() {
               <p>{item.text}</p>
               <div className="spread">
                 <span className="status">{item.status || "На проверке"}</span>
-                {!after && (!linked || item.status === "На проверке") && (
+                {canSubmit && (!linked || item.status === "На проверке") && (
                   <button
                     className="link"
                     onClick={() => {
@@ -2350,7 +2353,7 @@ function Stories() {
             <small>{author}</small>
             <button
               type="button"
-              disabled={after || publicPreview || liking}
+              disabled={liking || s.blocked}
               aria-label={`Нравится · ${author} · Оценок: ${likes}`}
               aria-pressed={liked}
               className="like"
