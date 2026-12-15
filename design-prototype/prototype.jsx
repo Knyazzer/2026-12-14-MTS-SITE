@@ -1183,7 +1183,7 @@ function Modal({ id }) {
           <div>
             {tag && <small>{tag}</small>}
             <h2 id="modalTitle">{title}</h2>
-            {participantGate ? <p>Войдите по рабочей почте: окошки, эфир и чат откроются сразу после входа</p> :
+            {participantGate ? <p>Войди по рабочей почте: окошки, эфир и чат откроются сразу после входа</p> :
               sub && <p>{sub}</p>}
           </div>
           {(isDoor || gate || air) && (
@@ -1831,7 +1831,7 @@ function Login() {
           {accountLogin ? <p role="status">{mail?.status === "queued" ? "Готовим письмо с кодом входа." :
             ["failed", "expired"].includes(mail?.status) ? "Не удалось отправить письмо. Запроси код еще раз." :
             mail?.status === "unknown" ? "Проверь рабочую почту. Если письма нет, запроси код еще раз." :
-            "Введи код из письма на рабочей почте."}</p> :
+            "Введи код из письма на рабочей почте"}</p> :
             <p>Письмо не&nbsp;отправляется. Для&nbsp;входа в&nbsp;демоверсию введи код&nbsp;123456.</p>}
           <Line title="Код входа">
             <input
