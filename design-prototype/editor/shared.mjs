@@ -60,6 +60,8 @@ export const keyFor = (value) =>
     .replace(/[«»“”"]/g, "")
     .trim()
     .replace(/\s+/g, " ");
+export const trackTitle = (value) => value.trim().replace(/^.+?\s+[‐‑‒–—―−-]+\s+/, "");
+export const trackKey = (value) => keyFor(trackTitle(value));
 export function topTracks(rows, region = "", approvedOnly = false) {
   const groups = new Map();
   for (const x of rows) {
@@ -70,9 +72,9 @@ export function topTracks(rows, region = "", approvedOnly = false) {
       (region && region !== x.region)
     )
       continue;
-    const key = keyFor(x.text);
+    const key = trackKey(x.text);
     if (!key) continue;
-    if (!groups.has(key)) groups.set(key, { title: x.text, key, authors: new Set(), ids: [] });
+    if (!groups.has(key)) groups.set(key, { title: trackTitle(x.text), key, authors: new Set(), ids: [] });
     const group = groups.get(key);
     group.authors.add(x.email?.trim().toLowerCase() || x.author);
     group.ids.push(x.id);

@@ -212,15 +212,20 @@ test("Региональный топ, уникальность и выгруз�
     row = { kind: "tracks", region: r, status: "pending", author: "a", text: "Трек — Ёлка" };
   const records = [
     row,
-    { ...row, text: " трек  - елка  " },
-    { ...row, author: "b", status: "approved" },
+    { ...row, text: " елка  " },
+    { ...row, author: "b", status: "approved", text: "Трек - елка" },
     { ...row, author: "c", region: regions[1] },
     { ...row, author: "d", status: "rejected" },
   ];
-  assert.equal(topTracks(records, r)[0].count, 2);
+  assert.deepEqual(topTracks(records, r).map(({ title, count }) => [title, count]), [["Ёлка", 2]]);
   assert.equal(topTracks(records, r, true)[0].count, 1);
   assert.equal(topTracks(records)[0].count, 3);
   assert.equal(topTracks(records, regions[2]).length, 0);
+  assert.deepEqual(topTracks([
+    { ...row, text: "ABBA — Happy New Year" },
+    { ...row, text: "Ёлка — До-свидания" },
+    { ...row, text: "До-свидания" },
+  ], r).map(({ title }) => title), ["До-свидания", "Happy New Year"]);
   assert.equal(csv([["=1+1", 'трек;"джаз"']]), '\ufeff"\'=1+1";"трек;""джаз"""');
 });
 test("Этапы по московскому времени", () => {

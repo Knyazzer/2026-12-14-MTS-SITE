@@ -25,7 +25,7 @@ import {
   ArrowLeft,
   Ban,
 } from "lucide-react";
-import { regions, states, sections, queues, onAir, csv, keyFor, topTracks, phaseAt } from "./shared.mjs";
+import { regions, states, sections, queues, onAir, csv, keyFor, trackKey, topTracks, phaseAt } from "./shared.mjs";
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 const localTime = (ts) =>
@@ -429,9 +429,9 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
                       v.kind === "tracks" &&
                       v.status !== "rejected" &&
                       v.region === x.region &&
-                      keyFor(x.text) === keyFor(v.text),
+                      trackKey(x.text) === trackKey(v.text),
                   )
-                  .map((v) => v.email || v.author),
+                  .map((v) => v.email?.trim().toLowerCase() || v.author),
               ).size
             }
           </b>
@@ -638,7 +638,7 @@ function Leaders({ rows, region, chooseRegion, drill, country = false }) {
       </div>
       <p className="hint">
         {rows.some((x) => x.sample) && <b>Включены примеры. </b>}Регион определяется по городу из профиля.
-        Один запрос на трек от участника.
+        Запросы объединяются по названию трека. На каждый трек учитывается один запрос от участника.
         Отклоненные заявки исключены. {drill ? "Нажмите на трек, чтобы увидеть заявки." : ""}
       </p>
       <div className={"chartsGrid " + (region ? "single" : "")}>
@@ -681,7 +681,7 @@ function Queue(props) {
     [q, search] = state(""),
     [region, select] = state(""),
     [view, mode] = state("list"),
-    [order, sort] = state("new"),
+    [order, sort] = state(tracks ? "title" : "new"),
     [cat, category] = state(answers ? "8" : ""),
     [selection, selectStory] = state(""),
     [page, paginate] = state(0),
@@ -700,7 +700,7 @@ function Queue(props) {
       (!cat || x.category === cat || String(x.round) === cat) &&
       (!correctOnly || isCorrect(x)) &&
       (!selection || x[selection]) &&
-      (!match || (keyFor(x.text) === match.key && x.status !== "rejected")) &&
+      (!match || (trackKey(x.text) === match.key && x.status !== "rejected")) &&
       (!q ||
         keyFor(
           [
@@ -718,15 +718,16 @@ function Queue(props) {
           ].join(" "),
         ).includes(keyFor(q))),
   );
-  filtered.sort((a, b) =>
-    order === "region"
+  filtered.sort((a, b) => {
+    if (order === "title") return trackKey(a.text).localeCompare(trackKey(b.text), "ru") || b.created - a.created;
+    return order === "region"
       ? a.region.localeCompare(b.region, "ru") || b.created - a.created
       : answers && isCorrect(a) !== isCorrect(b)
         ? Number(isCorrect(b)) - Number(isCorrect(a))
         : order === "old"
         ? a.created - b.created
-        : b.created - a.created,
-  );
+        : b.created - a.created;
+  });
   const pages = Math.max(1, Math.ceil(filtered.length / 15)),
     index = Math.min(page, pages - 1);
   const change = (fn) => (v) => {
@@ -810,6 +811,7 @@ function Queue(props) {
                   value={order}
                   onChange={sort}
                   options={[
+                    ["title", "По названию трека А–Я"],
                     ["new", "Сначала новые"],
                     ["old", "Сначала старые"],
                     ["region", "По регионам А–Я"],
