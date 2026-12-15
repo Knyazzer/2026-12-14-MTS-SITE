@@ -29,7 +29,6 @@ import {
   UserRound,
   RefreshCw,
   Copy,
-  Phone,
   ArrowDown,
   SlidersHorizontal,
   Mail,
@@ -96,7 +95,7 @@ const doorBackColors = [
 ];
 const labels = {
   how: ["Как участвовать", "Три шага"],
-  air: ["", "Хочу в эфир!"],
+  air: ["", "Хочу в\u00a0эфир!"],
   request: ["Радио МТС", "Заявка на эфир"],
   greetings: ["Радио МТС", "Передать привет"],
   profile: ["Участник", "Мой профиль"],
@@ -498,7 +497,6 @@ function HomePage() {
     live,
     after,
     big,
-    grow,
     phase,
     visit: visitLive,
   } = useDemo();
@@ -525,16 +523,7 @@ function HomePage() {
         </div>}
       </header>
       <div className="broadcastLayout">
-        {big && (
-          <div className="expandedVid">
-            <div className="expandedVidAction">
-              <Btn variant="blur" onClick={() => grow(false)}>
-                <Minimize2 />
-                Свернуть
-              </Btn>
-            </div>
-          </div>
-        )}
+        {big && <div className="expandedVid" aria-hidden="true" />}
         <main>
           <Calendar key={phase} />
           <aside id="broadcast">
@@ -547,16 +536,6 @@ function HomePage() {
                 <Btn onClick={() => go("air")}>
                   <Mic />
                   Хочу в эфир
-                </Btn>
-                <Btn
-                  soft
-                  onClick={() => {
-                    grow(true);
-                    window.scrollTo({ top: 0, behavior: short() ? "instant" : "smooth" });
-                  }}
-                >
-                  {big ? <Tv /> : <Maximize2 />}
-                  {big ? "К видео" : "Развернуть"}
                 </Btn>
               </div>
             </div>
@@ -719,6 +698,8 @@ function Broadcast() {
     down,
     modal,
     live,
+    big,
+    grow,
     portal: { config },
   } = useDemo();
   // The widget owns its audio controls. Disconnect that frame while playing a
@@ -769,6 +750,18 @@ function Broadcast() {
           )}
         </>
       )}
+      <button
+        className="playerSize"
+        type="button"
+        aria-label={big ? "Свернуть видеоплеер" : "Развернуть видеоплеер"}
+        aria-expanded={big}
+        onClick={() => {
+          grow(!big);
+          if (!big) window.scrollTo({ top: 0, behavior: short() ? "instant" : "smooth" });
+        }}
+      >
+        {big ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+      </button>
     </div>
   );
 }
@@ -1147,6 +1140,7 @@ function Modal({ id }) {
           className={
             "banner " +
             (isDoor || gate || air ? "snow " : "solid ") +
+            (isDoor ? "activityBanner " : "") +
             (air ? "airB " : "") +
             (gate ? "entry " : "") +
             (id === 6 || id === 12 ? "tall" : id === 7 ? "wide" : "")
@@ -1320,7 +1314,7 @@ function Review() {
   );
 }
 function Info({ id }) {
-  const { portal, s, go, leave, home, live, after, patch, reset, stop } = useDemo(),
+  const { portal, go, leave, home, after, patch, reset, stop } = useDemo(),
     [call, show] = state(false);
   if (linked && ["request", "greetings"].includes(id))
     return (
@@ -1348,48 +1342,54 @@ function Info({ id }) {
         <Btn onClick={home}>Понятно</Btn>
       </div>
     );
-  if (id === "air")
+  if (id === "air") {
+    const studioPhone = process.env.STUDIO_PHONE.trim();
+    const demoPhone = studioPhone === "8 800 000 00 00";
     return (
-      <div className="stack">
+      <div className="airInfo stack">
         <p>
-          Стань частью новогоднего радиоадвента МТС! Поздравляй коллег, делись историями и участвуй в
-          интерактивах.
+          Стань частью новогоднего радиоадвента МТС! Поздравляй коллег, делись историями, участвуй
+          в&nbsp;интерактивах и&nbsp;заряжай всю команду праздничным настроением.
         </p>
-        <div className="phone">
-          <b>Телефон радиостудии</b>
-          <strong>{process.env.STUDIO_PHONE}</strong>
-          <span>23 декабря, 08:00–12:00 МСК</span>
-        </div>
-        {call ? (
-          <div className="box">
-            <b>Пример вызова</b>
-            <p>В рабочей версии откроется приложение телефона. Макет не совершает звонки.</p>
-            <button className="link" onClick={() => show(false)}>
-              Вернуться
+        <div className="studioContact">
+          <p>Телефон радиостудии:</p>
+          {after ? (
+            <strong className="studioNumber">{studioPhone}</strong>
+          ) : demoPhone ? (
+            <button type="button" className="studioNumber" onClick={() => show(!call)} aria-expanded={call}>
+              {studioPhone}
             </button>
-          </div>
-        ) : (
-          <Btn onClick={() => show(true)} disabled={after}>
-            <Phone />
-            {after ? "Эфир завершен" : "Позвонить в студию"}
-          </Btn>
+          ) : (
+            <a className="studioNumber" href={"tel:" + studioPhone.replace(/[^\d+]/g, "")}>{studioPhone}</a>
+          )}
+        </div>
+        {call && (
+          <p className="muted" role="status">В&nbsp;макете используется демонстрационный номер.</p>
         )}
-        {linked && !after && (
-          <Btn soft onClick={() => go("request")}>
-            Оставить заявку на эфир
-          </Btn>
-        )}
-        <h3>Как попасть в эфир?</h3>
-        <ol>
-          <li>Позвони в радиостудию и дождись своей очереди.</li>
-          <li>Радиоредактор расскажет об условиях участия и поможет подготовиться.</li>
-          <li>Оставайся на линии до подключения к эфиру.</li>
-        </ol>
-        <p className="muted">
-          Время программы ограничено. Если не получилось дозвониться, напиши ведущим в чат.
+        <section>
+          <h3>Как попасть в&nbsp;эфир?</h3>
+          <ol>
+            <li>Позвони в&nbsp;нашу радиостудию. Звонки принимаются в&nbsp;порядке очереди.</li>
+            <li>
+              Радиоредактор пообщается с&nbsp;тобой, расскажет об&nbsp;условиях участия и&nbsp;поможет
+              подготовиться к&nbsp;выходу в&nbsp;прямой эфир.
+            </li>
+            <li>Дождись подключения и&nbsp;стань героем нашего новогоднего радио!</li>
+          </ol>
+        </section>
+        <p>Желающих выйти в&nbsp;эфир может быть много, а&nbsp;время нашей программы ограничено.</p>
+        <p>
+          Просим отнестись с&nbsp;пониманием, если не&nbsp;получится подключить тебя к&nbsp;студии.
+          Продолжай слушать эфир, участвуй в&nbsp;интерактивах и&nbsp;делись своим настроением в&nbsp;чате.
         </p>
+        <p>
+          Каждый голос важен, ведь именно из&nbsp;ваших историй, эмоций и&nbsp;поздравлений складывается
+          наш общий праздник!
+        </p>
+        <p>12&nbsp;открытий. Один общий праздник.</p>
       </div>
     );
+  }
   if (id === "reset" || id === "logout")
     return (
       <div className="stack">
