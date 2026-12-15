@@ -7,6 +7,8 @@ import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { regions, queues, defaults, keyFor, onAir, phaseAt } from "./shared.mjs";
 import { examples } from "./fixtures.mjs";
+import { topics } from "../content.js";
+import { storyTextError } from "../story-text.mjs";
 const root = fileURLToPath(new URL(".", import.meta.url));
 const token = () => randomBytes(32).toString("hex");
 const digest = (s) => createHash("sha256").update(s).digest("hex");
@@ -127,6 +129,7 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
  CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,kind TEXT,author TEXT,status TEXT,data TEXT,rev INTEGER DEFAULT 0,file BLOB,mime TEXT);
  CREATE INDEX IF NOT EXISTS owner ON entries(author,kind);
+ CREATE TABLE IF NOT EXISTS story_likes(story INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,author TEXT NOT NULL,PRIMARY KEY(story,author));
  CREATE TABLE IF NOT EXISTS blocks(author TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS events(author TEXT, name TEXT, value TEXT, created INTEGER);
  CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, data TEXT,rev INTEGER DEFAULT 0);
@@ -244,7 +247,7 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
       const settings = get("SELECT * FROM settings"),
         config = JSON.parse(settings.data);
       if (path.startsWith("/local/")) {
-        if (publicOrigin && ["/local/check-email", "/local/entry"].includes(path)) {
+        if (publicOrigin && ["/local/check-email", "/local/entry", "/local/story-like"].includes(path)) {
           return send({ error: "Регистрация и прием заявок пока закрыты" }, undefined, 403);
         }
         const visitor = cookie("radioVisitor");
@@ -302,17 +305,35 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
               created,
             }));
           const stories = all(
-            "SELECT id,data FROM entries WHERE kind='stories' AND status='approved' AND author<>? ORDER BY id DESC LIMIT 100",
-            author,
-          )
-            .map(unpack)
-            .filter((x) => !x.sample)
-            .map((x) => [x.name.split(" ")[0] + " · " + x.city, x.text, 0, x.id]);
+            `SELECT e.id,e.data,COUNT(l.author) AS likes,MAX(l.author=?) AS liked
+              FROM entries e LEFT JOIN story_likes l ON l.story=e.id
+              WHERE e.kind='stories' AND e.status='approved' AND e.author<>?
+                AND COALESCE(json_extract(e.data,'$.sample'),0)=0
+              GROUP BY e.id ORDER BY likes DESC,e.id DESC`,
+            author, author,
+          ).map((row) => {
+            const story = unpack(row);
+            return [story.name.split(" ")[0] + " · " + story.city, story.text, row.likes, story.id, story.category, !!row.liked];
+          });
           return send({ config: visible, phase: phaseAt(config), chat, blocked, mine, stories });
         }
         check(post && id === visitor, "Обновите страницу участника", 403);
         check(!blocked, "Редактор ограничил доступ к отправке", 403);
         rate("participant", 200, 60000);
+        if (path === "/local/story-like") {
+          validEmail();
+          check(phaseAt(config) < 13, "Голосование завершено");
+          check(Number.isSafeInteger(b.story) && typeof b.liked === "boolean");
+          check(
+            get(`SELECT 1 FROM entries WHERE id=? AND kind='stories' AND status='approved'
+              AND author<>? AND COALESCE(json_extract(data,'$.sample'),0)=0`, b.story, author),
+            "История недоступна для оценки",
+            404,
+          );
+          if (b.liked) run("INSERT OR IGNORE INTO story_likes(story,author) VALUES(?,?)", b.story, author);
+          else run("DELETE FROM story_likes WHERE story=? AND author=?", b.story, author);
+          return send({ ok: true });
+        }
         if (path === "/local/event") {
           check(
             [
@@ -387,7 +408,9 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
         }
         if (kind === "stories") {
           row.category = string(b.category, 120, 1);
-          check(row.text.length >= 20 && row.text.length <= 500);
+          check(topics.includes(row.category), "Выберите категорию из списка");
+          const problem = storyTextError(b.text);
+          check(!problem, problem);
           check(b.edit || mine.length < 3, "Уже отправлено три истории");
         }
         if (kind === "tracks") {

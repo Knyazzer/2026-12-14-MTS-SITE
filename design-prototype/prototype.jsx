@@ -63,6 +63,7 @@ import { mix, source } from "./jingle";
 import { allowedEmail, linked, publicPreview, usePortal, RequestForm, event as trackEvent } from "./editor/participant";
 import { AudioMap, TraditionForm, MapEditor, regions as zones, regionOf } from "./audioMap";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
+import { storyMaxLength, storyMinLength, storyTextError } from "./story-text.mjs";
 const Ctx = createContext(null),
   useDemo = () => useContext(Ctx);
 const kv = (k) => ART["img/kv/" + k + ".webp"],
@@ -76,8 +77,13 @@ const range = (n) => Array.from({ length: n }, (_, i) => i + 1),
       minute: "2-digit",
       timeZone: "Europe/Moscow",
     });
-const icons = [null, null, null, null, Picture, AudioLines, Gift, MapPin, Mic, Mic, Mic, Mic, Tv];
-const doorSymbols = { 1: "img/dv2/time.png", 2: "img/dv2/music.png", 3: "img/dv2/time-forecast.png" };
+const icons = [null, null, null, null, null, AudioLines, Gift, MapPin, Mic, Mic, Mic, Mic, Tv];
+const doorSymbols = {
+  1: "img/dv2/time.png",
+  2: "img/dv2/music.png",
+  3: "img/dv2/time-forecast.png",
+  4: "img/dv2/megafon.png",
+};
 const doorBackColors = [
   "#b3b7f5", "#63a1fa", "#e31d20", "#3f65f2", "#d50712", "#cec9e3",
   "#99a7fb", "#dad5f3", "#df0f24", "#c6cbfb", "#2f81ff", "#c1c4fc",
@@ -2163,35 +2169,75 @@ const stories = [
     "Олег · Казань",
     "В ноябре мы собрали первую команду для городского забега. В следующем году бежим вдвое большим составом!",
     12,
+    1,
+    topics[1],
   ],
   [
     "Полина · Пермь",
     "Запомнилась командировка на Дальний Восток. Впервые встретились всей командой после двух лет видеозвонков.",
     8,
+    2,
+    topics[3],
   ],
 ];
 function Stories() {
-  const { portal, s, complete, patch, notify, after } = useDemo(),
+  const { portal, s, complete, patch, after } = useDemo(),
     feed = linked ? s.publishedStories || [] : stories,
     [text, type] = state(""),
     [cat, pick] = state(""),
+    [filter, filterBy] = state(""),
     [editing, edit] = state(-1),
     [err, error] = state(""),
+    [likeError, setLikeError] = state(""),
+    [liking, setLiking] = state(false),
+    [sending, setSending] = state(false),
     [ok, sent] = state(false);
+  const visibleStories = feed
+    .map(([author, story, count, id, category, liked]) => {
+      const selected = linked ? liked : s.likes.includes(id);
+      return { id, author, story, category, liked: Boolean(selected), likes: count + Number(!linked && selected) };
+    })
+    .filter(({ category }) => !filter || category === filter)
+    .sort((a, b) => b.likes - a.likes);
+
+  async function toggleLike(id, liked) {
+    if (!linked) {
+      patch((old) => ({ likes: liked ? old.likes.filter((x) => x !== id) : [...old.likes, id] }));
+      return;
+    }
+    if (liking) return;
+    setLiking(true);
+    setLikeError("");
+    try {
+      await portal.likeStory(id, !liked);
+    } catch (e) {
+      setLikeError(e.message);
+    } finally {
+      setLiking(false);
+    }
+  }
+
   async function submit(e) {
     e.preventDefault();
-    if (!cat) return error("Выбери категорию");
-    if (text.trim().length < 20) return error("Добавь еще " + (20 - text.trim().length) + " зн.");
-    let all = s.stories.slice();
-    if (editing >= 0) all[editing] = { text, cat };
-    else all.unshift({ text, cat });
+    if (sending) return;
+    if (!cat) return error("Укажи категорию истории.");
+    const problem = storyTextError(text);
+    if (problem) return error(problem);
     if (linked) {
+      setSending(true);
       try {
         await portal.submit("stories", { text, category: cat, edit: s.stories[editing]?.id });
       } catch (e) {
         return error(e.message);
+      } finally {
+        setSending(false);
       }
-    } else complete(4, { stories: all });
+    } else {
+      const all = s.stories.slice();
+      if (editing >= 0) all[editing] = { ...all[editing], text: text.trim(), cat };
+      else all.unshift({ text: text.trim(), cat });
+      complete(4, { stories: all });
+    }
     type("");
     pick("");
     edit(-1);
@@ -2215,8 +2261,11 @@ function Stories() {
       {!after && (s.stories.length < 3 || editing >= 0) ? (
         <form className="stack" onSubmit={submit}>
           <Line title="Категория">
-            <select value={cat} onChange={(e) => pick(e.target.value)}>
-              <option value="">Выбери категорию</option>
+            <select className="activitySelect" value={cat} onChange={(e) => {
+              pick(e.target.value);
+              error("");
+            }}>
+              <option value="" hidden disabled>Не выбрана</option>
               {topics.map((t) => (
                 <option key={t}>{t}</option>
               ))}
@@ -2225,16 +2274,19 @@ function Stories() {
           <Line title="Какой момент 2026 года в МТС запомнился тебе больше всего?">
             <textarea
               data-dirty={!!text && text !== s.stories[editing]?.text}
-              maxLength={500}
-              placeholder="От 20 до 500 знаков"
+              maxLength={storyMaxLength}
+              placeholder={`От ${storyMinLength} до ${storyMaxLength} знаков`}
               value={text}
-              onChange={(e) => type(e.target.value)}
+              onChange={(e) => {
+                type(e.target.value);
+                error("");
+              }}
             />
-            <small>{text.length} из 500</small>
+            <small>{text.length} из {storyMaxLength}</small>
           </Line>
           <Owner />
           <ErrorText text={err} />
-          <Btn type="submit">{editing >= 0 ? "Сохранить изменения" : "Поделиться историей"}</Btn>
+          <Btn type="submit" disabled={sending}>{editing >= 0 ? "Сохранить изменения" : "Поделиться историей"}</Btn>
           {editing >= 0 && (
             <Btn
               soft
@@ -2278,29 +2330,38 @@ function Stories() {
         </>
       )}
       <h4>Истории коллег · {feed.length}</h4>
-      {!linked && <small>Пермь · 1 история　 Казань · 1 история</small>}
-      {feed.map(([name, story, count, id], index) => {
-        const i = id ?? index;
-        let liked = s.likes.includes(i);
-        return (
-          <div className="box" key={i}>
-            <p>{story}</p>
-            <div className="spread">
-              <small>{name}</small>
-              <button
-                disabled={after}
-                aria-label={"Нравится · " + name}
-                aria-pressed={liked}
-                className="like"
-                onClick={() => patch({ likes: liked ? s.likes.filter((v) => v !== i) : [...s.likes, i] })}
-              >
-                <Heart fill={liked ? "currentColor" : "none"} />
-                {count + Number(liked)}
-              </button>
-            </div>
+      <div className="storyFilters" role="group" aria-label="Категории историй">
+        <button type="button" aria-pressed={!filter} onClick={() => filterBy("")}>Все</button>
+        {topics.map((topic) => (
+          <button type="button" key={topic} aria-pressed={filter === topic} onClick={() => filterBy(topic)}>
+            {topic}
+          </button>
+        ))}
+      </div>
+      <ErrorText text={likeError} />
+      {visibleStories.length === 0 && (
+        <p className="muted">{filter ? "В этой категории пока нет историй." : "Пока нет опубликованных историй."}</p>
+      )}
+      {visibleStories.map(({ id, author, story, category, likes, liked }) => (
+        <div className="box storyCard" key={id}>
+          {category && <small>{category}</small>}
+          <p>{story}</p>
+          <div className="spread">
+            <small>{author}</small>
+            <button
+              type="button"
+              disabled={after || publicPreview || liking}
+              aria-label={`Нравится · ${author} · Оценок: ${likes}`}
+              aria-pressed={liked}
+              className="like"
+              onClick={() => toggleLike(id, liked)}
+            >
+              <Heart aria-hidden="true" fill={liked ? "currentColor" : "none"} />
+              {likes}
+            </button>
           </div>
-        );
-      })}
+        </div>
+      ))}
     </div>
   );
 }

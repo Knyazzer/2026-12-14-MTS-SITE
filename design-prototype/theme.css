@@ -1450,8 +1450,42 @@ dialog::-webkit-scrollbar {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--red);
-  padding: 6px;
+  min-width: 44px;
+  min-height: 36px;
+  justify-content: center;
+  color: var(--text-secondary);
+  padding: 6px 8px;
+  border-radius: 12px;
+}
+.like[aria-pressed="true"] {
+  color: var(--error-ink);
+}
+.like:hover:enabled {
+  background: var(--soft);
+}
+.storyFilters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.storyFilters button {
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  background: #fff;
+  font: 400 14px/20px Text, Arial, sans-serif;
+}
+.storyFilters button:hover,
+.storyFilters button[aria-pressed="true"] {
+  background: var(--soft);
+}
+.storyFilters button[aria-pressed="true"] {
+  border-color: var(--red);
+}
+.storyCard > p {
+  color: var(--ink);
+  white-space: pre-wrap;
 }
 .quizProgress {
   display: grid;

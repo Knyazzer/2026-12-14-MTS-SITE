@@ -136,7 +136,11 @@ export function usePortal(user, mode, patch, setMapData, notify) {
     await refresh().catch(() => notify("Заявка сохранена. Ожидаем обновления списка"));
     return result;
   }
-  return { config, submit };
+  async function likeStory(story, liked) {
+    await local("story-like", { story, liked, email: user.email });
+    await refresh().catch(() => notify("Оценка сохранена. Ожидаем обновления списка"));
+  }
+  return { config, submit, likeStory };
 }
 export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
   const [sent, done] = useState(false),

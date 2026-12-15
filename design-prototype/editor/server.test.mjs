@@ -45,6 +45,7 @@ test("Публичный сайт и защищенный кабинет с па
   assert.equal(home.headers["www-authenticate"], undefined);
   assert.equal((await request("/local/state")).status, 200);
   assert.equal((await request("/local/entry", { data: {} })).status, 403);
+  assert.equal((await request("/local/story-like", { data: {} })).status, 403);
   assert.equal((await request("/admin")).status, 200);
   assert.equal((await request("/admin/api/state")).status, 401);
   assert.equal((await request("/admin", { host: "other.test" })).status, 403);
@@ -182,7 +183,10 @@ test("Сервер кабинета и восемь типов заявок", as
   assert.equal((await getSite("other")).chat.length, 0);
   await create("tracks", { text: "группа - новая песня", region: "Центр" }, 422);
   await create("tracks", { region: "Центр", email: "wrong@example.org" }, 422);
-  await create("stories", { edit: entry("stories").id, category: "Победа" }, 409, "other");
+  await create("stories", { edit: entry("stories").id, category: "Победа команды" }, 409, "other");
+  await create("stories", { category: "Другое", text: "У меня сегодня просто пиздец на работе" }, 422);
+  await create("stories", { category: "Другое", text: "Слишком коротко" }, 422);
+  await create("stories", { category: "Другое", text: "а".repeat(501) }, 422);
   const media = "/admin/media/" + entry("greetings").id;
   await call(media, "guest", undefined, 401);
   assert.equal((await call(media)).length, audio.length);
@@ -192,6 +196,27 @@ test("Сервер кабинета и восемь типов заявок", as
   await edit("greetings", "status", { status: "aired" }, 422);
   await edit("stories", "selected");
   await edit("stories", "interesting", {}, 409);
+  const storyId = entry("stories").id;
+  const like = (who, story, liked, status = 200) =>
+    call("/local/story-like", who, { story, liked, email: visitor.email }, status);
+  await like("other", storyId, true, 404);
+  await endpoint("edit", { id: storyId, rev: 1, action: "status", status: "approved" });
+  const newer = await create("stories", { category: "Победа команды" });
+  await endpoint("edit", { id: newer.id, rev: 0, action: "status", status: "approved" });
+  assert.deepEqual((await getSite("other")).stories.map((row) => row[3]), [newer.id, storyId]);
+  await like("listener", storyId, true, 404);
+  await like("other", storyId, true);
+  await like("other", storyId, true);
+  let published = (await getSite("other")).stories;
+  assert.deepEqual(published.map((row) => row[3]), [storyId, newer.id]);
+  assert.deepEqual(published[0].slice(2), [1, storyId, "Другое", true]);
+  assert.equal(published[1][4], "Победа команды");
+  await getSite("voter");
+  assert.equal((await getSite("voter")).stories[0][5], false);
+  await like("other", storyId, false);
+  published = (await getSite("other")).stories;
+  assert.deepEqual(published.map((row) => row[3]), [newer.id, storyId]);
+  assert.deepEqual(published[1].slice(2), [0, storyId, "Другое", false]);
   await edit("chat", "status", { status: "approved" });
   assert.equal((await getSite("other")).chat.length, 1);
   await endpoint("message", { name: "Студия", text: "Привет из студии" });
@@ -219,7 +244,7 @@ test("Сервер кабинета и восемь типов заявок", as
   await boot();
   await endpoint("login", login);
   assert.equal((await state()).config.chat, false);
-  assert.equal((await state()).rows.filter((x) => !x.sample).length, 10);
+  assert.equal((await state()).rows.filter((x) => !x.sample).length, 11);
   await endpoint("logout", {});
   await endpoint("state", undefined, 401);
 });
