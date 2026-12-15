@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 30
     environment:
       name: production
-      url: https://mts.knzteam.ru
+      url: https://radiomts.ru
     steps:
       - name: Authorize the master commit for the VPS
         shell: bash

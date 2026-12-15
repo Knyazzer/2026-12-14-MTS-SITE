@@ -1,15 +1,31 @@
 {
   "scripts": {
-    "build": "node build.cjs && node editor/build.cjs",
-    "test": "node --test editor/server.test.mjs media.test.mjs",
-    "start": "node editor/server.mjs"
+    "build": "node build.cjs && node build-public.cjs && node editor/build.cjs",
+    "build:demo": "node build.cjs",
+    "build:public": "node build-public.cjs",
+    "export:cdn": "node export-cdn.mjs",
+    "test": "node --test editor/server.test.mjs media.test.mjs delivery.test.mjs",
+    "test:browser": "node --test delivery.browser.mjs",
+    "start": "node editor/server.mjs",
+    "runtime": "node editor/runtime/main.mjs",
+    "migrate": "node editor/runtime/migrate.mjs",
+    "test:runtime": "node --test editor/runtime/integration.test.mjs"
   },
   "dependencies": {
+    "@prometheus-io/client": "0.16.1",
     "esbuild": "^0.28.2",
+    "ioredis": "6.2.0",
     "lucide-react": "^1.91.0",
     "nodemailer": "^10.6.7",
+    "pg": "8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "russia-cities-data": "^1.0.6"
+    "russia-cities-data": "^1.0.6",
+    "ws": "8.23.2"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.0",
+    "sharp": "0.35.6",
+    "subset-font": "2.10.0"
   }
 }

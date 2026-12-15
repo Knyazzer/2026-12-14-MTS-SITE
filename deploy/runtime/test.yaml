@@ -1,0 +1,32 @@
+# Isolated test databases are ephemeral. No host ports, volumes or outbound network.
+services:
+  testdb:
+    image: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    tmpfs: [/var/lib/postgresql/data]
+    environment:
+      POSTGRES_DB: mts_test
+      POSTGRES_PASSWORD: ${MTS_TEST_PASSWORD:?set a temporary password}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "mts_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  testredis:
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  check:
+    image: ${MTS_IMAGE:?build the application image first}
+    environment:
+      MTS_TEST_PASSWORD: ${MTS_TEST_PASSWORD}
+    command: ["node", "--test", "editor/runtime/integration.test.mjs"]
+    healthcheck: {disable: true}
+    depends_on:
+      testdb: {condition: service_healthy}
+      testredis: {condition: service_healthy}
+networks:
+  default: {internal: true}

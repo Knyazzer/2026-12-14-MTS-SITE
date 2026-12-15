@@ -25,9 +25,13 @@ import {
   ArrowLeft,
   Ban,
 } from "lucide-react";
-import { regions, states, sections, queues, onAir, csv, keyFor, topTracks, phaseAt } from "./shared.mjs";
+import {
+  regions, states, sections, queues, onAir, csv, keyFor, trackKey, topTracks, phaseAt,
+  siteDocuments, documentUrl, maxDocumentBytes,
+} from "./shared.mjs";
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
+import { command, watch, rankStories } from "./stream";
 const localTime = (ts) =>
   new Date(ts).toLocaleString("ru-RU", {
     day: "2-digit",
@@ -44,12 +48,9 @@ const buttonText = {
   pending: "На модерацию",
 };
 async function api(action, body) {
-  const res = await fetch(
-    "/admin/api/" + action,
-    body
-      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-      : { cache: "no-store" },
-  );
+  const url = "/admin/api/" + action;
+  const res = await (body ? command(url, body) : fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) }));
+  if (res.status === 413) throw new Error("Слишком большой файл");
   let value = await res.json();
   if (!res.ok)
     throw Object.assign(new Error(value.error || "Не удалось сохранить"), { status: res.status });
@@ -174,10 +175,17 @@ function Panel() {
     const n = ++counter.current;
     try {
       const d = await api("state");
+      while (d.next && n === counter.current) {
+        const page = await api("state?before=" + d.next);
+        d.rows.push(...page.rows);
+        d.next = page.next;
+      }
       if (n === counter.current) {
+        d.rows = rankStories(d.rows);
         set(d);
         fail("");
       }
+      return d.stream;
     } catch (e) {
       if (n !== counter.current) return;
       if (e.status === 401) leave();
@@ -194,18 +202,60 @@ function Panel() {
   }
   effect(start, []);
   effect(() => {
+    if (!user?.login || tab !== "stats") return;
+    let active = true;
+    async function update() {
+      if (document.hidden) return;
+      try {
+        const stats = await api("statistics");
+        if (active) set((old) => old && { ...old, ...stats });
+      } catch (error) {
+        if (active && error.status === 401) leave();
+      }
+    }
+    update();
+    const timer = setInterval(update, 15000);
+    return () => { active = false; clearInterval(timer); };
+  }, [tab, user?.login]);
+  effect(() => {
     if (!user?.login) return;
-    refresh();
-    const interval = setInterval(() => {
-      if (!document.hidden && !inFlight.current) refresh();
-    }, 5000);
-    const onFocus = () => {
-      if (!inFlight.current) refresh();
-    };
-    window.addEventListener("focus", onFocus);
+    // Merge moderation changes by revision. Rebuild only for settings, bulk updates or gaps.
+    let active = true, timer, fetching = false;
+    const pending = new Set();
+    async function flush() {
+      timer = null;
+      if (fetching) return;
+      const ids = [...pending];
+      pending.clear();
+      if (ids.length > 100) return channel.refresh();
+      fetching = true;
+      try {
+        const { rows } = await api("rows?ids=" + ids.join(","));
+        if (active) set((old) => {
+          if (!old) return old;
+          const byId = new Map(old.rows.map((row) => [row.id, row]));
+          for (const row of rows) {
+            if ((byId.get(row.id)?.rev ?? -1) <= row.rev) byId.set(row.id, row);
+          }
+          return { ...old, rows: rankStories([...byId.values()].sort((a, b) => b.id - a.id)) };
+        });
+      } catch {
+        if (active) channel.refresh();
+      } finally {
+        fetching = false;
+        if (active && pending.size) timer ??= setTimeout(flush, 300);
+      }
+    }
+    const channel = watch("/admin/ws", refresh, (events) => {
+      if (events.some((event) => !event.id)) return true;
+      for (const event of events) pending.add(event.id);
+      timer ??= setTimeout(flush, 300);
+    }, () => fail("Нет связи с кабинетом"));
     return () => {
-      clearInterval(interval);
-      window.removeEventListener("focus", onFocus);
+      active = false;
+      clearTimeout(timer);
+      counter.current++;
+      channel.close();
     };
   }, [user?.login]);
   async function mutate(action, fields = {}, msg = "") {
@@ -375,7 +425,8 @@ function Composer({ mutate, busy, enabled }) {
 }
 function Card({ item: x, data, rows, mutate, busy, show }) {
   const blocked = data.blocked.includes(x.author),
-    media = "/admin/media/" + x.id;
+    media = "/admin/media/" + x.id,
+    storyConsent = x.consent === true;
   const edit = (action, extra = {}) => mutate("edit", { id: x.id, rev: x.rev, action, ...extra });
   const buttons =
     x.kind === "chat"
@@ -384,7 +435,7 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
         : ["approved", "rejected"]
       : ["approved", ...(onAir.includes(x.kind) ? ["aired"] : []), "rejected"];
   return (
-    <article className="paper entry">
+    <article className={`paper entry${x.storyRank ? " storyLeader" : ""}`}>
       <div className="meta">
         <span>№{x.id}</span>
         <time>{localTime(x.created)}</time>
@@ -392,7 +443,7 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
           {x.name}
           {x.city ? ", " + x.city : ""}
         </strong>
-        {x.email && <span>{x.email}</span>}
+        {x.email && <span>{x.kind === "stories" && "Почта автора · "}{x.email}</span>}
         {x.kind === "answers" && !x.sample && <small>{x.verified ? "Почта подтверждена" : "Почта не подтверждена"}</small>}
         {x.sample === 1 && <small>Пример</small>}
         <span className={"status " + x.status}>{states[x.status]}</span>
@@ -400,7 +451,14 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
       {x.category && (
         <div className="details">
           {x.category}
-          {x.ready ? " · Готов к эфиру" : ""}
+          {x.ready && (x.kind !== "stories" || storyConsent) ? " · Готов к эфиру" : ""}
+        </div>
+      )}
+      {x.kind === "stories" && (
+        <div className="details storyRating">
+          <span>Лайки · <b>{x.likes ?? 0}</b></span>
+          {x.storyRank && <strong>Место {x.storyRank} в категории</strong>}
+          <span>{storyConsent ? "Согласие на эфир получено" : "Без согласия на эфир"}</span>
         </div>
       )}
       {x.to && (
@@ -429,9 +487,9 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
                       v.kind === "tracks" &&
                       v.status !== "rejected" &&
                       v.region === x.region &&
-                      keyFor(x.text) === keyFor(v.text),
+                      trackKey(x.text) === trackKey(v.text),
                   )
-                  .map((v) => v.email || v.author),
+                  .map((v) => v.email?.trim().toLowerCase() || v.author),
               ).size
             }
           </b>
@@ -478,7 +536,11 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
               <Star />
               {x.interesting ? "Интересная" : "Отметить интересной"}
             </button>
-            <button aria-pressed={!!x.selected} onClick={() => edit("selected")}>
+            <button
+              aria-pressed={!!x.selected}
+              disabled={busy || (!storyConsent && !x.selected)}
+              onClick={() => edit("selected")}
+            >
               <Mic />
               {x.selected ? "В подборке для эфира" : "В подборку для эфира"}
             </button>
@@ -590,6 +652,8 @@ function exportQueue(tab, rows) {
     team: "Отдел",
     ready: "Готов к эфиру",
     interesting: "Интересная",
+    likes: "Лайки",
+    storyRank: "Место в категории",
     selected: "Подборка",
     to: "Кому",
     consent: "Согласие на эфир",
@@ -637,7 +701,8 @@ function Leaders({ rows, region, chooseRegion, drill, country = false }) {
         </button>
       </div>
       <p className="hint">
-        {rows.some((x) => x.sample) && <b>Включены примеры. </b>}Один запрос на трек от участника.
+        {rows.some((x) => x.sample) && <b>Включены примеры. </b>}Регион определяется по городу из профиля.
+        Запросы объединяются по названию трека. На каждый трек учитывается один запрос от участника.
         Отклоненные заявки исключены. {drill ? "Нажмите на трек, чтобы увидеть заявки." : ""}
       </p>
       <div className={"chartsGrid " + (region ? "single" : "")}>
@@ -672,6 +737,26 @@ function Leaders({ rows, region, chooseRegion, drill, country = false }) {
     </div>
   );
 }
+function StoryLeaders({ show, rows, ...props }) {
+  return (
+    <div className="stack">
+      <p className="hint">
+        В топ входят опубликованные истории с лайками. При равном счете выше история, отправленная позже.
+      </p>
+      {topics.map((topic) => {
+        const leaders = rows.filter((x) => x.category === topic && x.storyRank)
+          .sort((a, b) => a.storyRank - b.storyRank);
+        return (
+          <section className="stack" key={topic}>
+            <h2>{topic}</h2>
+            {leaders.length ? leaders.map((x) => <Card key={x.id} item={x} rows={rows} show={show} {...props} />)
+              : <p className="paper empty">Пока нет историй с лайками</p>}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
 function Queue(props) {
   const { rows, tab, data } = props;
   const tracks = tab === "tracks";
@@ -680,7 +765,7 @@ function Queue(props) {
     [q, search] = state(""),
     [region, select] = state(""),
     [view, mode] = state("list"),
-    [order, sort] = state("new"),
+    [order, sort] = state(tracks ? "title" : "new"),
     [cat, category] = state(answers ? "8" : ""),
     [selection, selectStory] = state(""),
     [page, paginate] = state(0),
@@ -698,8 +783,8 @@ function Queue(props) {
       (!region || x.region === region) &&
       (!cat || x.category === cat || String(x.round) === cat) &&
       (!correctOnly || isCorrect(x)) &&
-      (!selection || x[selection]) &&
-      (!match || (keyFor(x.text) === match.key && x.status !== "rejected")) &&
+      (!selection || (x[selection] && (selection === "interesting" || x.consent === true))) &&
+      (!match || (trackKey(x.text) === match.key && x.status !== "rejected")) &&
       (!q ||
         keyFor(
           [
@@ -717,15 +802,16 @@ function Queue(props) {
           ].join(" "),
         ).includes(keyFor(q))),
   );
-  filtered.sort((a, b) =>
-    order === "region"
+  filtered.sort((a, b) => {
+    if (order === "title") return trackKey(a.text).localeCompare(trackKey(b.text), "ru") || b.created - a.created;
+    return order === "region"
       ? a.region.localeCompare(b.region, "ru") || b.created - a.created
       : answers && isCorrect(a) !== isCorrect(b)
         ? Number(isCorrect(b)) - Number(isCorrect(a))
         : order === "old"
         ? a.created - b.created
-        : b.created - a.created,
-  );
+        : b.created - a.created;
+  });
   const pages = Math.max(1, Math.ceil(filtered.length / 15)),
     index = Math.min(page, pages - 1);
   const change = (fn) => (v) => {
@@ -756,11 +842,11 @@ function Queue(props) {
     <div className="stack">
       <div className="between heading">
         <h1>{sections[tab]}</h1>
-        {tracks && (
+        {(tracks || tab === "stories") && (
           <div className="pills modes">
             {[
               ["list", "Заявки"],
-              ["top", "Топ-10 по регионам"],
+              tracks ? ["top", "Топ-10 по регионам"] : ["storyLeaders", "Топ-3 по категориям"],
             ].map(([key, title]) => (
               <button key={key} aria-pressed={view === key} onClick={() => mode(key)}>
                 {title}
@@ -769,7 +855,9 @@ function Queue(props) {
           </div>
         )}
       </div>
-      {view === "top" ? (
+      {view === "storyLeaders" ? (
+        <StoryLeaders show={show} {...props} />
+      ) : view === "top" ? (
         <Leaders region={region} chooseRegion={change(select)} rows={rows} drill={drill} />
       ) : (
         <>
@@ -809,6 +897,7 @@ function Queue(props) {
                   value={order}
                   onChange={sort}
                   options={[
+                    ["title", "По названию трека А–Я"],
                     ["new", "Сначала новые"],
                     ["old", "Сначала старые"],
                     ["region", "По регионам А–Я"],
@@ -993,6 +1082,46 @@ function Stats({ rows, data, jump }) {
     </div>
   );
 }
+function DocumentUpload({ kind, published, mutate, busy }) {
+  const [file, choose] = state(null),
+    [error, fail] = state("");
+  async function publish(event) {
+    event.preventDefault();
+    if (!file) return;
+    if (!/\.pdf$/i.test(file.name)) return fail("Выберите PDF-файл");
+    if (file.size > maxDocumentBytes) return fail("Максимальный размер файла — 10 МБ");
+    const form = event.currentTarget;
+    if (await mutate("documents/" + kind, file, "Документ опубликован")) {
+      form.reset();
+      choose(null);
+    }
+  }
+  return (
+    <form className="documentUpload" onSubmit={publish}>
+      <label>
+        {siteDocuments[kind]}
+        <input
+          type="file"
+          accept=".pdf,application/pdf"
+          disabled={busy}
+          onChange={(e) => {
+            choose(e.target.files[0] || null);
+            fail("");
+          }}
+        />
+      </label>
+      {published ? (
+        <a className="publishedDocument" href={documentUrl(kind)} target="_blank" rel="noopener">
+          Открыть опубликованный файл «{published}»
+        </a>
+      ) : <small>Файл пока не опубликован</small>}
+      {error && <p role="alert">{error}</p>}
+      <div className="actions">
+        <button disabled={!file || busy}>{published ? "Заменить PDF" : "Опубликовать PDF"}</button>
+      </div>
+    </form>
+  );
+}
 function Settings({ data, mutate, busy, toast }) {
   const [c, change] = state(data.config),
     [version, rev] = state(data.version),
@@ -1106,6 +1235,13 @@ function Settings({ data, mutate, busy, toast }) {
           </button>
         </div>
       </form>
+      <section className="paper stack">
+        <h2>Документы акции</h2>
+        <p>Документы открываются из формы регистрации и футера. PDF до 10 МБ.</p>
+        {Object.keys(siteDocuments).map((kind) => (
+          <DocumentUpload key={kind} kind={kind} published={data.documents?.[kind]} mutate={mutate} busy={busy} />
+        ))}
+      </section>
       <section className="paper stack">
         <h2>Безопасность</h2>
         <form
