@@ -9,7 +9,7 @@ import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { editorServer } from "./server.mjs";
 import { answerSnapshot, eligibleAnswers } from "./answer-draw.mjs";
-import { regions, defaults, phaseAt, topTracks, csv, queues } from "./shared.mjs";
+import { regions, defaults, phaseAt, topTracks, csv, queues, maxDocumentBytes } from "./shared.mjs";
 
 test("Публичный сайт и защищенный кабинет с паролем из шести знаков", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "radio-preview-"));
@@ -22,23 +22,28 @@ test("Публичный сайт и защищенный кабинет с па
     rmSync(dir, { recursive: true });
   });
   const local = "http://127.0.0.1:" + server.address().port;
-  function request(path, { data, cookie, host = "mts.test" } = {}) {
+  function request(path, { data, file, filename, cookie, host = "mts.test", from = origin } = {}) {
     const headers = { host };
     if (cookie) headers.cookie = cookie;
-    if (data) Object.assign(headers, { origin, "content-type": "application/json" });
+    const body = file ?? (data && JSON.stringify(data));
+    if (file) Object.assign(headers, {
+      origin: from, "content-type": "application/pdf", "content-length": file.length,
+      "x-document-name": encodeURIComponent(filename),
+    });
+    else if (data) Object.assign(headers, { origin: from, "content-type": "application/json" });
     return new Promise((resolve, reject) => {
-      const req = httpRequest(local + path, { headers, method: data ? "POST" : "GET" }, (response) => {
+      const req = httpRequest(local + path, { headers, method: body ? "POST" : "GET" }, (response) => {
         const buffers = [];
         response.on("data", (value) => buffers.push(value));
         response.once("error", reject);
-        response.once("end", () => resolve({
-          status: response.statusCode,
-          headers: response.headers,
-          json: () => JSON.parse(Buffer.concat(buffers).toString()),
-        }));
+        response.once("end", () => {
+          const bytes = Buffer.concat(buffers);
+          resolve({ status: response.statusCode, headers: response.headers, bytes,
+            json: () => JSON.parse(bytes.toString()) });
+        });
       });
       req.once("error", reject);
-      req.end(data && JSON.stringify(data));
+      req.end(body);
     });
   }
   assert.equal((await request("/healthz")).status, 200);
@@ -72,6 +77,31 @@ test("Публичный сайт и защищенный кабинет с па
   assert.equal(result.headers["cache-control"], "no-store");
   assert.equal((await request("/admin")).headers["cache-control"], "no-store");
   assert.deepEqual((await result.json()).rows, []);
+  const rulesUrl = "/documents/rules.pdf";
+  const consentUrl = "/documents/consent.pdf";
+  const pdf = (version) => Buffer.from(`%PDF-1.7\n% ${version}\n%%EOF\n`);
+  const upload = (kind, file, options = {}) => request("/admin/api/documents/" + kind, {
+    file, filename: "Правила акции.pdf", cookie: cookie.split(";")[0], ...options,
+  });
+  assert.deepEqual((await stateForGuest()).documents, []);
+  assert.equal((await request(rulesUrl)).status, 404);
+  assert.equal((await upload("rules", pdf("v1"), { cookie: guestCookie })).status, 401);
+  assert.equal((await upload("rules", pdf("v1"), { from: "https://outside.test" })).status, 403);
+  assert.equal((await upload("rules", Buffer.alloc(maxDocumentBytes + 1))).status, 413);
+  assert.equal((await upload("rules", Buffer.from("<html>"))).status, 422);
+  assert.equal((await upload("rules", pdf("v1"))).status, 200);
+  const publishedRules = await request(rulesUrl);
+  assert.equal(publishedRules.headers["content-type"], "application/pdf");
+  assert.equal(publishedRules.headers["content-disposition"], 'inline; filename="rules.pdf"');
+  assert.deepEqual(publishedRules.bytes, pdf("v1"));
+  assert.equal((await request(consentUrl)).status, 404);
+  assert.equal((await upload("consent", pdf("consent"), { filename: "Согласие.pdf" })).status, 200);
+  assert.equal((await upload("rules", pdf("v2"), { filename: "Новые правила.pdf" })).status, 200);
+  assert.deepEqual((await request(rulesUrl)).bytes, pdf("v2"));
+  assert.deepEqual((await request(consentUrl)).bytes, pdf("consent"));
+  assert.deepEqual((await stateForGuest()).documents.sort(), ["consent", "rules"]);
+  const documentState = await request("/admin/api/state", { cookie: cookie.split(";")[0] });
+  assert.deepEqual(documentState.json().documents, { rules: "Новые правила.pdf", consent: "Согласие.pdf" });
   const db = new DatabaseSync(join(dir, "radio.sqlite"));
   const text = "Мы запустили новый проект вместе с коллегами.";
   const insertStory = db.prepare(
@@ -91,26 +121,55 @@ test("Публичный сайт и защищенный кабинет с па
   assert.deepEqual((await stateForGuest()).stories, []);
   assert.equal((await likeStory(story, true)).status, 404);
   assert.equal((await moderate(story, "approved", 0)).status, 200);
-  const published = ["Анна · Москва", text, 0, story, "Победа команды", false];
+  const published = ["Анна Смирнова · Москва", text, 0, story, "Победа команды", false];
   assert.deepEqual((await stateForGuest()).stories, [published]);
   assert.equal((await moderate(newerStory, "approved", 0)).status, 200);
-  const newerPublished = ["Иван · Казань", newerText, 0, newerStory, "Другое", false];
+  const newerPublished = ["Иван Орлов · Казань", newerText, 0, newerStory, "Другое", false];
   assert.deepEqual((await stateForGuest()).stories, [newerPublished, published]);
   assert.equal((await likeStory(story, true, "")).status, 403);
   assert.equal((await likeStory(story, true)).status, 200);
   assert.equal((await likeStory(story, true)).status, 200);
   assert.deepEqual((await stateForGuest()).stories, [
-    ["Анна · Москва", text, 1, story, "Победа команды", true],
+    ["Анна Смирнова · Москва", text, 1, story, "Победа команды", true],
     newerPublished,
   ]);
   const otherGuest = await request("/local/state");
   assert.equal(otherGuest.json().stories[0][2], 1);
   assert.equal(otherGuest.json().stories[0][5], false);
+  assert.ok(!JSON.stringify(otherGuest.json().stories).includes("private@example.org"));
   assert.equal((await likeStory(story, false)).status, 200);
   assert.deepEqual((await stateForGuest()).stories, [newerPublished, published]);
   assert.equal((await moderate(story, "rejected", 1)).status, 200);
   assert.deepEqual((await stateForGuest()).stories, [newerPublished]);
   assert.equal((await likeStory(story, true)).status, 404);
+  const rankedDb = new DatabaseSync(join(dir, "radio.sqlite"));
+  const addRankedStory = rankedDb.prepare(
+    "INSERT INTO entries(kind,author,status,data) VALUES('stories','fixture-author',?,?)",
+  );
+  const addLike = rankedDb.prepare("INSERT INTO story_likes(story,author) VALUES(?,?)");
+  function rankedStory(category, likes, status = "approved", sample = 0) {
+    const { lastInsertRowid: id } = addRankedStory.run(status, JSON.stringify({
+      name: "Автор Тестовый", email: "private@example.org", category, text, sample,
+    }));
+    for (let i = 0; i < likes; i++) addLike.run(id, "fixture-voter-" + i);
+    return id;
+  }
+  const firstPlace = rankedStory("Победа команды", 5);
+  const thirdPlace = rankedStory("Победа команды", 3);
+  const secondPlace = rankedStory("Победа команды", 3);
+  const fourthPlace = rankedStory("Победа команды", 2);
+  const otherCategory = rankedStory("Другое", 1);
+  rankedStory("Победа команды", 10, "rejected");
+  rankedStory("Победа команды", 12, "approved", 1);
+  rankedDb.close();
+  const ranked = (await request("/admin/api/state", { cookie: cookie.split(";")[0] })).json().rows;
+  assert.deepEqual(
+    ranked.filter((x) => x.storyRank).map((x) => [x.id, x.likes, x.storyRank]),
+    [[otherCategory, 1, 1], [secondPlace, 3, 2], [thirdPlace, 3, 3], [firstPlace, 5, 1]],
+  );
+  assert.equal(ranked.find((x) => x.id === fourthPlace).likes, 2);
+  assert.equal(ranked.find((x) => x.id === firstPlace).email, "private@example.org");
+  assert.ok(!JSON.stringify(ranked).includes("fixture-voter-"));
   const replacement = editorPassword[0] === "A" ? "B" + editorPassword.slice(1) : "A" + editorPassword.slice(1);
   const rotation = await request("/admin/api/password", { cookie: cookie.split(";")[0],
     data: { old: editorPassword, password: replacement } });
@@ -173,7 +232,27 @@ test("Подтвержденные ответы и неизменяемый пр
   }
   const admin = (route, data, status) => send("admin", "/admin/api/" + route, data, status);
   await admin("login", { password });
-  const rows = (await admin("state")).rows.filter((row) => row.verified);
+  const song = { kind: "tracks", text: "Зимняя песня", region: "Юг", city: "Подмена", cityId: 1 };
+  await send("anna", "/local/entry", song, 422);
+  await send("guest", "/local/state", {});
+  await send("guest", "/local/profile-city", { city: 0 }, 401);
+  assert.equal((await send("anna", "/local/profile-city", { city: 0 })).member.cityName, "Москва");
+  assert.equal((await send("anna", "/local/state", {})).member.cityName, "Москва");
+  const moscowTrack = await send("anna", "/local/entry", song);
+  assert.equal((await send("ivan@mts.ru", "/local/profile-city", { city: 1 })).member.cityName, "Санкт-Петербург");
+  const northwestTrack = await send("ivan@mts.ru", "/local/entry", song);
+  const allRows = (await admin("state")).rows.filter((row) => !row.sample);
+  assert.deepEqual(topTracks(allRows, "Москва и МО").find((track) => track.title === song.text).ids, [moscowTrack.id]);
+  assert.deepEqual(topTracks(allRows, "Северо-Запад").find((track) => track.title === song.text).ids, [northwestTrack.id]);
+  assert.ok(!topTracks(allRows, "Юг").some((track) => track.title === song.text));
+  assert.equal(allRows.find((row) => row.id === moscowTrack.id).city, "Москва");
+  await send("anna", "/local/entry", { ...song, text: "Вторая композиция" });
+  await send("anna", "/local/profile-city", { city: 1 });
+  await send("anna", "/local/entry", { ...song, text: "Третья композиция" });
+  const limit = await send("anna", "/local/entry", { ...song, text: "Четвертая композиция" }, 422);
+  assert.equal(limit.error, "Уже отправлено три трека");
+  assert.equal((await send("anna", "/local/state", {})).mine.filter((row) => row.kind === "tracks").length, 3);
+  const rows = allRows.filter((row) => row.verified);
   assert.equal(rows.length, 3);
   const candidates = eligibleAnswers(rows, 8, "елка");
   assert.deepEqual(candidates.map(({ first, last, email }) => [first, last, email]), [
@@ -191,6 +270,20 @@ test("Подтвержденные ответы и неизменяемый пр
   await admin("answer-draw", { round: 8, correct: "елка", hash }, 409);
   await admin("answer-key", { round: 8, correct: "снег" }, 409);
   await send("anna", "/local/entry", { ...entry, text: "другой ответ" }, 409);
+  const submittedStory = await send("anna", "/local/entry", {
+    ...entry, kind: "stories", category: "Победа команды", text: "Коллеги вместе подготовили замечательный проект к празднику.",
+  });
+  const adminStory = (await admin("state")).rows.find((x) => x.id === submittedStory.id);
+  assert.equal(adminStory.name, "Анна Смирнова");
+  assert.equal(adminStory.email, "anna@mts.ru");
+  assert.equal(adminStory.city, "Санкт-Петербург");
+  await admin("edit", { id: submittedStory.id, rev: 0, action: "status", status: "approved" });
+  await send("ivan@mts.ru", "/local/story-like", { story: submittedStory.id, liked: true });
+  await send("ivan@mts.ru", "/local/story-like", { story: submittedStory.id, liked: true });
+  const publishedStory = (await send("guest", "/local/state", {})).stories[0];
+  assert.deepEqual(publishedStory, [
+    "Анна Смирнова · Санкт-Петербург", adminStory.text, 1, submittedStory.id, "Победа команды", false,
+  ]);
   await send("anna", "/local/account-logout", {});
   await send("anna", "/local/entry", { ...entry, round: 9 }, 401);
 });
@@ -200,15 +293,20 @@ test("Региональный топ, уникальность и выгруз�
     row = { kind: "tracks", region: r, status: "pending", author: "a", text: "Трек — Ёлка" };
   const records = [
     row,
-    { ...row, text: " трек  - елка  " },
-    { ...row, author: "b", status: "approved" },
+    { ...row, text: " елка  " },
+    { ...row, author: "b", status: "approved", text: "Трек - елка" },
     { ...row, author: "c", region: regions[1] },
     { ...row, author: "d", status: "rejected" },
   ];
-  assert.equal(topTracks(records, r)[0].count, 2);
+  assert.deepEqual(topTracks(records, r).map(({ title, count }) => [title, count]), [["Ёлка", 2]]);
   assert.equal(topTracks(records, r, true)[0].count, 1);
   assert.equal(topTracks(records)[0].count, 3);
   assert.equal(topTracks(records, regions[2]).length, 0);
+  assert.deepEqual(topTracks([
+    { ...row, text: "ABBA — Happy New Year" },
+    { ...row, text: "Ёлка — До-свидания" },
+    { ...row, text: "До-свидания" },
+  ], r).map(({ title }) => title), ["До-свидания", "Happy New Year"]);
   assert.equal(csv([["=1+1", 'трек;"джаз"']]), '\ufeff"\'=1+1";"трек;""джаз"""');
 });
 test("Этапы по московскому времени", () => {

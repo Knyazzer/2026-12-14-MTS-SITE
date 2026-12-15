@@ -271,15 +271,15 @@ small,
   box-shadow: 0 8px 22px #ff003248;
   margin-right: auto;
 }
+.layout header .guide,
+.date {
+  border-radius: 12px;
+}
 .date {
   font-size: 14px;
   background: #fff;
-  border-radius: 12px;
   padding: 10px 18px;
   font-weight: 500;
-}
-.date {
-  border-radius: 50px;
   box-shadow: 0 6px 18px #4637aa1f;
 }
 .date i {
@@ -295,7 +295,7 @@ small,
   display: flex;
   padding: 4px;
   gap: 10px;
-  border-radius: 14px;
+  border-radius: 16px;
   font-weight: 500;
   font-size: 14px;
 }
@@ -323,9 +323,11 @@ small,
 .account button:last-child {
   min-height: 36px;
   padding: 6px 12px;
+  border-radius: 12px;
 }
 .account button:first-child:hover,
-footer button:not(.button):hover {
+footer button:not(.button):hover,
+footer a:hover {
   color: var(--red);
 }
 main {
@@ -770,18 +772,68 @@ aside {
 .volume {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-shrink: 0;
+  gap: 12px;
+  min-height: 42px;
   border-radius: 40px;
-  padding: 7px 12px;
+  padding: 4px 15px;
   background: white;
+  color: #000;
 }
 .volume button {
-  display: flex;
+  display: grid;
+  width: 22px;
+  height: 28px;
+  place-items: center;
+}
+.volume button svg {
+  width: 22px;
+  height: 22px;
 }
 .volume input {
-  width: 72px;
+  width: 109px;
+  height: 28px;
   margin: 0;
   cursor: pointer;
+  accent-color: var(--red);
+}
+@media (forced-colors: none) {
+  .volume input {
+    --thumb-size: 16px;
+    --fill: calc(var(--thumb-size) / 2 + (100% - var(--thumb-size)) * var(--volume-level));
+    --track:
+      linear-gradient(var(--red), var(--red)) left / var(--fill) 100% no-repeat,
+      linear-gradient(#ededed, #ededed) center / calc(100% - 2px) 4px no-repeat,
+      #999;
+    appearance: none;
+    border-radius: 8px;
+    background: transparent;
+  }
+  .volume input::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 8px;
+    background: var(--track);
+  }
+  .volume input::-moz-range-track {
+    height: 6px;
+    border-radius: 8px;
+    background: var(--track);
+  }
+  .volume input::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--thumb-size);
+    height: var(--thumb-size);
+    margin-top: calc((6px - var(--thumb-size)) / 2);
+    border-radius: 50%;
+    background: var(--red);
+  }
+  .volume input::-moz-range-thumb {
+    width: var(--thumb-size);
+    height: var(--thumb-size);
+    border: 0;
+    border-radius: 50%;
+    background: var(--red);
+  }
 }
 .radio.on {
   box-shadow: 0 0 0 2px #ff003253;
@@ -946,7 +998,9 @@ footer {
   font-size: 12px;
   color: #333453;
 }
-footer button:not(.button) {
+footer button:not(.button),
+footer a {
+  color: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -1316,8 +1370,30 @@ dialog::-webkit-scrollbar {
 .line input[readonly] {
   color: var(--text-secondary);
 }
-.songFields {
-  align-items: start;
+.songLocation {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  background: var(--soft);
+}
+.songLocation dt {
+  color: var(--ink);
+  font-size: 14px;
+}
+.songLocation dd {
+  margin: 4px 0 0;
+  font-weight: 500;
+}
+.songCounter {
+  background: var(--soft);
+  color: var(--ink);
+  text-align: left;
+}
+.songList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .songTitleField {
   display: grid;
@@ -1361,11 +1437,6 @@ dialog::-webkit-scrollbar {
 }
 .line .activitySelect {
   font-size: 17px;
-}
-@media (max-width: 520px) {
-  .songFields {
-    display: grid;
-  }
 }
 @media (forced-colors: none) {
   .line .activitySelect {
@@ -1610,6 +1681,20 @@ dialog::-webkit-scrollbar {
 }
 .like:hover:enabled {
   background: var(--soft);
+}
+.storyOwner dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+  gap: 8px;
+  margin: 8px 0 0;
+}
+.storyOwner dt {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.storyOwner dd {
+  margin: 4px 0 0;
+  font-weight: 500;
 }
 .storyFilters {
   display: flex;
@@ -2136,7 +2221,7 @@ dialog .toast {
     margin-top: 3px;
   }
   .volume input {
-    width: 54px;
+    width: 76px;
   }
   .videoBox {
     gap: 12px;
@@ -2153,10 +2238,11 @@ dialog .toast {
 }
 @media (max-width: 1140px) and (min-width: 1001px) {
   .volume {
-    padding: 8px;
+    gap: 6px;
+    padding-inline: 8px;
   }
   .volume input {
-    display: none;
+    width: 52px;
   }
   .layout.live aside {
     gap: 10px;
@@ -2333,10 +2419,11 @@ dialog .toast {
     justify-content: center;
   }
   .volume {
-    padding: 8px;
+    gap: 8px;
+    padding-inline: 10px;
   }
   .volume input {
-    width: 45px;
+    width: 72px;
   }
   .radio {
     padding: 12px;
@@ -2532,7 +2619,7 @@ dialog .toast {
     height: 30px;
   }
   .volume input {
-    display: none;
+    width: 58px;
   }
   .feature {
     padding-top: 8px;
@@ -2999,44 +3086,40 @@ dialog {
   position: relative;
   background: url(asset:img/map/bg.webp) center/cover;
 }
+.atlas::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url(asset:img/map/frost.png) center/cover no-repeat;
+  transform: rotate(180deg);
+  pointer-events: none;
+}
 .atlas > svg {
+  position: relative;
   display: block;
   width: 100%;
   height: auto;
-  filter: drop-shadow(0 4px 4px #211d691a);
+  aspect-ratio: 16 / 9;
 }
 .atlas path {
-  stroke: #fff;
+  fill: url(#map-zone-normal);
+  stroke: #d3d8f6;
   stroke-width: 1.7;
   cursor: pointer;
-  opacity: 0.72;
-  transition:
-    opacity 0.2s,
-    filter 0.2s;
 }
-.atlas .lit,
-.atlas path:hover {
-  opacity: 1;
-  stroke-width: 4;
-  filter: drop-shadow(0 0 11px #fff);
+.atlas path:not(.lit):hover {
+  filter: brightness(1.1);
 }
-.atlas .glow7 {
+.atlas .lit {
+  fill: url(#map-zone-active);
+}
+.atlas .mapMarker {
   pointer-events: none;
-  filter: drop-shadow(0 0 15px white);
 }
-.glow7 circle:first-child {
-  fill: #fff9;
-  animation: glow7 1.5s ease-out infinite;
-  transform-origin: center;
-}
-@keyframes glow7 {
-  from {
-    transform: scale(0.6);
-  }
-  to {
-    opacity: 0.05;
-    transform: scale(1.7);
-  }
+.atlas .mapMarker text {
+  fill: white;
+  font: 500 29px Wide, sans-serif;
+  text-shadow: 3px 3px 6px #6161ae;
 }
 .tag7 {
   position: absolute;

@@ -41,6 +41,28 @@ export async function editor(db, context) {
     return send({ login: admin.login });
   }
   check(logged, "Войдите в кабинет", 401);
+  if (context.uploadDocument) {
+    const kind = context.uploadDocument;
+    let filename;
+    try {
+      filename = decodeURIComponent(b.filename || "");
+    } catch {
+      check(false, "Проверьте имя файла");
+    }
+    const name = string(filename, 255, 1);
+    check(/\.pdf$/i.test(name), "Выберите PDF-файл");
+    check(b.file.subarray(0, 5).toString() === "%PDF-" &&
+      b.file.subarray(-1024).includes("%%EOF"), "Выберите действительный PDF-файл");
+    if (db.pg) {
+      check(key, "Нужен идентификатор команды");
+      const replay = await db.previous(sid, path, key, { name, hash: digest(b.file) });
+      if (replay) return replay;
+    }
+    await run(`INSERT INTO site_documents(kind,name,file) VALUES(?,?,?)
+      ON CONFLICT(kind) DO UPDATE SET name=excluded.name,file=excluded.file`, kind, name, b.file);
+    await audit("document-" + kind);
+    return send({ ok: true });
+  }
   if (post && ["/admin/api/message", "/admin/api/edit", "/admin/api/answer-key", "/admin/api/answer-draw", "/admin/api/settings"].includes(path)) {
     if (db.pg) check(key, "Нужен идентификатор команды");
     const replay = await db.previous?.(sid, path, key, b);
@@ -64,12 +86,33 @@ export async function editor(db, context) {
     await audit("password");
     return send({ ok: true });
   }
+  async function decorateStories(rows) {
+    const byId = new Map(rows.filter((r) => r.kind === "stories").map((r) => [r.id, r]));
+    if (!byId.size) return;
+    for (const story of byId.values()) story.likes = 0;
+    // Rank against every eligible story even if it is outside this page.
+    const ranks = new Map();
+    const ranked = await all(`SELECT e.id,e.data,e.status,COUNT(*) AS likes
+      FROM story_likes l JOIN entries e ON e.id=l.story
+      GROUP BY e.id ORDER BY likes DESC,e.id DESC`);
+    for (const row of ranked) {
+      const current = byId.get(row.id);
+      if (current) current.likes = Number(row.likes);
+      const { sample, category } = JSON.parse(row.data);
+      if (sample || row.status !== "approved") continue;
+      const rank = (ranks.get(category) ?? 0) + 1;
+      ranks.set(category, rank);
+      if (current && rank <= 3) current.storyRank = rank;
+    }
+  }
   if (!post && path === "/admin/api/rows") {
     const ids = query.get("ids")?.split(",").map(Number);
     check(ids?.length && ids.length <= 100 && ids.every((id) => Number.isSafeInteger(id) && id > 0));
     const slots = ids.map(() => "?").join(",");
     const rows = await all("SELECT id,kind,author,status,data,rev,mime FROM entries WHERE id IN (" + slots + ")", ...ids);
-    return send({ rows: rows.map(unpack) });
+    const items = rows.map(unpack);
+    await decorateStories(items);
+    return send({ rows: items });
   }
   async function statistics() {
     const events = await all(
@@ -89,12 +132,14 @@ export async function editor(db, context) {
     check(!page || /^[1-9][0-9]{0,9}$/.test(page));
     const rows = (await all("SELECT id,kind,author,status,data,rev,mime FROM entries" +
       (page ? " WHERE id<?" : "") + " ORDER BY id DESC LIMIT ?", ...(page ? [Number(page), limit] : [limit]))).map(unpack);
+    await decorateStories(rows);
     const next = rows.length === limit ? rows.at(-1).id : null;
     if (page) return send({ rows, next });
     return send({
       rows, next, stream: await context.stream(binding(sid)),
       config,
       version: settings.rev,
+      documents: Object.fromEntries((await all("SELECT kind,name FROM site_documents")).map(({ kind, name }) => [kind, name])),
       ...await counts(),
       blocked: (await all("SELECT author FROM blocks")).map((r) => r.author),
       answerRounds: (await all("SELECT round,correct,draw FROM answer_rounds ORDER BY round")).map((r) => ({
@@ -176,6 +221,10 @@ export async function editor(db, context) {
   }
   if (post && path === "/admin/api/edit") {
     check(Number.isSafeInteger(b.id));
+    if (b.action === "block") {
+      const owner = await get("SELECT author FROM entries WHERE id=?", b.id);
+      if (owner) await db.lock("author/" + owner.author);
+    }
     const x = await get("SELECT * FROM entries WHERE id=?" + db.forUpdate, b.id);
     check(x && x.rev === b.rev, "Заявка уже изменилась. Обновите список", 409);
     const data = JSON.parse(x.data);

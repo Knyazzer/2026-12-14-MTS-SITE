@@ -1,12 +1,14 @@
 import { randomInt, timingSafeEqual } from "node:crypto";
 import cityDirectory from "russia-cities-data/russia-cities.json" with { type: "json" };
 import { regions, queues, keyFor, phaseAt } from "../shared.mjs";
+import { regionOf } from "../../map-geography.mjs";
 import { topics } from "../../content.js";
 import { storyTextError } from "../../story-text.mjs";
 import { answerRounds } from "../answer-draw.mjs";
 import { allowed, binding } from "./auth.mjs";
 import { check, string, list, token, digest, unpack, mediaOf } from "./common.mjs";
 const profileCities = cityDirectory.toSorted((a, b) => b.population - a.population);
+const cityName = (city) => city.name.replaceAll("ё", "е").replaceAll("Ё", "Е");
 
 export async function participant(db, context) {
   const { get, all, run, insert, rate } = db;
@@ -24,11 +26,16 @@ export async function participant(db, context) {
     "SELECT profile FROM participant_sessions WHERE hash=? AND expires>?", memberHash, Date.now(),
   );
   const allowedParticipantEmail = (email) => allowed(config, email);
+  async function withProfileCity(member) {
+    const saved = await get("SELECT city FROM participant_cities WHERE email=?", member.email);
+    return saved ? { ...member, city: saved.city, cityName: cityName(profileCities[saved.city]) } : member;
+  }
   const savedMember = account ? JSON.parse(account.profile) : null;
   const member = savedMember && allowedParticipantEmail(savedMember.email) ? savedMember : null;
   const profile = member?.email ?? string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
   const author = member ? digest("participant/" + profile) : digest("visitor/" + id + "/" + profile);
-  const storyReader = publicOrigin ? digest("story-reader/" + id) : author;
+  const visitorStoryReader = publicOrigin ? digest("story-reader/" + id) : author;
+  const storyReader = member ? digest("story-like/" + profile) : visitorStoryReader;
   function validEmail() {
     check(
       /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile) &&
@@ -38,8 +45,8 @@ export async function participant(db, context) {
       "Адрес отсутствует в списке разрешенных",
     );
   }
-  if (post && path === "/local/entry") {
-    if (b.kind === "answers") await db.lock("round/" + b.round, true);
+  if (post && path === "/local/entry" && b.kind === "answers") await db.lock("round/" + b.round, true);
+  if (post && ["/local/entry", "/local/profile-city", "/local/story-like"].includes(path)) {
     await db.lock("author/" + author);
   }
   if (post && path === "/local/event" && b.name === "map") await db.lock("map/" + author);
@@ -61,7 +68,7 @@ export async function participant(db, context) {
     check(b.city === undefined || Boolean(city));
     const info = {
       email, first: string(b.first, 40, 1), last: string(b.last, 40, 1),
-      city: b.city ?? null, cityName: city?.name.replaceAll("ё", "е") || "",
+      city: b.city ?? null, cityName: city ? cityName(city) : "",
       company: string(b.company, 120, 1),
       verified: true,
     };
@@ -107,7 +114,7 @@ export async function participant(db, context) {
     await run("INSERT INTO participant_sessions VALUES(?,?,?)", digest(secret), attempt.profile, Date.now() + seconds * 1000);
     setCookie("radioMember", secret, "/local", seconds);
     if (cookie("radioMember")) await db.emit?.("revoke:" + memberHash, {});
-    return send({ member });
+    return send({ member: await withProfileCity(member) });
   }
   if (post && path === "/local/account-logout") {
     await run("DELETE FROM participant_sessions WHERE hash=?", memberHash);
@@ -155,22 +162,39 @@ export async function participant(db, context) {
         round,
         created,
       }));
-    const stories = canParticipate ? (await all(
-      `SELECT e.id,e.data,COUNT(l.author) AS likes,${db.likedExpr} AS liked
+    const stories = (await all(
+      `SELECT e.id,e.data,COUNT(l.author) AS likes,
+        MAX(CASE WHEN l.author IN (?,?) THEN 1 ELSE 0 END) AS liked
         FROM entries e LEFT JOIN story_likes l ON l.story=e.id
         WHERE e.kind='stories' AND e.status='approved'
           AND ${db.sampleExpr("e.data")}
         GROUP BY e.id ORDER BY likes DESC,e.id DESC`,
-      storyReader,
+      storyReader, visitorStoryReader,
     )).map((row) => {
       const story = unpack(row);
-      const byline = [story.name.split(" ")[0], story.city].filter(Boolean).join(" · ");
-      return [byline, story.text, row.likes, story.id, story.category, !!row.liked];
-    }) : [];
-    return send({ config: visible, phase: phaseAt(config), chat, blocked, mine, stories, member,
+      const byline = [story.name, story.city].filter(Boolean).join(" · ");
+      return [byline, story.text, Number(row.likes), story.id, story.category, !!row.liked];
+    });
+    const documents = (await all("SELECT kind FROM site_documents")).map((row) => row.kind);
+    return send({ config: visible, phase: phaseAt(config), chat, blocked, mine, stories, documents,
+      member: member ? await withProfileCity(member) : null,
       stream: await context.stream(binding(id, member ? memberHash : "")) });
   }
   check(post && id === visitor, "Обновите страницу участника", 403);
+  if (path === "/local/profile-city") {
+    check(member, "Войдите с подтвержденной почтой", 401);
+    check(Number.isSafeInteger(b.city) && profileCities[b.city], "Выберите город из списка");
+    if (db.pg) {
+      check(key, "Нужен идентификатор команды");
+      const previous = await db.previous(author, path, key, b);
+      if (previous) return previous;
+    }
+    await rate("profile-city/" + author, 30, 60000);
+    await run("INSERT INTO participant_cities(email,city) VALUES(?,?) ON CONFLICT(email) DO UPDATE SET city=excluded.city",
+      member.email, b.city);
+    await db.emit?.("user:" + author, { type: "mine" });
+    return send({ member: await withProfileCity(member) });
+  }
   if (sendParticipantCode) check(member, "Войдите с подтвержденной почтой", 401);
   check(!blocked, "Редактор ограничил доступ к отправке", 403);
   if (db.pg && ["/local/entry", "/local/story-like", "/local/event"].includes(path)) {
@@ -179,19 +203,25 @@ export async function participant(db, context) {
     if (previous) return previous;
   }
   if (path === "/local/story-like") {
+    check(Number.isSafeInteger(b.story) && typeof b.liked === "boolean");
     await db.lock("story/" + b.story);
     await rate("story-likes/" + storyReader, 120, 60000);
     if (!publicOrigin) validEmail();
-    check(Number.isSafeInteger(b.story) && typeof b.liked === "boolean");
     check(
       await get(`SELECT 1 FROM entries WHERE id=? AND kind='stories' AND status='approved'
         AND ${db.sampleExpr("data")}${db.forUpdate}`, b.story),
       "История недоступна для оценки",
       404,
     );
-    if (b.liked) await run("INSERT INTO story_likes(story,author) VALUES(?,?) ON CONFLICT DO NOTHING", b.story, storyReader);
-    else await run("DELETE FROM story_likes WHERE story=? AND author=?", b.story, storyReader);
-    await db.emit?.("participants", { type: "likes", id: b.story, _reader: storyReader, liked: b.liked,
+    if (b.liked) {
+      if (storyReader !== visitorStoryReader) {
+        await run("DELETE FROM story_likes WHERE story=? AND author=?", b.story, visitorStoryReader);
+      }
+      await run("INSERT INTO story_likes(story,author) VALUES(?,?) ON CONFLICT DO NOTHING", b.story, storyReader);
+    } else {
+      await run("DELETE FROM story_likes WHERE story=? AND author IN (?,?)", b.story, storyReader, visitorStoryReader);
+    }
+    await db.emit?.("public", { type: "likes", id: b.story, _reader: storyReader, liked: b.liked,
       count: Number((await get("SELECT count(*) AS n FROM story_likes WHERE story=?", b.story)).n) });
     return send({ ok: true });
   }
@@ -234,12 +264,13 @@ export async function participant(db, context) {
   validEmail();
   const email = profile;
   check(member || b.email, "Выберите рабочую почту");
+  const currentProfile = member && await withProfileCity(member);
   const row = {
     author,
     kind,
     email,
     name: member ? member.first + " " + member.last : string(b.name, 150, 1),
-    city: member ? member.cityName : string(b.city, 150, 1),
+    city: member ? currentProfile.cityName : string(b.city, 150, 1),
     created: Date.now(),
     text: string(b.text, kind === "answers" ? 40 : kind === "chat" ? 300 : 3000, kind === "greetings" ? 0 : 1),
     status: kind === "chat" && !config.moderated ? "approved" : "pending",
@@ -269,6 +300,7 @@ export async function participant(db, context) {
     Object.assign(row, { to: string(b.to, 140, 1), consent: b.consent === true });
   }
   if (kind === "stories") {
+    if (member) row.verified = true;
     row.category = string(b.category, 120, 1);
     check(topics.includes(row.category), "Выберите категорию из списка");
     const problem = storyTextError(b.text);
@@ -276,10 +308,18 @@ export async function participant(db, context) {
     check(b.edit || mine.length < 3, "Уже отправлено три истории");
   }
   if (kind === "tracks") {
-    check(regions.includes(b.region) && keyFor(row.text).length >= 2 && row.text.length <= 100);
+    const city = currentProfile
+      ? Number.isSafeInteger(currentProfile.city) && profileCities[currentProfile.city]
+      : Number.isSafeInteger(b.cityId)
+        ? profileCities[b.cityId]
+        : profileCities.find((candidate) => cityName(candidate) === row.city);
+    const region = city && regions[regionOf([cityName(city), city.region?.fullname, city.region?.district])];
+    check(region, "Укажите в профиле город, для которого определен регион");
+    check(keyFor(row.text).length >= 2 && row.text.length <= 100);
     check(mine.length < 3, "Уже отправлено три трека");
     check(!mine.some((x) => keyFor(x.text) === keyFor(row.text)), "Этот трек уже предложен");
-    row.region = b.region;
+    row.city = cityName(city);
+    row.region = region;
   }
   if (kind === "cards") check(mine.length < 5, "Исчерпан лимит открыток");
   if (kind === "answers") {

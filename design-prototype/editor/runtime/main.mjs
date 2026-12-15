@@ -31,7 +31,7 @@ async function start() {
   } else if (role === "gateway") service = await startGateway({ ...deps, origin, accounts });
   else if (role === "relay") service = await startRelay(deps);
   else if (accounts) {
-    const send = createMailSender(env.MTS_PARTICIPANT_SMTP_URL, env.MTS_PARTICIPANT_MAIL_FROM);
+    const send = createMailSender(env.MTS_PARTICIPANT_SMTP_URL, env.MTS_PARTICIPANT_MAIL_FROM, origin);
     service = await startWorker({ ...deps, key, send });
   } else {
     const job = setInterval(() => maintain(deps.pool, deps.metrics, Date.now())

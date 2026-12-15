@@ -81,17 +81,23 @@ function mediaOf(kind, url) {
   );
   return { file, mime };
 }
-async function body(req) {
+export async function readBody(req, limit) {
+  const tooLarge = "Слишком большой файл";
+  check(Number(req.headers["content-length"] || 0) <= limit, tooLarge, 413);
   let size = 0;
   const buffers = [];
-  for await (const buf of req) {
+  for await (const buf of req.iterator({ destroyOnReturn: false })) {
     size += buf.length;
-    check(size <= (req.url === "/local/entry" ? 8500000 : 80000), "Слишком большой файл", 413);
+    check(size <= limit, tooLarge, 413);
     buffers.push(buf);
   }
+  return Buffer.concat(buffers, size);
+}
+async function body(req) {
+  const bytes = await readBody(req, req.url === "/local/entry" ? 8500000 : 80000);
   let v;
   try {
-    v = JSON.parse(Buffer.concat(buffers).toString());
+    v = JSON.parse(bytes.toString());
   } catch {}
   check(v && typeof v === "object" && !Array.isArray(v));
   return v;

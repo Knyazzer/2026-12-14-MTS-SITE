@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { participantCodeMail } from "../participant-code-mail.mjs";
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import nodemailer from "nodemailer";
 
@@ -57,7 +59,7 @@ export async function mailStatus(client, visitor, id) {
   return { status: Number(expires) <= Date.now() ? "expired" : state === "sending" ? "queued" : state };
 }
 
-export function createMailSender(smtpUrl, from) {
+export function createMailSender(smtpUrl, from, origin) {
   let url;
   try { url = new URL(smtpUrl); } catch { throw Error("Проверьте настройки SMTP"); }
   if (!["smtp:", "smtps:"].includes(url.protocol) || !from) throw Error("Проверьте настройки SMTP");
@@ -69,11 +71,14 @@ export function createMailSender(smtpUrl, from) {
     disableFileAccess: true, disableUrlAccess: true,
   });
   const domain = String(from).match(/@([a-z0-9.-]+)>?$/i)?.[1] || "radio.invalid";
+  const banner = readFileSync(new URL("../public/participant-code.jpg", import.meta.url));
   const send = async (email, code, jobId, signal) => {
+    const letter = participantCodeMail(code, origin);
+    // Keep file and URL access disabled in the SMTP transport.
+    letter.attachments = letter.attachments.map(({ path, ...item }) => ({ ...item, content: banner }));
     const result = await transport.sendMail({
       from, to: { address: email, name: "" }, messageId: "<" + jobId + "@" + domain + ">", signal,
-      subject: "Код входа в «Новогоднюю распаковку»",
-      text: "Код входа — " + code + ". Он действует 10 минут с момента запроса.",
+      ...letter,
     });
     if (!result.accepted?.length) throw Error("Письмо не принято");
   };

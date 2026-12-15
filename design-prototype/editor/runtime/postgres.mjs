@@ -21,7 +21,7 @@ function queries(client) {
       "SELECT pg_advisory_xact_lock" + (shared ? "_shared" : "") + "(hashtextextended($1,0))", [name]),
     sampleExpr: (column) => "COALESCE((" + column + "::jsonb->>'sample')::boolean,false)=false",
     roundExpr: "(data::jsonb->>'round')::integer",
-    likedExpr: "bool_or(l.author=?)", forUpdate: " FOR UPDATE",
+    forUpdate: " FOR UPDATE",
   };
 }
 

@@ -58,10 +58,11 @@ import {
 import { sound, stopSound, save, share, picture } from "./media";
 import { mix, source } from "./jingle";
 import {
-  accountLogin, allowedEmail, linked, logoutAccount, mailStatus, publicPreview, RequestForm, sendAccountCode,
+  accountLogin, allowedEmail, linked, logoutAccount, mailStatus, publicPreview, RequestForm, saveAccountCity, sendAccountCode,
   usePortal, verifyAccountCode, event as trackEvent,
 } from "./editor/participant";
-import { AudioMap, TraditionForm, MapEditor, regions as zones } from "./audioMap";
+import { documentUrl, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
+import { AudioMap, TraditionForm, MapEditor } from "./audioMap";
 import { regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
 import { storyMaxLength, storyMinLength, storyTextError } from "./story-text.mjs";
@@ -111,8 +112,8 @@ const labels = {
   review: ["Дизайн-прототип", "Сценарии"],
   logout: ["Мой профиль", "Выйти из аккаунта?"],
   policy: ["Документы", "Политика конфиденциальности"],
-  rules: ["Документы", "Правила акции"],
-  consent: ["Документы", "Согласие на обработку данных"],
+  rules: ["Документы", siteDocuments.rules],
+  consent: ["Документы", siteDocuments.consent],
   reset: ["Дизайн-прототип", "Начать заново?"],
   gallery: ["Мой профиль", "Мои открытки"],
   connection: ["Подключение", "Нет связи"],
@@ -279,7 +280,7 @@ function App() {
   };
   const leave = () => {
     if (screen === "login") return;
-    if (["consent", "policy", "help", "reset", "logout", "gallery"].includes(screen) && before.current) {
+    if (["rules", "consent", "policy", "help", "reset", "logout", "gallery"].includes(screen) && before.current) {
       change(before.current);
       before.current = null;
       return;
@@ -501,6 +502,15 @@ function App() {
     </Ctx.Provider>
   );
 }
+function DocumentLink({ kind, children, className }) {
+  const { portal, go } = useDemo();
+  const text = children || siteDocuments[kind];
+  return portal.documents.includes(kind) ? (
+    <a className={className} href={documentUrl(kind)} target="_blank" rel="noopener">{text}</a>
+  ) : (
+    <button type="button" className={className} onClick={() => go(kind)}>{text}</button>
+  );
+}
 function HomePage() {
   const {
     portal: { config },
@@ -570,9 +580,9 @@ function HomePage() {
       </div>
       <footer>
         <Btn soft onClick={() => go("how")}>Как участвовать</Btn>Новогодний радиоэфир <span>·</span>
-        <button onClick={() => go("consent")}>Согласие на обработку данных</button>
+        <DocumentLink kind="consent" />
         <span>·</span>
-        <button onClick={() => go("rules")}>Правила акции</button>
+        <DocumentLink kind="rules" />
         <span>·</span>
         <button onClick={() => go("help")}>Техническая поддержка</button>
       </footer>
@@ -898,6 +908,7 @@ function RadioBar() {
           min="0"
           max="100"
           aria-label="Громкость"
+          style={{ "--volume-level": level / 100 }}
           value={level}
           onChange={(e) => volume(+e.target.value)}
         />
@@ -1347,10 +1358,10 @@ function Info({ id }) {
       <RequestForm portal={portal} air={id === "request"} Btn={Btn} Line={Line} Owner={Owner} home={home} />
     );
   if (id === "chat") return <Chat large />;
-  if (id === "rules")
+  if (id === "rules" || id === "consent")
     return (
       <div className="stack">
-        <p>Правила акции пока не опубликованы.</p>
+        <p>{id === "rules" ? "Правила акции пока не опубликованы." : "Согласие пока не опубликовано."}</p>
         <Btn onClick={leave}>Закрыть</Btn>
       </div>
     );
@@ -1803,10 +1814,12 @@ function Login() {
             />
             <span>
               Даю{" "}
-              <button type="button" className="link" onClick={() => go("consent")}>
+              <DocumentLink kind="consent" className="link">
                 согласие на обработку персональных данных
-              </button>{" "}
+              </DocumentLink>{" "}
               и принимаю{" "}
+              <DocumentLink kind="rules" className="link">правила акции</DocumentLink>{" "}
+              и{" "}
               <button type="button" className="link" onClick={() => go("policy")}>
                 политику конфиденциальности
               </button>
@@ -1901,8 +1914,24 @@ function Login() {
   );
 }
 function Profile() {
-  const { s, go, visit } = useDemo(),
-    { first, last, company, city, email } = s.user;
+  const { s, go, visit, identify } = useDemo(),
+    { first, last, company, city, email } = s.user,
+    [editCity, setEditCity] = state(false),
+    [nextCity, setNextCity] = state(city),
+    [savingCity, setSavingCity] = state(false),
+    [cityError, setCityError] = state("");
+  async function saveCity() {
+    setSavingCity(true);
+    setCityError("");
+    try {
+      identify(accountLogin ? await saveAccountCity(nextCity) : { ...s.user, city: nextCity });
+      setEditCity(false);
+    } catch (e) {
+      setCityError(e.message);
+    } finally {
+      setSavingCity(false);
+    }
+  }
   return (
     <div className="stack">
       <div className="box">
@@ -1914,10 +1943,37 @@ function Profile() {
         </p>
         <p>{email}</p>
       </div>
+      {editCity ? (
+        <div className="stack">
+          <Suggest
+            label="Твой город"
+            items={CITIES}
+            initial={CITIES[city]?.[0]}
+            placeholder="Начни вводить название города"
+            choose={setNextCity}
+          />
+          <ErrorText text={cityError} />
+          <div className="row">
+            <Btn onClick={saveCity} disabled={savingCity || !CITIES[nextCity]}>Сохранить город</Btn>
+            <Btn soft onClick={() => setEditCity(false)} disabled={savingCity}>Отмена</Btn>
+          </div>
+        </div>
+      ) : (
+        <div>
+          <Btn soft onClick={() => {
+            setNextCity(city);
+            setCityError("");
+            setEditCity(true);
+          }}>
+            {CITIES[city] ? "Изменить город" : "Указать город"}
+          </Btn>
+        </div>
+      )}
       <Btn onClick={() => go("gallery")}>
         <Picture />
         Мои открытки · {s.cards.length}
       </Btn>
+      <SongList songs={s.songs} />
       <h4>Мои результаты · {s.done.length} из 12</h4>
       {s.done.length === 0 ? (
         <p className="muted">Здесь появятся результаты заданий.</p>
@@ -1983,7 +2039,7 @@ function Quiz() {
     const result = quizResults[i];
     async function saveResult() {
       try {
-        save(await picture(1, { i }), "Персонаж.png");
+        save(await picture(1, { i }), `${result.name}.png`);
       } catch {
         notify("Не удалось сохранить открытку. Попробуй еще раз.");
       }
@@ -2077,29 +2133,56 @@ function Quiz() {
     </div>
   );
 }
+function SongList({ songs }) {
+  if (!songs.length) return null;
+  return (
+    <>
+      <h4>Твои песни</h4>
+      <ul className="stack songList" role="list">
+        {songs.map(({ id, text, region }) => (
+          <li key={id ?? text} className="box">
+            <b>{text}</b> · {region}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
 function Songs() {
-  const { portal, s, complete, after } = useDemo(),
+  const { portal, s, complete, after, go } = useDemo(),
     [text, type] = state(""),
     [err, error] = state(""),
     [fieldError, setFieldError] = state(""),
     [ok, show] = state(false),
-    [region, pick] = state(zones[regionOf(CITIES[s.user.city]) ?? 7][0]);
+    [sending, setSending] = state(false);
+  const city = CITIES[s.user.city];
+  const region = trackRegions[regionOf(city)];
   const trackLimit = 100;
+  const maxTracks = 3;
+  const canSuggest = s.songs.length < maxTracks;
+  const counter = (
+    <div className="box songCounter" role="status">
+      Предложено <strong>{s.songs.length} из {maxTracks}</strong> треков
+    </div>
+  );
   async function submit(e) {
     e.preventDefault();
+    if (sending || after || !canSuggest || !region) return;
     error("");
-    if (text.trim().length < 2) return setFieldError("Напиши исполнителя и название");
+    if (text.trim().length < 2) return setFieldError("Напиши название песни");
     if (s.songs.some((x) => norm(x.text) === norm(text))) return setFieldError("Ты уже предложил эту песню");
     setFieldError("");
-    if (linked) {
-      try {
-        await portal.submit("tracks", { text, region });
-      } catch (e) {
-        return error(e.message);
-      }
-    } else complete(2, { songs: [{ region, text: text.trim() }, ...s.songs] });
-    type("");
-    show(true);
+    setSending(true);
+    try {
+      if (linked) await portal.submit("tracks", { text, cityId: s.user.city });
+      else complete(2, { songs: [{ region, text: text.trim() }, ...s.songs] });
+      type("");
+      show(true);
+    } catch (e) {
+      error(e.message);
+    } finally {
+      setSending(false);
+    }
   }
   if (ok)
     return (
@@ -2107,69 +2190,65 @@ function Songs() {
         title="Твой трек в игре!"
         text="Спасибо, что создаешь музыкальное настроение праздника. Подключайся 23 декабря — возможно, прозвучит именно твоя песня."
       >
+        {counter}
         <Btn soft onClick={() => show(false)}>
-          {s.songs.length < 3 ? "Предложить еще" : "Твои песни"}
+          {canSuggest ? "Предложить еще" : "Твои песни"}
         </Btn>
       </Success>
     );
   return (
     <div className="stack">
-      {!after && s.songs.length < 3 ? (
+      <dl className="box songLocation">
+        <div>
+          <dt>Твой город</dt>
+          <dd>{city?.[0] || "Не указан"}</dd>
+        </div>
+        <div>
+          <dt>Твой регион</dt>
+          <dd>{region || "Не определен"}</dd>
+        </div>
+      </dl>
+      {counter}
+      {after ? (
+        <div className="box">Прием завершен</div>
+      ) : canSuggest && (region ? (
         <form className="stack" onSubmit={submit}>
-          <p className="muted">Выбери регион и напиши песню, которую хочешь услышать в новогоднем эфире</p>
-          <div className="row songFields">
-            <Line title="Регион">
-              <select className="activitySelect" value={region} onChange={(e) => pick(e.target.value)}>
-                {zones.map(([name]) => (
-                  <option key={name}>{name}</option>
-                ))}
-              </select>
+          <p className="muted">Напиши название песни, которую хочешь услышать в&nbsp;новогоднем эфире</p>
+          <div className="songTitleField">
+            <Line
+              title={
+                <>
+                  Название песни
+                  <small aria-hidden="true">{text.length} / {trackLimit}</small>
+                </>
+              }
+            >
+              <input
+                aria-invalid={Boolean(fieldError)}
+                aria-describedby={fieldError ? "song-title-error" : undefined}
+                data-dirty={!!text}
+                value={text}
+                onChange={(e) => {
+                  type(e.target.value);
+                  setFieldError("");
+                  error("");
+                }}
+                maxLength={trackLimit}
+                placeholder="Например, Let It Snow"
+              />
             </Line>
-            <div className="songTitleField">
-              <Line
-                title={
-                  <>
-                    Исполнитель и название
-                    <small aria-hidden="true">{text.length} / {trackLimit}</small>
-                  </>
-                }
-              >
-                <input
-                  aria-invalid={Boolean(fieldError)}
-                  aria-describedby={fieldError ? "song-title-error" : undefined}
-                  data-dirty={!!text}
-                  value={text}
-                  onChange={(e) => {
-                    type(e.target.value);
-                    setFieldError("");
-                    error("");
-                  }}
-                  maxLength={trackLimit}
-                  placeholder="Например, Let It Snow"
-                />
-              </Line>
-              <ErrorText id="song-title-error" text={fieldError} />
-            </div>
+            <ErrorText id="song-title-error" text={fieldError} />
           </div>
           <ErrorText text={err} />
-          <Btn type="submit">Предложить песню</Btn>
+          <Btn type="submit" disabled={sending}>Предложить песню</Btn>
         </form>
       ) : (
-        <div className="box">{after ? "Прием завершен" : "Ты отправил три песни"}</div>
-      )}
-      {!!s.songs.length && (
         <>
-          <h4>Твои песни</h4>
-          {s.songs.map((x) => (
-            <div key={x.text} className="spread box">
-              <b>
-                {x.text} · {x.region}
-              </b>
-              <span className="status">{x.status || "На проверке"}</span>
-            </div>
-          ))}
+          <p className="muted">Чтобы предложить песню, укажи город в&nbsp;профиле</p>
+          <Btn soft onClick={() => go("profile")}>Открыть профиль</Btn>
         </>
-      )}
+      ))}
+      <SongList songs={s.songs} />
     </div>
   );
 }
@@ -2185,14 +2264,17 @@ function Forecast() {
   const tuningTimer = ref();
   const station = forecastStations[index];
   const prediction = s.forecasts[index];
-  const availableStations = forecastStations.flatMap((_, i) => after && !s.forecasts[i] ? [] : [i]);
   effect(() => {
     viewFocus.current?.focus({ preventScroll: true });
   }, [index, busy]);
   effect(() => () => clearTimeout(tuningTimer.current), []);
-  function choose(i) {
-    if (tuningTimer.current || (after && !s.forecasts[i])) return;
+  function selectFrequency(i) {
     tune(i);
+    if (i !== index) pick(-1);
+  }
+  function catchForecast() {
+    const i = needle;
+    if (tuningTimer.current || (after && !s.forecasts[i])) return;
     setBusy(true);
     tuningTimer.current = setTimeout(() => {
       tuningTimer.current = null;
@@ -2206,12 +2288,6 @@ function Forecast() {
       pick(i);
       setBusy(false);
     }, short() ? 100 : 1150);
-  }
-  function catchForecast() {
-    const previous = after ? needle : s.lastForecastStation;
-    const alternatives = availableStations.filter((i) => i !== previous);
-    const choices = alternatives.length ? alternatives : availableStations;
-    if (choices.length) choose(choices[Math.floor(Math.random() * choices.length)]);
   }
   async function saveForecast() {
     try {
@@ -2239,7 +2315,7 @@ function Forecast() {
               aria-label={`${letter} · ${frequency} FM`}
               aria-pressed={i === needle}
               disabled={busy || (after && !s.forecasts[i])}
-              onClick={() => choose(i)}
+              onClick={() => selectFrequency(i)}
             >
               <small>{frequency}</small>
               {letter}
@@ -2261,7 +2337,7 @@ function Forecast() {
           <Btn soft onClick={() => pick(-1)}>Настроиться на другую частоту</Btn>
         </>
       ) : (
-        <Btn ref={viewFocus} disabled={!availableStations.length} onClick={catchForecast}>
+        <Btn ref={viewFocus} disabled={after && !s.forecasts[needle]} onClick={catchForecast}>
           Поймать предсказание
         </Btn>
       )}
@@ -2389,7 +2465,23 @@ function Stories() {
             />
             <small>{text.length} из {storyMaxLength}</small>
           </Line>
-          <Owner />
+          <div className="storyOwner">
+            <p className="muted">Данные из профиля</p>
+            <dl>
+              <div className="box">
+                <dt>Имя</dt>
+                <dd>{s.user.first}</dd>
+              </div>
+              <div className="box">
+                <dt>Фамилия</dt>
+                <dd>{s.user.last}</dd>
+              </div>
+              <div className="box">
+                <dt>Город</dt>
+                <dd>{CITIES[s.user.city]?.[0] || "Не указан"}</dd>
+              </div>
+            </dl>
+          </div>
           <ErrorText text={err} />
           <Btn type="submit" disabled={sending}>{editing >= 0 ? "Сохранить изменения" : "Поделиться историей"}</Btn>
           {editing >= 0 && (

@@ -15,6 +15,8 @@ export function sqliteStore(folder, publicOrigin, editorPassword) {
  CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS participant_codes(visitor TEXT PRIMARY KEY, code TEXT NOT NULL, profile TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS participant_sessions(hash TEXT PRIMARY KEY, profile TEXT NOT NULL, expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS participant_cities(email TEXT PRIMARY KEY, city INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS site_documents(kind TEXT PRIMARY KEY, name TEXT NOT NULL, file BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS answer_rounds(round INTEGER PRIMARY KEY, correct TEXT NOT NULL, draw TEXT);
  CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,kind TEXT,author TEXT,status TEXT,data TEXT,rev INTEGER DEFAULT 0,file BLOB,mime TEXT);
  CREATE INDEX IF NOT EXISTS owner ON entries(author,kind);
@@ -72,7 +74,7 @@ export function sqliteStore(folder, publicOrigin, editorPassword) {
             get, run, all, insert, rate, lock: () => {}, forget: (key) => limits.delete(key),
             sampleExpr: (column) => "COALESCE(json_extract(" + column + ",'$.sample'),0)=0",
             roundExpr: "json_extract(data,'$.round')",
-            likedExpr: "MAX(l.author=?)", forUpdate: "",
+            forUpdate: "",
           });
           db.exec("COMMIT");
           return value;

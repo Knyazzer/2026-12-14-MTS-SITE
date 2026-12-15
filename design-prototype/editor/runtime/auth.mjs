@@ -29,7 +29,7 @@ export async function authenticate(pool, headers, admin, accounts) {
   return {
     binding: binding(id, account ? memberHash : ""),
     author: email ? digest("participant/" + email) : null,
-    reader: digest("story-reader/" + id),
+    reader: email ? digest("story-like/" + email) : digest("story-reader/" + id),
     memberHash: account ? memberHash : null,
     expires: account ? Number(account.expires) : null,
     admin: false, canParticipate: Boolean(account) || !accounts,

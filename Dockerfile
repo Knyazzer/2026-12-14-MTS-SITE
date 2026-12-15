@@ -19,6 +19,7 @@ COPY --from=build --chown=node:node /app/design-prototype/assets/snd/v1.mp3 ./as
 COPY --from=build --chown=node:node /app/design-prototype/assets/img/p13/radio.webp ./assets/img/p13/radio.webp
 COPY --from=build --chown=node:node /app/design-prototype/media-config.mjs ./media-config.mjs
 COPY --from=build --chown=node:node /app/design-prototype/content.js ./content.js
+COPY --from=build --chown=node:node /app/design-prototype/map-geography.mjs /app/design-prototype/map-city-markers.json ./
 COPY --from=build --chown=node:node /app/design-prototype/story-text.mjs ./story-text.mjs
 COPY --from=dependencies --chown=node:node /app/design-prototype/node_modules ./node_modules
 ENV NODE_ENV=production PORT=8080 RADIO_LOCAL_DIR=/data

@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 
 // Only identifiers from this list can reach SQL. Reject unexpected columns rather
 // than silently dropping data from a different revision of the SQLite schema.
-const tables = {
+const required = {
   admin: "id,login,salt,hash",
   sessions: "hash,expires",
   participant_codes: "visitor,code,profile,expires,attempts",
@@ -16,6 +16,8 @@ const tables = {
   settings: "id,data,rev",
   log: "at,action,target",
 };
+// Older snapshots predate one or both features. Keep the corresponding target tables empty.
+const tables = { ...required, participant_cities: "email,city", site_documents: "kind,name,file" };
 
 function fingerprint(values) {
   const hash = createHash("sha256");
@@ -78,7 +80,7 @@ export async function importSqlite(client, sqlitePath) {
         || source.prepare("PRAGMA foreign_key_check").get()) throw Error("Проверка копии SQLite не пройдена");
     const names = source.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'")
       .all().map((row) => row.name);
-    if (names.sort().join(",") !== Object.keys(tables).sort().join(",")) {
+    if (Object.keys(required).some((name) => !names.includes(name)) || names.some((name) => !Object.hasOwn(tables, name))) {
       throw Error("Набор таблиц SQLite отличается от ожидаемого");
     }
     await client.query(`
@@ -98,7 +100,7 @@ export async function importSqlite(client, sqlitePath) {
       END; $check$`);
     const counts = {};
     for (const [table, columns] of Object.entries(tables)) {
-      counts[table] = await copyTable(client, source, table, columns);
+      if (names.includes(table)) counts[table] = await copyTable(client, source, table, columns);
     }
     if (counts.admin !== 1 || counts.settings !== 1) throw Error("Нет единственной записи администратора или настроек");
     const next = source.prepare("SELECT COALESCE(max(id),0)+1 AS n FROM entries").get().n;

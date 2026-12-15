@@ -67,6 +67,14 @@ const recording = (key) => ART["map-demo/" + key + ".mp3"];
 const mapCityIds = CITIES.flatMap((city, id) => mapRegionOf(city) === null ? [] : [id]);
 const mapCities = mapCityIds.map((id) => CITIES[id]);
 const validMapVote = (vote) => mapRegionOf(CITIES[vote.city]) !== null;
+const labelCities = [
+  "Владивосток", "Санкт-Петербург", "Нижний Новгород", "Новосибирск",
+  "Екатеринбург", "Тула", "Ростов-на-Дону", "Москва",
+];
+const labelPoints = labelCities.map((name, region) =>
+  cityPoint(mapCities.find((city) => city[0] === name && mapRegionOf(city) === region)),
+);
+const mapStar = ART["img/map/selection.svg"];
 async function loadPaths(signal) {
   const response = await fetch(ART["img/map/russia.svg"], { signal });
   if (!response.ok) throw Error("Карта недоступна");
@@ -202,8 +210,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
   const { active, enabled, play, silence, cancel, hover } = usePlayback(demo);
   const current = track(region, final),
     listening = active === current;
-  const [title, genre] = regions[region],
-    pin = vote && cityPoint(CITIES[vote.city]);
+  const [title, genre] = regions[region];
   const pane = useRef(),
     pending = useRef(false);
   useLayoutEffect(() => {
@@ -253,6 +260,9 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
   const hometown = own !== null && regions[own][0];
   const place = own === null ? null : CITIES[city],
     area = place && place[0] !== place[1] ? ", " + place[1] : "";
+  const pin = own === region ? cityPoint(place) : labelPoints[region];
+  const labelOnLeft = pin[0] > 890;
+  const votePin = vote && vote.region !== region ? cityPoint(CITIES[vote.city]) : null;
   return (
     <div className="soundscape stack" tabIndex={-1} ref={pane}>
       {step === "map" && (
@@ -334,11 +344,22 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
                   role="img"
                   aria-label={"Музыкальная карта. Выбран регион " + title}
                 >
-                  {regions.map(([name, , color], i) => (
+                  <defs>
+                    <linearGradient id="map-zone-normal" x2="0" y2="100%">
+                      <stop stopColor="#9492db" />
+                      <stop offset=".52" stopColor="#8385d2" />
+                      <stop offset="1" stopColor="#7675c5" />
+                    </linearGradient>
+                    <linearGradient id="map-zone-active" x2="0" y2="100%">
+                      <stop stopColor="#5f61aa" />
+                      <stop offset=".52" stopColor="#545aa4" />
+                      <stop offset="1" stopColor="#4d5495" />
+                    </linearGradient>
+                  </defs>
+                  {regions.map(([name], i) => (
                     <path
                       key={i}
                       d={paths.get("zone-" + i)}
-                      fill={color}
                       fillRule="evenodd"
                       className={region === i ? "lit" : ""}
                       {...target(i)}
@@ -346,12 +367,16 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
                       <title>{name}</title>
                     </path>
                   ))}
-                  {pin && (
-                    <g className="glow7" transform={"translate(" + pin.join(" ") + ")"}>
-                      <circle r="31" />
-                      <circle r="16" fill="#ff0032" stroke="white" strokeWidth="7" />
-                    </g>
+                  {votePin && (
+                    <image className="mapMarker" href={mapStar}
+                      x={votePin[0] - 12} y={votePin[1] - 12} width="24.068" height="23.4676" />
                   )}
+                  <g className="mapMarker" aria-hidden="true" transform={`translate(${pin.join(" ")})`}>
+                    <image href={mapStar} x="-12" y="-12" width="24.068" height="23.4676" />
+                    <text x={labelOnLeft ? -19 : 19} y="9" textAnchor={labelOnLeft ? "end" : "start"}>
+                      {title}
+                    </text>
+                  </g>
                 </svg>}
                 <span className="tag7">{final ? "Финальная версия" : "Исходная версия"} · Демо</span>
               </div>

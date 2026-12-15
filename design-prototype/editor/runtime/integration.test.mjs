@@ -10,6 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
 import { WebSocket } from "ws";
 import { editorServer } from "../server.mjs";
+import { updateSnapshot, rankStories } from "../stream.js";
 import { topics } from "../../content.js";
 import { sqliteStore } from "./sqlite.mjs";
 import { postgresStore } from "./postgres.mjs";
@@ -40,8 +41,9 @@ function client(port) {
   const cookies = () => Object.entries(jar).map(([k, v]) => k + "=" + v).join("; ");
   async function send(path, data, expected = 200, key = randomUUID()) {
     const headers = { host, origin, cookie: cookies(), "idempotency-key": key, "content-type": "application/json" };
+    if (Buffer.isBuffer(data)) Object.assign(headers, { "content-type": "application/pdf", "x-document-name": "rules.pdf" });
     const req = request({ host: "127.0.0.1", port, path, headers, method: data ? "POST" : "GET" });
-    req.end(data && JSON.stringify(data));
+    req.end(Buffer.isBuffer(data) ? data : data && JSON.stringify(data));
     const [response] = await once(req, "response");
     const chunks = [];
     for await (const chunk of response) chunks.push(chunk);
@@ -50,6 +52,7 @@ function client(port) {
       jar[k] = v;
     }
     assert.equal(response.statusCode, expected, path + " expected " + expected + " received " + response.statusCode);
+    if (response.headers["content-type"] === "application/pdf") return Buffer.concat(chunks);
     return JSON.parse(Buffer.concat(chunks).toString());
   }
   return { send, cookies, state: () => send("/local/state", {}) };
@@ -75,7 +78,10 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   t.after(async () => { for (const stop of cleanups.reverse()) await stop(); });
   const source = sqliteStore(dir, origin, editorPassword);
   const bytes = randomBytes(1024);
-  await source.transaction(false, async ({ insert }) => {
+  const pdf = Buffer.from("%PDF-1.7\n% test\n%%EOF");
+  await source.transaction(false, async ({ insert, run }) => {
+    run("INSERT INTO site_documents(kind,name,file) VALUES(?,?,?)", "consent", "consent.pdf", pdf);
+    run("INSERT INTO participant_cities(email,city) VALUES(?,?)", "first@mts.ru", 1);
     insert({ kind: "cards", status: "pending", author: "fixture", file: bytes, mime: "image/jpeg" });
   });
   source.close();
@@ -104,6 +110,8 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   cleanups.push(() => api.close());
   const admin = client(port), a = client(port), other = client(port), guest = client(port);
   await admin.send("/admin/api/login", { password: editorPassword });
+  assert.deepEqual(await guest.send("/documents/consent.pdf"), pdf);
+  await guest.send("/admin/api/documents/rules", pdf, 401);
   const codes = new Map();
   const worker = await startWorker({ ...deps, key, send: async (email, code) => codes.set(email, code) });
   cleanups.push(() => worker.close());
@@ -122,6 +130,11 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   }
   await login(a, "first@mts.ru");
   await login(other, "second@mts.ru");
+  assert.equal((await a.state()).member.city, 1);
+  const cityKey = randomUUID();
+  await a.send("/local/profile-city", { city: 0 }, 200, cityKey);
+  await a.send("/local/profile-city", { city: 1 }, 409, cityKey);
+  assert.equal((await a.state()).member.city, 0);
   assert.equal((await pool.query("SELECT 1 FROM mail_jobs WHERE payload IS NOT NULL")).rowCount, 0);
   const gateway = await startGateway({ ...deps, origin, accounts: true });
   const wsPort = await listen(gateway.server);
@@ -177,12 +190,34 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal(first.events().find(e => e.type === "likes").liked, undefined);
   assert.equal((await other.state()).stories[0][2], 1);
   assert.equal((await a.state()).stories[0][5], false);
+  await until(() => spectator.events().some(e => e.type === "story"), "public story");
+  assert.equal(spectator.events().find(e => e.type === "story").byline, (await guest.state()).stories[0][0]);
+  const before = await other.state();
+  updateSnapshot(before, [{ type: "hideStory", id: story.id }]);
+  assert.equal(before.stories.length, 0);
+  updateSnapshot(before, [spectator.events().find(e => e.type === "story")]);
+  assert.equal(before.stories[0][5], true);
+  const pdfKey = randomUUID();
+  await admin.send("/admin/api/documents/rules", pdf, 200, pdfKey);
+  await admin.send("/admin/api/documents/rules", pdf, 200, pdfKey);
+  assert.equal((await pool.query("SELECT 1 FROM log WHERE action='document-rules'")).rowCount, 1);
+  await until(() => spectator.events().some(e => e.type === "documents" && e.documents.includes("rules")), "PDF");
+  assert.deepEqual(await guest.send("/documents/rules.pdf"), pdf);
   const changed = await admin.send("/admin/api/rows?ids=" + story.id);
   assert.equal(changed.rows[0].rev, 1);
+  assert.equal(changed.rows[0].storyRank, 1);
+  assert.equal(changed.rows[0].likes, 1);
   await pool.query("INSERT INTO entries(kind,author,status,data) SELECT 'cards','fixture','pending','{}' FROM generate_series(1,250)");
+  const newer = await pool.query("INSERT INTO entries(kind,author,status,data) SELECT kind,author,status,data FROM entries WHERE id=$1 RETURNING id", [story.id]);
+  await pool.query("INSERT INTO story_likes(story,author) VALUES($1,'another')", [newer.rows[0].id]);
   const page = await admin.send("/admin/api/state");
   assert.equal(page.rows.length, 250);
+  assert.equal(page.rows[0].storyRank, 1);
   const tail = await admin.send("/admin/api/state?before=" + page.next);
+  assert.equal(tail.rows.find(r => r.id === story.id).storyRank, 2);
+  const reordered = rankStories([...page.rows, ...tail.rows].map(row => row.id === story.id ? { ...row, likes: 2 } : row));
+  assert.equal(reordered.find(row => row.id === story.id).storyRank, 1);
+  assert.equal(reordered[0].storyRank, 2);
   assert.ok(tail.rows.every(row => row.id < page.next) && tail.rows.some(row => row.id === 1));
   await a.send("/local/account-logout", {});
   await until(() => first.messages.some(m => m.type === "reset"), "session revoked");

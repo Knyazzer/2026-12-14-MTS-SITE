@@ -5,16 +5,24 @@ import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import nodemailer from "nodemailer";
 import { WebSocketServer } from "ws";
-import { body, check } from "./runtime/common.mjs";
+import { body, readBody, check, digest } from "./runtime/common.mjs";
 import { readCookie } from "./runtime/auth.mjs";
 import { sqliteStore } from "./runtime/sqlite.mjs";
 import { participant } from "./runtime/participant.mjs";
 import { editor } from "./runtime/editor.mjs";
 import { publishChanges } from "./runtime/events.mjs";
 import { admission } from "./runtime/admission.mjs";
-import { phaseAt } from "./shared.mjs";
+import { participantCodeMail, participantMailFonts } from "./participant-code-mail.mjs";
+import { phaseAt, siteDocuments, documentUrl, maxDocumentBytes } from "./shared.mjs";
 import { publicDelivery } from "./delivery.mjs";
 const root = fileURLToPath(new URL(".", import.meta.url));
+const documentMime = "application/pdf";
+const documentRoutes = Object.fromEntries(
+  Object.keys(siteDocuments).map((kind) => [documentUrl(kind), kind]),
+);
+const documentUploadRoutes = Object.fromEntries(
+  Object.keys(siteDocuments).map((kind) => ["/admin/api/documents/" + kind, kind]),
+);
 const publicFiles = {
   "/admin": ["public/index.html", "text/html; charset=utf-8"],
   "/admin/": ["public/index.html", "text/html; charset=utf-8"],
@@ -66,6 +74,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
       resource = path.split("?", 1)[0],
       post = req.method === "POST",
       origin = publicOrigin || "http://127.0.0.1:" + server.address().port;
+    const uploadDocument = post && Object.hasOwn(documentUploadRoutes, path) && documentUploadRoutes[path];
     const send = (content, type = "application/json; charset=utf-8", code = 200) => {
       res.writeHead(code, { "Content-Type": type });
       res.end(req.method === "HEAD" ? undefined : type.startsWith("application/json") ? JSON.stringify(content) : content);
@@ -97,6 +106,12 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         await database.ready();
         return send({ ok: true });
       }
+      if (!post && Object.hasOwn(participantMailFonts, path)) {
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+        res.setHeader("Cache-Control", "public, max-age=86400");
+        return send(readFileSync(join(root, participantMailFonts[path])), "font/woff2");
+      }
       if (!post && Object.hasOwn(publicFiles, path)) {
         let [file, type] = publicFiles[path];
         return send(readFileSync(join(root, file)), type);
@@ -113,20 +128,37 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
       if (post)
         check(
           req.headers.origin === origin &&
-            req.headers["content-type"]?.split(";")[0] === "application/json",
+            req.headers["content-type"]?.split(";")[0] === (uploadDocument ? documentMime : "application/json"),
           "Запрос отклонен",
           403,
         );
       const release = admit(req);
       try {
         const cookies = [];
-        const b = post ? await body(req) : {};
+        if (!post && Object.hasOwn(documentRoutes, resource)) {
+          const kind = documentRoutes[resource];
+          const document = await database.transaction(true, (db) =>
+            db.get("SELECT file FROM site_documents WHERE kind=?", kind));
+          check(document, "Документ пока не опубликован", 404);
+          res.setHeader("Content-Disposition", `inline; filename="${kind}.pdf"`);
+          return send(document.file, documentMime);
+        }
+        let b = {};
+        if (uploadDocument) {
+          const sid = digest(readCookie(req.headers, "radioEditor"));
+          const session = await database.transaction(true, (db) =>
+            db.get("SELECT 1 FROM sessions WHERE hash=? AND expires>?", sid, Date.now()));
+          check(session, "Войдите в кабинет", 401);
+          // Buffer outside the transaction and recheck the session before publishing.
+          const file = await readBody(req, maxDocumentBytes);
+          b = { file, filename: req.headers["x-document-name"] };
+        } else if (post) b = await body(req);
         const read = !post || path === "/local/state" || path === "/local/mail-status";
         const result = await database.transaction(read, async (db) => {
           const settings = await db.get("SELECT * FROM settings WHERE id=1");
           const config = JSON.parse(settings.data);
           const context = {
-            settings, config, b, post, root, publicOrigin, sendParticipantCode,
+            settings, config, b, post, root, uploadDocument, publicOrigin, sendParticipantCode,
             path: post ? path : resource, query: new URLSearchParams(path.split("?")[1]),
             key: req.headers["idempotency-key"],
             send: (content, type, code = 200) => ({ content, type, code }),
@@ -190,8 +222,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     editorPassword: process.env.MTS_EDITOR_PASSWORD,
     sendParticipantCode: transport
       ? (to, code) => transport.sendMail({
-          from, to: { address: to, name: "" }, subject: "Код входа в «Новогоднюю распаковку»",
-          text: `Код входа: ${code}. Код действителен 10 минут.`,
+          from, to: { address: to, name: "" }, ...participantCodeMail(code, publicOrigin),
         })
       : undefined,
   }).listen(port, publicOrigin ? "0.0.0.0" : "127.0.0.1", () =>

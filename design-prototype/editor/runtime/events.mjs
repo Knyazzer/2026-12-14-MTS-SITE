@@ -4,7 +4,10 @@ import { unpack } from "./common.mjs";
 export async function publishChanges(db, { path, b, config }, result) {
   if (result.replay || result.code >= 300) return;
   let changed;
-  if (path === "/admin/api/settings") {
+  if (path.startsWith("/admin/api/documents/")) {
+    const documents = (await db.all("SELECT kind FROM site_documents")).map((row) => row.kind);
+    await db.emit("public", { type: "documents", documents });
+  } else if (path === "/admin/api/settings") {
     const { domains, allowed, ...visible } = b.config;
     if (domains !== config.domains || allowed !== config.allowed || visible.chat !== config.chat) {
       await db.emit("revalidate", {});
@@ -31,15 +34,15 @@ export async function publishChanges(db, { path, b, config }, result) {
     } else {
       await db.emit("user:" + item.author, { type: "mine" });
       if (item.kind === "stories" && path === "/admin/api/edit" && !item.sample) {
-        if (item.status !== "approved") await db.emit("participants", { type: "hideStory", id });
+        if (item.status !== "approved") await db.emit("public", { type: "hideStory", id });
         else {
           const count = await db.get("SELECT COUNT(*) AS n FROM story_likes WHERE story=?", id);
-          const byline = [item.name.split(" ")[0], item.city].filter(Boolean).join(" · ");
-          await db.emit("participants", { type: "story", id, byline,
+          const byline = [item.name, item.city].filter(Boolean).join(" · ");
+          await db.emit("public", { type: "story", id, byline,
             text: item.text, count: Number(count.n), category: item.category });
         }
       }
     }
-  } else if (!["/admin/api/answer-key", "/admin/api/answer-draw", "/local/story-like"].includes(path)) return;
+  } else if (!["/admin/api/answer-key", "/admin/api/answer-draw"].includes(path)) return;
   await db.emit("admin", { type: "update", id: changed });
 }
