@@ -59,7 +59,8 @@ import {
 import { sound, stopSound, save, share, picture } from "./media";
 import { mix, source } from "./jingle";
 import { allowedEmail, linked, publicPreview, usePortal, RequestForm, event as trackEvent } from "./editor/participant";
-import { AudioMap, TraditionForm, MapEditor, regions as zones, regionOf } from "./audioMap";
+import { AudioMap, TraditionForm, MapEditor, regions as zones } from "./audioMap";
+import { regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
 import { storyMaxLength, storyMinLength, storyTextError } from "./story-text.mjs";
 const Ctx = createContext(null),

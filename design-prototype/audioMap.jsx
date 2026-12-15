@@ -12,41 +12,37 @@ import {
   VolumeX,
 } from "lucide-react";
 import { sound, stopSound, save } from "./media";
+import { cityPoint, regionOf } from "./map-geography.mjs";
 
-// Region boundaries and counts illustrate the interaction pending the MTS workbook.
 export const regions = [
   [
     "Дальний Восток",
     "Флейта, струнные и шум океана",
     "#328daa",
-    "ck sk kh sl ka ct yv am pr mg bu",
     [0, 2, 11],
   ],
-  ["Северо-Запад", "Новогодний джаз", "#6556c3", "ar nn mm ln sp ki ps vo ko ng kn", [5, 1, 0]],
+  ["Северо-Запад", "Новогодний джаз", "#6556c3", [5, 1, 0]],
   [
     "Поволжье",
     "Гармонь и акустическая гитара",
     "#c07533",
-    "sa ul nz pz bk ud mr cv ob sr tt kv me pe",
     [6, 7, 3],
   ],
-  ["Сибирь", "Зимний оркестр", "#5273ca", "ky om ns to ga kk tu ir ke al", [2, 11, 9]],
-  ["Урал", "Праздничный поп-рок", "#9955b6", "3637 yn sv cl ty ku km", [8, 4, 12]],
+  ["Сибирь", "Зимний оркестр", "#5273ca", [2, 11, 9]],
+  ["Урал", "Праздничный поп-рок", "#9955b6", [8, 4, 12]],
   [
     "Центр",
     "Русская зимняя сказка",
     "#bb528d",
-    "kt rz sm tv iv ys kg br ks lp ol vl vr bl tb tl",
     [9, 0, 10],
   ],
   [
     "Юг",
     "Танцевальные ритмы Юга",
     "#259982",
-    "kc in kb no st cn kl da ro vg as kd ad ua-ks ua-dt ua-lh ua-zp ua-sc ua-kr",
     [14, 5, 4],
   ],
-  ["Москва и МО", "Электронный поп", "#f32653", "2510 ms", [1, 8, 13]],
+  ["Москва и МО", "Электронный поп", "#f32653", [1, 8, 13]],
 ];
 export const effects = [
   ["Звон новогодних колокольчиков", 1],
@@ -69,41 +65,14 @@ const effectURL = (i) => ART[(effects[i][1] ? "snd/e" + effects[i][1] : "map-dem
 const track = (region, final) => (final ? "mix" : "base") + region;
 const recording = (key) => ART["map-demo/" + key + ".mp3"];
 const cities = [...CITIES, ["Минск", "Беларусь"]];
-export function regionOf(city) {
-  if (!city || city[0] === "Минск") return null;
-  if (["Москва", "Московская область"].includes(city[1])) return 7;
-  return (
-    {
-      Дальневосточный: 0,
-      "Северо-Западный": 1,
-      Приволжский: 2,
-      Сибирский: 3,
-      Уральский: 4,
-      Центральный: 5,
-      Южный: 6,
-      "Северо-Кавказский": 6,
-    }[city[2]] ?? null
-  );
-}
-function point(city) {
-  const rho = 2 * 6371007 * Math.sin(((90 - city[3]) * Math.PI) / 360),
-    a = ((city[4] - 90) * Math.PI) / 180;
-  return [
-    ((rho * Math.sin(a) + 3908619.12528) * 0.0013385955 + 1184.75) / 10,
-    ((rho * Math.cos(a) + 474572.303972) * 0.0013385955 + 389.82) / 10,
-  ];
-}
-const subjects = Array.from(
-  atob(ART["img/map/russia.svg"].split(",")[1]).matchAll(/<path [^>]*id="(?:ru-)?([^"]+)" d="([^"]+)"/g),
-);
-const shapes = regions.map(([, , , ids]) =>
-  subjects
-    .filter(([, id]) => ids.split(" ").includes(id))
-    .map(([, , path]) => path)
-    .join(""),
+const paths = new Map(
+  Array.from(
+    atob(ART["img/map/russia.svg"].split(",")[1]).matchAll(/<path id="([^"]+)" d="([^"]+)"/g),
+    ([, id, path]) => [id, path],
+  ),
 );
 export function ranking(region, votes) {
-  const leaders = regions[region][4];
+  const leaders = regions[region][3];
   return effects
     .map(([label], id) => {
       let place = leaders.indexOf(id);
@@ -218,7 +187,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
   const current = track(region, final),
     listening = active === current;
   const [title, genre] = regions[region],
-    pin = vote && point(cities[vote.city]);
+    pin = vote && cityPoint(cities[vote.city]);
   const pane = useRef(),
     pending = useRef(false);
   useLayoutEffect(() => {
@@ -350,18 +319,30 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
                   role="img"
                   aria-label={"Музыкальная карта. Выбран регион " + title}
                 >
-                  {shapes.map((d, i) => (
+                  <defs>
+                    <pattern id="map-claims-hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                      <line x1="0" x2="0" y1="0" y2="10" stroke="white" strokeWidth="4" />
+                    </pattern>
+                  </defs>
+                  {regions.map(([name, , color], i) => (
                     <path
                       key={i}
-                      d={d}
-                      fill={regions[i][2]}
+                      d={paths.get("zone-" + i)}
+                      fill={color}
                       fillRule="evenodd"
                       className={region === i ? "lit" : ""}
                       {...target(i)}
                     >
-                      <title>{regions[i][0]}</title>
+                      <title>{name}</title>
                     </path>
                   ))}
+                  <path
+                    className="mapClaims"
+                    d={paths.get("claimed-territories")}
+                    fill="url(#map-claims-hatch)"
+                    fillRule="evenodd"
+                    aria-hidden="true"
+                  />
                   {pin && (
                     <g className="glow7" transform={"translate(" + pin.join(" ") + ")"}>
                       <circle r="31" />
@@ -371,6 +352,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
                 </svg>
                 <span className="tag7">{final ? "Финальная версия" : "Исходная версия"} · Демо</span>
               </div>
+              <p className="mapLegend">Штриховка — территории Украины, на которые претендует Россия.</p>
               <div className="deck7">
                 <button
                   className="disc7"

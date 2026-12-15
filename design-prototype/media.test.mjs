@@ -7,6 +7,41 @@ import { join } from "node:path";
 import { radioStream, comdi } from "./media-config.mjs";
 import { defaults } from "./editor/shared.mjs";
 import { days, forecastStations, predictions, questions, quizResults } from "./content.js";
+import { cityPoint, regionOf } from "./map-geography.mjs";
+
+test("Метки городов попадают в контуры восьми зон музыкальной карты", () => {
+  const svg = readFileSync(new URL("./assets/img/map/russia.svg", import.meta.url), "utf8");
+  const ringsByZone = new Map(
+    Array.from(svg.matchAll(/<path id="zone-(\d+)" d="([^"]+)"/g), ([, id, path]) => [
+      Number(id),
+      Array.from(path.matchAll(/M([^Z]+)Z/g), ([, ring]) =>
+        ring.split(" ").map((pair) => pair.split(",").map(Number)),
+      ),
+    ]),
+  );
+  assert.equal(ringsByZone.size, 8);
+  assert.match(svg, /<path id="claimed-territories" d="M/);
+  const cities = JSON.parse(readFileSync(new URL(import.meta.resolve("russia-cities-data/russia-cities.json")), "utf8"));
+  const cityLabel = (label) => label.replaceAll("ё", "е").replaceAll("Ё", "Е");
+  for (const { name, region, coords } of cities) {
+    const city = [cityLabel(name), cityLabel(region.fullname), cityLabel(region.district), coords.lat, coords.lon];
+    const [x, y] = cityPoint(city);
+    const rings = ringsByZone.get(regionOf(city));
+    assert.ok(rings, city.slice(0, 3).join(", "));
+    let inside = false;
+    for (const ring of rings) {
+      let [previousX, previousY] = ring.at(-1);
+      for (const [nextX, nextY] of ring) {
+        if (
+          (previousY > y) !== (nextY > y) &&
+          x < previousX + (nextX - previousX) * (y - previousY) / (nextY - previousY)
+        ) inside = !inside;
+        [previousX, previousY] = [nextX, nextY];
+      }
+    }
+    assert.ok(inside, city.slice(0, 3).join(", "));
+  }
+});
 
 test("Тексты первого окошка набраны без буквы ё и висящих предлогов", () => {
   const copy = [
