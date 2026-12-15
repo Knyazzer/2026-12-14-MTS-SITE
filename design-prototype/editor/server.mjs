@@ -12,6 +12,7 @@ import { examples } from "./fixtures.mjs";
 import { topics } from "../content.js";
 import { storyTextError } from "../story-text.mjs";
 import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "./answer-draw.mjs";
+import { participantCodeMail, participantMailFonts } from "./participant-code-mail.mjs";
 const root = fileURLToPath(new URL(".", import.meta.url));
 const token = () => randomBytes(32).toString("hex");
 const digest = (s) => createHash("sha256").update(s).digest("hex");
@@ -220,6 +221,12 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
       if (!post && path === "/healthz") {
         get("SELECT id FROM settings WHERE id=1");
         return send({ ok: true });
+      }
+      if (!post && Object.hasOwn(participantMailFonts, path)) {
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+        res.setHeader("Cache-Control", "public, max-age=86400");
+        return send(readFileSync(join(root, participantMailFonts[path])), "font/woff2");
       }
       if (!post && Object.hasOwn(publicFiles, path)) {
         let [file, type] = publicFiles[path];
@@ -742,8 +749,7 @@ if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     editorPassword: process.env.MTS_EDITOR_PASSWORD,
     sendParticipantCode: transport
       ? (to, code) => transport.sendMail({
-          from, to: { address: to, name: "" }, subject: "Код входа в «Новогоднюю распаковку»",
-          text: `Код входа: ${code}. Код действителен 10 минут.`,
+          from, to: { address: to, name: "" }, ...participantCodeMail(code, publicOrigin),
         })
       : undefined,
   }).listen(port, publicOrigin ? "0.0.0.0" : "127.0.0.1", () =>
