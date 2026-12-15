@@ -1067,16 +1067,13 @@ function Chat({ large = false }) {
 }
 
 function Modal({ id }) {
-  const { s, leave, notice, go, home, stop, playing, after, live, requestClose, available } = useDemo(),
+  const { s, leave, notice, go, home, stop, playing, after, requestClose, available } = useDemo(),
     d = ref(),
     [confirm, ask] = state(false),
     [closing, hide] = state(false);
   const isDoor = typeof id === "number",
-    [tag, title, description] = isDoor ? days[id] : labels[id],
-    sub =
-      id === 7 && (after || live || s.done.includes(7))
-        ? "Послушай, как звучит праздник в восьми регионах МТС"
-        : description,
+    [tag, label, sub] = isDoor ? days[id] : labels[id],
+    title = id === 7 ? "Новогодняя карта" : label,
     gate = id === "login",
     air = id === "air";
   useLayoutEffect(() => {
