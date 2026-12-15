@@ -2125,19 +2125,20 @@ function Forecast() {
       {busy ? (
         <Loader text="Ловим волну…" />
       ) : !category || !prediction ? (
-        <Line title="Категория">
-          <select
-            ref={viewFocus}
-            className="activitySelect"
-            defaultValue=""
-            onChange={(e) => choose(Number(e.target.value))}
-          >
-            <option value="" disabled>Выбери категорию</option>
-            {forecastCategories.map(({ name }, i) => (
-              <option value={i} key={name} disabled={after && !s.forecasts[i]}>{name}</option>
-            ))}
-          </select>
-        </Line>
+        <div className="forecastPresets" role="group" aria-label="Категории предсказаний">
+          {forecastCategories.map(({ name, frequency }, i) => (
+            <button
+              type="button"
+              key={name}
+              ref={i === needle ? viewFocus : undefined}
+              disabled={after && !s.forecasts[i]}
+              onClick={() => choose(i)}
+            >
+              <span>{name}</span>
+              <small>{frequency} FM</small>
+            </button>
+          ))}
+        </div>
       ) : (
         <>
           <div className="reading">
