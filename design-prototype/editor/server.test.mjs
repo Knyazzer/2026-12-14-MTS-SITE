@@ -165,7 +165,21 @@ test("Подтвержденные ответы и неизменяемый пр
   }
   const admin = (route, data, status) => send("admin", "/admin/api/" + route, data, status);
   await admin("login", { password });
-  const rows = (await admin("state")).rows.filter((row) => row.verified);
+  const song = { kind: "tracks", text: "Зимняя песня", region: "Юг", city: "Подмена", cityId: 1 };
+  await send("anna", "/local/entry", song, 422);
+  await send("guest", "/local/state", {});
+  await send("guest", "/local/profile-city", { city: 0 }, 401);
+  assert.equal((await send("anna", "/local/profile-city", { city: 0 })).member.cityName, "Москва");
+  assert.equal((await send("anna", "/local/state", {})).member.cityName, "Москва");
+  const moscowTrack = await send("anna", "/local/entry", song);
+  assert.equal((await send("ivan@mts.ru", "/local/profile-city", { city: 1 })).member.cityName, "Санкт-Петербург");
+  const northwestTrack = await send("ivan@mts.ru", "/local/entry", song);
+  const allRows = (await admin("state")).rows.filter((row) => !row.sample);
+  assert.deepEqual(topTracks(allRows, "Москва и МО").find((track) => track.title === song.text).ids, [moscowTrack.id]);
+  assert.deepEqual(topTracks(allRows, "Северо-Запад").find((track) => track.title === song.text).ids, [northwestTrack.id]);
+  assert.ok(!topTracks(allRows, "Юг").some((track) => track.title === song.text));
+  assert.equal(allRows.find((row) => row.id === moscowTrack.id).city, "Москва");
+  const rows = allRows.filter((row) => row.verified);
   assert.equal(rows.length, 3);
   const candidates = eligibleAnswers(rows, 8, "елка");
   assert.deepEqual(candidates.map(({ first, last, email }) => [first, last, email]), [

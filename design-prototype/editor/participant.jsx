@@ -28,6 +28,9 @@ export async function verifyAccountCode(code) {
 export function logoutAccount() {
   return local("account-logout", {});
 }
+export async function saveAccountCity(city) {
+  return (await local("profile-city", { city })).member;
+}
 export function event(name, value = "") {
   if (linked) local("event", { name, value: String(value), email: currentProfile }).catch(() => {});
 }
@@ -46,7 +49,8 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
       mode(data.phase);
       last.current = data.phase;
     }
-    if (accountLogin && (data.member?.email !== (user?.verified ? user.email : undefined))) {
+    if (accountLogin && (data.member?.email !== (user?.verified ? user.email : undefined) ||
+      data.member?.city !== (user?.verified ? user.city : undefined))) {
       syncMember(data.member);
       setMemberReady(true);
       return;
@@ -134,7 +138,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
       window.removeEventListener("focus", poll);
       generation.current++;
     };
-  }, [user?.email, user?.verified]);
+  }, [user?.email, user?.verified, user?.city]);
   async function submit(kind, data) {
     if (!linked) return {};
     const request = {

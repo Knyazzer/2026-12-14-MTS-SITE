@@ -1366,8 +1366,20 @@ dialog::-webkit-scrollbar {
 .line input[readonly] {
   color: var(--text-secondary);
 }
-.songFields {
-  align-items: start;
+.songLocation {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  background: var(--winter);
+}
+.songLocation dt {
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+.songLocation dd {
+  margin: 4px 0 0;
+  font-weight: 500;
 }
 .songList {
   margin: 0;
@@ -1416,11 +1428,6 @@ dialog::-webkit-scrollbar {
 }
 .line .activitySelect {
   font-size: 17px;
-}
-@media (max-width: 520px) {
-  .songFields {
-    display: grid;
-  }
 }
 @media (forced-colors: none) {
   .line .activitySelect {

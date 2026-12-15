@@ -637,7 +637,8 @@ function Leaders({ rows, region, chooseRegion, drill, country = false }) {
         </button>
       </div>
       <p className="hint">
-        {rows.some((x) => x.sample) && <b>Включены примеры. </b>}Один запрос на трек от участника.
+        {rows.some((x) => x.sample) && <b>Включены примеры. </b>}Регион определяется по городу из профиля.
+        Один запрос на трек от участника.
         Отклоненные заявки исключены. {drill ? "Нажмите на трек, чтобы увидеть заявки." : ""}
       </p>
       <div className={"chartsGrid " + (region ? "single" : "")}>

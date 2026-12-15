@@ -58,10 +58,11 @@ import {
 import { sound, stopSound, save, share, picture } from "./media";
 import { mix, source } from "./jingle";
 import {
-  accountLogin, allowedEmail, linked, logoutAccount, publicPreview, RequestForm, sendAccountCode,
+  accountLogin, allowedEmail, linked, logoutAccount, publicPreview, RequestForm, saveAccountCity, sendAccountCode,
   usePortal, verifyAccountCode, event as trackEvent,
 } from "./editor/participant";
-import { AudioMap, TraditionForm, MapEditor, regions as zones } from "./audioMap";
+import { regions as trackRegions } from "./editor/shared.mjs";
+import { AudioMap, TraditionForm, MapEditor } from "./audioMap";
 import { regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
 import { storyMaxLength, storyMinLength, storyTextError } from "./story-text.mjs";
@@ -1871,8 +1872,24 @@ function Login() {
   );
 }
 function Profile() {
-  const { s, go, visit } = useDemo(),
-    { first, last, company, city, email } = s.user;
+  const { s, go, visit, identify } = useDemo(),
+    { first, last, company, city, email } = s.user,
+    [editCity, setEditCity] = state(false),
+    [nextCity, setNextCity] = state(city),
+    [savingCity, setSavingCity] = state(false),
+    [cityError, setCityError] = state("");
+  async function saveCity() {
+    setSavingCity(true);
+    setCityError("");
+    try {
+      identify(accountLogin ? await saveAccountCity(nextCity) : { ...s.user, city: nextCity });
+      setEditCity(false);
+    } catch (e) {
+      setCityError(e.message);
+    } finally {
+      setSavingCity(false);
+    }
+  }
   return (
     <div className="stack">
       <div className="box">
@@ -1884,6 +1901,32 @@ function Profile() {
         </p>
         <p>{email}</p>
       </div>
+      {editCity ? (
+        <div className="stack">
+          <Suggest
+            label="Твой город"
+            items={CITIES}
+            initial={CITIES[city]?.[0]}
+            placeholder="Начни вводить название города"
+            choose={setNextCity}
+          />
+          <ErrorText text={cityError} />
+          <div className="row">
+            <Btn onClick={saveCity} disabled={savingCity || !CITIES[nextCity]}>Сохранить город</Btn>
+            <Btn soft onClick={() => setEditCity(false)} disabled={savingCity}>Отмена</Btn>
+          </div>
+        </div>
+      ) : (
+        <div>
+          <Btn soft onClick={() => {
+            setNextCity(city);
+            setCityError("");
+            setEditCity(true);
+          }}>
+            {CITIES[city] ? "Изменить город" : "Указать город"}
+          </Btn>
+        </div>
+      )}
       <Btn onClick={() => go("gallery")}>
         <Picture />
         Мои открытки · {s.cards.length}
@@ -2064,22 +2107,24 @@ function SongList({ songs }) {
   );
 }
 function Songs() {
-  const { portal, s, complete, after } = useDemo(),
+  const { portal, s, complete, after, go } = useDemo(),
     [text, type] = state(""),
     [err, error] = state(""),
     [fieldError, setFieldError] = state(""),
-    [ok, show] = state(false),
-    [region, pick] = state(zones[regionOf(CITIES[s.user.city]) ?? 7][0]);
+    [ok, show] = state(false);
+  const city = CITIES[s.user.city];
+  const region = trackRegions[regionOf(city)];
   const trackLimit = 100;
   async function submit(e) {
     e.preventDefault();
     error("");
-    if (text.trim().length < 2) return setFieldError("Напиши исполнителя и название");
+    if (!region) return;
+    if (text.trim().length < 2) return setFieldError("Напиши название песни");
     if (s.songs.some((x) => norm(x.text) === norm(text))) return setFieldError("Ты уже предложил эту песню");
     setFieldError("");
     if (linked) {
       try {
-        await portal.submit("tracks", { text, region });
+        await portal.submit("tracks", { text, cityId: s.user.city });
       } catch (e) {
         return error(e.message);
       }
@@ -2100,48 +2145,54 @@ function Songs() {
     );
   return (
     <div className="stack">
-      {!after && s.songs.length < 3 ? (
+      <dl className="box songLocation">
+        <div>
+          <dt>Твой город</dt>
+          <dd>{city?.[0] || "Не указан"}</dd>
+        </div>
+        <div>
+          <dt>Твой регион</dt>
+          <dd>{region || "Не определен"}</dd>
+        </div>
+      </dl>
+      {after || s.songs.length >= 3 ? (
+        <div className="box">{after ? "Прием завершен" : "Ты отправил три песни"}</div>
+      ) : region ? (
         <form className="stack" onSubmit={submit}>
-          <p className="muted">Выбери регион и напиши песню, которую хочешь услышать в новогоднем эфире</p>
-          <div className="row songFields">
-            <Line title="Регион">
-              <select className="activitySelect" value={region} onChange={(e) => pick(e.target.value)}>
-                {zones.map(([name]) => (
-                  <option key={name}>{name}</option>
-                ))}
-              </select>
+          <p className="muted">Напиши название песни, которую хочешь услышать в&nbsp;новогоднем эфире</p>
+          <div className="songTitleField">
+            <Line
+              title={
+                <>
+                  Название песни
+                  <small aria-hidden="true">{text.length} / {trackLimit}</small>
+                </>
+              }
+            >
+              <input
+                aria-invalid={Boolean(fieldError)}
+                aria-describedby={fieldError ? "song-title-error" : undefined}
+                data-dirty={!!text}
+                value={text}
+                onChange={(e) => {
+                  type(e.target.value);
+                  setFieldError("");
+                  error("");
+                }}
+                maxLength={trackLimit}
+                placeholder="Например, Let It Snow"
+              />
             </Line>
-            <div className="songTitleField">
-              <Line
-                title={
-                  <>
-                    Исполнитель и название
-                    <small aria-hidden="true">{text.length} / {trackLimit}</small>
-                  </>
-                }
-              >
-                <input
-                  aria-invalid={Boolean(fieldError)}
-                  aria-describedby={fieldError ? "song-title-error" : undefined}
-                  data-dirty={!!text}
-                  value={text}
-                  onChange={(e) => {
-                    type(e.target.value);
-                    setFieldError("");
-                    error("");
-                  }}
-                  maxLength={trackLimit}
-                  placeholder="Например, Let It Snow"
-                />
-              </Line>
-              <ErrorText id="song-title-error" text={fieldError} />
-            </div>
+            <ErrorText id="song-title-error" text={fieldError} />
           </div>
           <ErrorText text={err} />
           <Btn type="submit">Предложить песню</Btn>
         </form>
       ) : (
-        <div className="box">{after ? "Прием завершен" : "Ты отправил три песни"}</div>
+        <>
+          <p className="muted">Чтобы предложить песню, укажи город в&nbsp;профиле</p>
+          <Btn soft onClick={() => go("profile")}>Открыть профиль</Btn>
+        </>
       )}
       <SongList songs={s.songs} />
     </div>

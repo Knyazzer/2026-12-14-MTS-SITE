@@ -10,6 +10,7 @@ import cityDirectory from "russia-cities-data/russia-cities.json" with { type: "
 import { regions, queues, defaults, keyFor, onAir, phaseAt } from "./shared.mjs";
 import { examples } from "./fixtures.mjs";
 import { topics } from "../content.js";
+import { regionOf } from "../map-geography.mjs";
 import { storyTextError } from "../story-text.mjs";
 import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "./answer-draw.mjs";
 import { participantCodeMail, participantMailFonts } from "./participant-code-mail.mjs";
@@ -17,6 +18,7 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 const token = () => randomBytes(32).toString("hex");
 const digest = (s) => createHash("sha256").update(s).digest("hex");
 const profileCities = cityDirectory.toSorted((a, b) => b.population - a.population);
+const cityName = (city) => city.name.replaceAll("ё", "е").replaceAll("Ё", "Е");
 const derive = (secret, salt) =>
   scryptSync(secret, salt, 64, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 });
 function check(ok, message = "Проверьте заполненные поля", code = 422) {
@@ -134,6 +136,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
  CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS participant_codes(visitor TEXT PRIMARY KEY, code TEXT NOT NULL, profile TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS participant_sessions(hash TEXT PRIMARY KEY, profile TEXT NOT NULL, expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS participant_cities(email TEXT PRIMARY KEY, city INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS answer_rounds(round INTEGER PRIMARY KEY, correct TEXT NOT NULL, draw TEXT);
  CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,kind TEXT,author TEXT,status TEXT,data TEXT,rev INTEGER DEFAULT 0,file BLOB,mime TEXT);
  CREATE INDEX IF NOT EXISTS owner ON entries(author,kind);
@@ -145,6 +148,10 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
   const run = (q, ...a) => db.prepare(q).run(...a),
     get = (q, ...a) => db.prepare(q).get(...a),
     all = (q, ...a) => db.prepare(q).all(...a);
+  function withProfileCity(member) {
+    const saved = get("SELECT city FROM participant_cities WHERE email=?", member.email);
+    return saved ? { ...member, city: saved.city, cityName: cityName(profileCities[saved.city]) } : member;
+  }
   const insert = ({ kind, author, status, file = null, mime = null, ...data }) =>
     Number(
       run(
@@ -278,7 +285,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
           return list(config.domains).includes(email.split("@")[1]) || list(config.allowed).includes(email);
         }
         const savedMember = account ? JSON.parse(account.profile) : null;
-        const member = savedMember && allowedParticipantEmail(savedMember.email) ? savedMember : null;
+        const member = savedMember && allowedParticipantEmail(savedMember.email) ? withProfileCity(savedMember) : null;
         const profile = member?.email ?? string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
         const author = member ? digest("participant/" + profile) : digest("visitor/" + id + "/" + profile);
         const storyReader = publicOrigin ? digest("story-reader/" + id) : author;
@@ -341,7 +348,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
           run("DELETE FROM participant_sessions WHERE expires<=? OR hash=?", Date.now(), memberHash);
           run("INSERT INTO participant_sessions VALUES(?,?,?)", digest(secret), attempt.profile, Date.now() + seconds * 1000);
           setCookie("radioMember", secret, "/local", seconds);
-          return send({ member });
+          return send({ member: withProfileCity(member) });
         }
         if (post && path === "/local/account-logout") {
           run("DELETE FROM participant_sessions WHERE hash=?", memberHash);
@@ -403,6 +410,14 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
           return send({ config: visible, phase: phaseAt(config), chat, blocked, mine, stories, member });
         }
         check(post && id === visitor, "Обновите страницу участника", 403);
+        if (path === "/local/profile-city") {
+          check(member, "Войдите с подтвержденной почтой", 401);
+          check(Number.isSafeInteger(b.city) && profileCities[b.city], "Выберите город из списка");
+          rate("profile-city", 30, 60000);
+          run("INSERT INTO participant_cities(email,city) VALUES(?,?) ON CONFLICT(email) DO UPDATE SET city=excluded.city",
+            member.email, b.city);
+          return send({ member: withProfileCity(member) });
+        }
         if (sendParticipantCode) check(member, "Войдите с подтвержденной почтой", 401);
         check(!blocked, "Редактор ограничил доступ к отправке", 403);
         if (path === "/local/story-like") {
@@ -500,10 +515,18 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
           check(b.edit || mine.length < 3, "Уже отправлено три истории");
         }
         if (kind === "tracks") {
-          check(regions.includes(b.region) && keyFor(row.text).length >= 2 && row.text.length <= 100);
+          const city = member
+            ? Number.isSafeInteger(member.city) && profileCities[member.city]
+            : Number.isSafeInteger(b.cityId)
+              ? profileCities[b.cityId]
+              : profileCities.find((candidate) => cityName(candidate) === row.city);
+          const region = city && regions[regionOf([cityName(city), city.region?.fullname, city.region?.district])];
+          check(region, "Укажите в профиле город, для которого определен регион");
+          check(keyFor(row.text).length >= 2 && row.text.length <= 100);
           check(mine.length < 3, "Уже отправлено три трека");
           check(!mine.some((x) => keyFor(x.text) === keyFor(row.text)), "Этот трек уже предложен");
-          row.region = b.region;
+          row.city = cityName(city);
+          row.region = region;
         }
         if (kind === "cards") check(mine.length < 5, "Исчерпан лимит открыток");
         if (kind === "answers") {
