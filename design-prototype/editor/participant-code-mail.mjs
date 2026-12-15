@@ -6,7 +6,7 @@ const wide = "/mail/fonts/mts-wide-medium.woff2";
 const compact = "/mail/fonts/mts-compact-regular.woff2";
 export const participantMailFonts = {
   [wide]: "../assets/fonts/MTSWide-Medium.woff2",
-  [compact]: "public/fonts/MTSCompact-Regular.woff2",
+  [compact]: "../assets/fonts/MTSCompact-Regular.woff2",
 };
 
 export function participantCodeMail(code, publicOrigin) {

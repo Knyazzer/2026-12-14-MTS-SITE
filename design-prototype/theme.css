@@ -23,6 +23,16 @@
   src: url(asset:fonts/MTSText-Medium.woff2);
   font-weight: 500 900;
 }
+@font-face {
+  font-family: "MTS Compact";
+  src: url(asset:fonts/MTSCompact-Regular.woff2);
+  font-weight: 400;
+}
+@font-face {
+  font-family: "MTS Compact";
+  src: url(asset:fonts/MTSCompact-Medium.woff2);
+  font-weight: 500;
+}
 :root {
   --ink: #1d2023;
   --mut: #5d5f86;

@@ -56,7 +56,8 @@ async function build() {
       const font = await subsetFont(bytes, alphabet, {
         targetFormat: "woff2", noHinting: true, keepFeatures: [],
       });
-      urls[key] = asset("woff2", font, mime, true);
+      // Compact is loaded on demand when exporting a quiz postcard.
+      urls[key] = asset("woff2", font, mime, !key.startsWith("fonts/MTSCompact-"));
     } else {
       urls[key] = asset(path.extname(key).slice(1), bytes, mime,
         key === "img/kv/mts-logo.webp" || key === "img/ui/select-chevron.svg");

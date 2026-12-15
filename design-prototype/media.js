@@ -60,14 +60,24 @@ async function image(src) {
   return im;
 }
 async function quizPostcard(result) {
+  const campaign = "НОВОГОДНЯЯ РАСПАКОВКА";
+  const eyebrow = "Твой новогодний персонаж";
+  const campaignFont = "500 36px Wide";
+  const titleFont = "500 48px Wide";
+  const bodyFont = '400 28px "MTS Compact"';
+  const labelFont = '500 28px "MTS Compact"';
+  const bodyLineHeight = 40;
   const [portrait, logo] = await Promise.all([
     image(ART[result.image]),
     image(ART["img/kv/mts-logo.webp"]),
-    document.fonts.load('400 28px Text', result.description),
-    document.fonts.load('400 48px Wide', result.name),
+    document.fonts.load(titleFont, `${campaign} ${result.name}`),
+    document.fonts.load(bodyFont, [eyebrow, result.description, result.superpower, result.wish].join(" ")),
+    document.fonts.load(labelFont, quizNoteTitles.join(" ")),
   ]);
+  const width = 1080;
+  const resolutionScale = 2;
   const canvas = document.createElement("canvas");
-  canvas.width = 1080;
+  canvas.width = width * resolutionScale;
   const g = canvas.getContext("2d");
   const ink = "#1d2023", secondary = "#626c77";
   const panelX = 48, panelY = 154, panelWidth = 984, padding = 36;
@@ -76,9 +86,6 @@ async function quizPostcard(result) {
   const portraitHeight = Math.round(portraitWidth * portrait.naturalHeight / portrait.naturalWidth);
   const textWidth = contentWidth - portraitWidth - padding;
   const textX = left + portraitWidth + padding;
-  const titleFont = "400 48px Wide";
-  const bodyFont = "400 28px Text";
-  const noteFont = "400 27px Text";
 
   function linesFor(text, width, font) {
     g.font = font;
@@ -112,25 +119,28 @@ async function quizPostcard(result) {
   const descriptionLines = linesFor(result.description, textWidth, bodyFont);
   const titleY = top + 44;
   const descriptionY = titleY + titleLines.length * 52 + 20;
-  const imageRowHeight = Math.max(portraitHeight, descriptionY - top + descriptionLines.length * 39);
+  const imageRowHeight = Math.max(portraitHeight, descriptionY - top + descriptionLines.length * bodyLineHeight);
   const noteGap = 20, notePadding = 24;
   const noteWidth = (contentWidth - noteGap) / 2;
   const noteLines = [result.superpower, result.wish].map((text) =>
-    linesFor(text, noteWidth - 2 * notePadding, noteFont),
+    linesFor(text, noteWidth - 2 * notePadding, bodyFont),
   );
-  const noteHeight = 2 * notePadding + 40 + Math.max(...noteLines.map((lines) => lines.length)) * 37;
+  const noteHeight = 2 * notePadding + bodyLineHeight + Math.max(...noteLines.map((lines) => lines.length)) * bodyLineHeight;
   const notesY = top + imageRowHeight + 28;
   const panelBottom = notesY + noteHeight + padding;
-  canvas.height = panelBottom + 48;
+  const height = panelBottom + 48;
+  canvas.height = height * resolutionScale;
+  g.scale(resolutionScale, resolutionScale);
+  g.imageSmoothingQuality = "high";
 
-  const background = g.createLinearGradient(0, 0, canvas.width, canvas.height);
+  const background = g.createLinearGradient(0, 0, width, height);
   background.addColorStop(0, "#e7dcfa");
   background.addColorStop(1, "#dce7fa");
   g.fillStyle = background;
-  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.fillRect(0, 0, width, height);
   g.textBaseline = "top";
-  drawLines(["НОВОГОДНЯЯ РАСПАКОВКА"], left, 65, 38, "400 32px Wide");
-  g.drawImage(logo, canvas.width - 128, 40, 80, 80);
+  drawLines([campaign], left, 65, 36, campaignFont);
+  g.drawImage(logo, width - 128, 40, 80, 80);
 
   roundedBox(panelX, panelY, panelWidth, panelBottom - panelY, 40);
   g.fillStyle = "#fff";
@@ -140,9 +150,9 @@ async function quizPostcard(result) {
   g.clip();
   g.drawImage(portrait, left, top, portraitWidth, portraitHeight);
   g.restore();
-  drawLines(["Твой новогодний персонаж"], textX, top, 32, "400 24px Text", secondary);
+  drawLines([eyebrow], textX, top, bodyLineHeight, bodyFont, secondary);
   drawLines(titleLines, textX, titleY, 52, titleFont);
-  drawLines(descriptionLines, textX, descriptionY, 39, bodyFont);
+  drawLines(descriptionLines, textX, descriptionY, bodyLineHeight, bodyFont);
 
   noteLines.forEach((lines, index) => {
     const x = left + index * (noteWidth + noteGap);
@@ -150,8 +160,8 @@ async function quizPostcard(result) {
     g.strokeStyle = "#ff0032";
     g.lineWidth = 2;
     g.stroke();
-    drawLines([quizNoteTitles[index]], x + notePadding, notesY + notePadding, 32, "400 24px Text");
-    drawLines(lines, x + notePadding, notesY + notePadding + 40, 37, noteFont);
+    drawLines([quizNoteTitles[index]], x + notePadding, notesY + notePadding, bodyLineHeight, labelFont);
+    drawLines(lines, x + notePadding, notesY + notePadding + bodyLineHeight, bodyLineHeight, bodyFont);
   });
   return canvas.toDataURL("image/png");
 }
