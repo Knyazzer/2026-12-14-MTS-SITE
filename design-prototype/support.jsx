@@ -1,6 +1,6 @@
 // Loaded by the existing dialog only after the visitor opens technical support.
 const statuses = { NEW: "Ожидает ответа", IN_PROGRESS: "В работе", CLOSED: "Закрыто" };
-const topics = ["Не приходит код", "Не работает эфир", "Ошибка задания", "Проблема с профилем", "Другое"];
+const topics = ["Общий вопрос", "Технический вопрос"];
 const failure = "Не удалось связаться с поддержкой. Попробуй ещё раз.";
 const label = t => (t.ticketId || "№ " + t.id) + " · " + t.subject;
 
@@ -145,11 +145,10 @@ export function createSupport({ h, state, ref, effect, Line, Btn, ErrorText }) {
     function create(e) {
       e.preventDefault();
       const form = new FormData(e.currentTarget);
-      const text = form.get("body").trim();
-      const topic = form.get("topic");
-      if (!text) return fail("Опиши, что случилось.");
-      const subject = topic === "Другое" ? "Общий вопрос" : "Технический вопрос";
-      const body = topic === "Другое" ? text : topic + "\n\n" + text;
+      const body = form.get("body").trim();
+      const subject = form.get("topic");
+      if (!body) return fail("Опиши, что случилось.");
+      if (!topics.includes(subject)) return fail("Выбери тему обращения.");
       const name = form.get("name")?.trim(), email = form.get("email")?.trim();
       const fingerprint = JSON.stringify([subject, body, name, email]);
       if (ticketDraft.current?.fingerprint !== fingerprint) ticketDraft.current = { fingerprint, id: crypto.randomUUID() };
@@ -192,8 +191,8 @@ export function createSupport({ h, state, ref, effect, Line, Btn, ErrorText }) {
         cursor(page.hasMore ? page.nextCursor : null);
       })}>Показать ещё</button>}
       {view === "new" && <form className="stack" onSubmit={create}>
-        {guest && <Line title="Имя"><input name="name" autoComplete="name" required maxLength={120} defaultValue={visitor?.name} /></Line>}
-        {guest && <Line title="Рабочая почта"><input name="email" type="email" required autoComplete="email" maxLength={254} /></Line>}
+        {guest && <Line title="Имя"><input name="name" autoComplete="name" required maxLength={120} placeholder="Введи имя" /></Line>}
+        {guest && <Line title="Рабочая почта"><input name="email" type="email" required autoComplete="email" maxLength={254} placeholder="Введи рабочую почту" /></Line>}
         <Line title="Тема"><select name="topic">{topics.map(topic => <option key={topic}>{topic}</option>)}</select></Line>
         <Line title="Что случилось?"><textarea name="body" required maxLength={1000} placeholder="Опиши проблему"
           onChange={e => { e.target.dataset.dirty = String(!!e.target.value); }} /></Line>
