@@ -2111,26 +2111,30 @@ function Songs() {
     [text, type] = state(""),
     [err, error] = state(""),
     [fieldError, setFieldError] = state(""),
-    [ok, show] = state(false);
+    [ok, show] = state(false),
+    [sending, setSending] = state(false);
   const city = CITIES[s.user.city];
   const region = trackRegions[regionOf(city)];
   const trackLimit = 100;
+  const canSuggest = s.songs.length < 3;
   async function submit(e) {
     e.preventDefault();
+    if (sending || after || !canSuggest || !region) return;
     error("");
-    if (!region) return;
     if (text.trim().length < 2) return setFieldError("Напиши название песни");
     if (s.songs.some((x) => norm(x.text) === norm(text))) return setFieldError("Ты уже предложил эту песню");
     setFieldError("");
-    if (linked) {
-      try {
-        await portal.submit("tracks", { text, cityId: s.user.city });
-      } catch (e) {
-        return error(e.message);
-      }
-    } else complete(2, { songs: [{ region, text: text.trim() }, ...s.songs] });
-    type("");
-    show(true);
+    setSending(true);
+    try {
+      if (linked) await portal.submit("tracks", { text, cityId: s.user.city });
+      else complete(2, { songs: [{ region, text: text.trim() }, ...s.songs] });
+      type("");
+      show(true);
+    } catch (e) {
+      error(e.message);
+    } finally {
+      setSending(false);
+    }
   }
   if (ok)
     return (
@@ -2139,7 +2143,7 @@ function Songs() {
         text="Спасибо, что создаешь музыкальное настроение праздника. Подключайся 23 декабря — возможно, прозвучит именно твоя песня."
       >
         <Btn soft onClick={() => show(false)}>
-          {s.songs.length < 3 ? "Предложить еще" : "Твои песни"}
+          {canSuggest ? "Предложить еще" : "Твои песни"}
         </Btn>
       </Success>
     );
@@ -2155,7 +2159,8 @@ function Songs() {
           <dd>{region || "Не определен"}</dd>
         </div>
       </dl>
-      {after || s.songs.length >= 3 ? (
+      <p className="muted">Можно предложить до трех треков</p>
+      {after || !canSuggest ? (
         <div className="box">{after ? "Прием завершен" : "Ты отправил три песни"}</div>
       ) : region ? (
         <form className="stack" onSubmit={submit}>
@@ -2186,7 +2191,7 @@ function Songs() {
             <ErrorText id="song-title-error" text={fieldError} />
           </div>
           <ErrorText text={err} />
-          <Btn type="submit">Предложить песню</Btn>
+          <Btn type="submit" disabled={sending}>Предложить песню</Btn>
         </form>
       ) : (
         <>

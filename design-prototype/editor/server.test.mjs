@@ -179,6 +179,12 @@ test("Подтвержденные ответы и неизменяемый пр
   assert.deepEqual(topTracks(allRows, "Северо-Запад").find((track) => track.title === song.text).ids, [northwestTrack.id]);
   assert.ok(!topTracks(allRows, "Юг").some((track) => track.title === song.text));
   assert.equal(allRows.find((row) => row.id === moscowTrack.id).city, "Москва");
+  await send("anna", "/local/entry", { ...song, text: "Вторая композиция" });
+  await send("anna", "/local/profile-city", { city: 1 });
+  await send("anna", "/local/entry", { ...song, text: "Третья композиция" });
+  const limit = await send("anna", "/local/entry", { ...song, text: "Четвертая композиция" }, 422);
+  assert.equal(limit.error, "Уже отправлено три трека");
+  assert.equal((await send("anna", "/local/state", {})).mine.filter((row) => row.kind === "tracks").length, 3);
   const rows = allRows.filter((row) => row.verified);
   assert.equal(rows.length, 3);
   const candidates = eligibleAnswers(rows, 8, "елка");
