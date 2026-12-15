@@ -1813,14 +1813,10 @@ function Login() {
             <span>
               Даю{" "}
               <DocumentLink kind="consent" className="link">
-                согласие на обработку персональных данных
+                согласие на&nbsp;обработку персональных данных
               </DocumentLink>{" "}
-              и принимаю{" "}
-              <DocumentLink kind="rules" className="link">правила акции</DocumentLink>{" "}
-              и{" "}
-              <button type="button" className="link" onClick={() => go("policy")}>
-                политику конфиденциальности
-              </button>
+              и&nbsp;принимаю{" "}
+              <DocumentLink kind="rules" className="link">правила акции</DocumentLink>
             </span>
           </div>
           <ErrorText text={err} />

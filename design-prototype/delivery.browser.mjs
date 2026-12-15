@@ -84,6 +84,10 @@ for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 
       const field = page.locator('.loginForm input[type="email"]');
       await field.fill("test@example.invalid");
       assert.equal(await field.inputValue(), "test@example.invalid");
+      const terms = page.locator(".loginForm .terms");
+      assert.deepEqual(await terms.getByRole("button").allTextContents(), [
+        "согласие на\u00a0обработку персональных данных", "правила акции",
+      ]);
     } else {
       await page.getByRole("button", { name: "Подключить видеоэфир" }).click();
       await page.waitForFunction(() => window.blocked.includes("frame-src"));

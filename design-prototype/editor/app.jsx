@@ -1099,7 +1099,7 @@ function DocumentUpload({ kind, published, mutate, busy }) {
   return (
     <form className="documentUpload" onSubmit={publish}>
       <label>
-        {siteDocuments[kind]}
+        {kind === "consent" ? "Согласие на обработку персональных данных" : siteDocuments[kind]}
         <input
           type="file"
           accept=".pdf,application/pdf"
@@ -1150,6 +1150,13 @@ function Settings({ data, mutate, busy, toast }) {
   return (
     <div className="stack settings">
       <h1>Настройки</h1>
+      <section className="paper stack">
+        <h2>Документы акции</h2>
+        <p>Загрузите отдельный PDF для каждого документа. После публикации файлы открываются из формы входа и подвала сайта. Максимальный размер файла — 10 МБ.</p>
+        {["consent", "rules"].map((kind) => (
+          <DocumentUpload key={kind} kind={kind} published={data.documents?.[kind]} mutate={mutate} busy={busy} />
+        ))}
+      </section>
       <form onSubmit={submit} className="stack">
         <section className="paper stack">
           <h2>Даты</h2>
@@ -1235,13 +1242,6 @@ function Settings({ data, mutate, busy, toast }) {
           </button>
         </div>
       </form>
-      <section className="paper stack">
-        <h2>Документы акции</h2>
-        <p>Документы открываются из формы регистрации и футера. PDF до 10 МБ.</p>
-        {Object.keys(siteDocuments).map((kind) => (
-          <DocumentUpload key={kind} kind={kind} published={data.documents?.[kind]} mutate={mutate} busy={busy} />
-        ))}
-      </section>
       <section className="paper stack">
         <h2>Безопасность</h2>
         <form
