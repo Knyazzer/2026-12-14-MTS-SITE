@@ -137,7 +137,7 @@ for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 
       for (const { path } of transfers) assert.ok(allowed.has(path), path);
       const bytes = transfers.reduce((sum, item) => sum + item.bytes, 0);
       t.diagnostic(visit + " " + bytes + " bytes, " + Math.round(ready) + " ms to controls (loopback)");
-      assert.ok(bytes > 0 && bytes <= 250 * 1024);
+      assert.ok(bytes > 0 && bytes <= 360 * 1024);
       if (visit === "warm") assert.ok(transfers.every((item) => item.path === "/" || item.bytes === 0));
       if (visit === "cold" && process.env.MTS_TEST_SCREENSHOTS === "1") {
         await page.screenshot({ path: "../work/migration-vps/delivery-" + mode + "-" + width + ".png" });

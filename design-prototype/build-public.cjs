@@ -34,13 +34,13 @@ function asset(ext, bytes, type, initial) {
 // First paint uses the calendar faces and the same winter artwork as the player poster.
 // Keep all task media in their original formats, outside the initial resource list.
 const widths = {
-  "img/kv/ball-blue.webp": 80,
-  "img/kv/ball-frost.webp": 80,
-  "img/kv/mic.webp": 192,
-  "img/kv/snow.webp": 800,
-  "img/kv/frost.webp": 236,
+  "img/kv/ball-blue.webp": 120,
+  "img/kv/ball-frost.webp": 120,
+  "img/kv/mic.webp": 288,
+  "img/kv/snow.webp": 1200,
+  "img/kv/frost.webp": 354,
 };
-for (let n = 1; n <= 12; n++) widths["img/dv2/d" + n + ".webp"] = n === 7 ? 272 : 160;
+for (let n = 1; n <= 12; n++) widths["img/dv2/d" + n + ".webp"] = n === 7 ? 408 : 240;
 
 const chars = (start, count) => Array.from({ length: count }, (_, n) => String.fromCharCode(start + n)).join("");
 const alphabet = chars(32, 95) + chars(0x410, 64) + "Ёё «»№—–…·“”’₽";
@@ -50,7 +50,7 @@ async function build() {
   for (const [key, { bytes, mime }] of Object.entries(files)) {
     if (widths[key]) {
       const thumbnail = await sharp(bytes).resize({ width: widths[key], withoutEnlargement: true })
-        .avif({ quality: 41, effort: 6 }).toBuffer();
+        .avif({ quality: 62, effort: 6 }).toBuffer();
       urls[key] = asset("avif", thumbnail, "image/avif", true);
     } else if (mime === "font/woff2") {
       const font = await subsetFont(bytes, alphabet, {
@@ -91,7 +91,7 @@ ${file === "email.html" ? '<meta name="radio-accounts" content="email">' : ""}
   const shellBytes = Math.max(...shells.map((key) => manifest[key].gzip));
   const startup = Array.from(critical).reduce((sum, key) => sum + (manifest[key].gzip ?? manifest[key].size), shellBytes);
   console.log("Public HTML (gzip):", shellBytes, "bytes. Initial resources incl. HTML:", startup, "bytes.");
-  if (shellBytes > 50 * 1024 || startup > 250 * 1024) throw Error("Превышен бюджет загрузки сайта");
+  if (shellBytes > 50 * 1024 || startup > 360 * 1024) throw Error("Превышен бюджет загрузки сайта");
   fs.writeFileSync(path.join(output, "manifest.json"), JSON.stringify({ files: manifest, critical: [...critical] }));
 }
 

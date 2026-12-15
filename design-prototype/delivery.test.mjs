@@ -33,7 +33,7 @@ test("Публичная сборка содержит файлы по SHA-256 �
   const size = critical.reduce((sum, file) => sum + (files[file].gzip ?? files[file].size), 0);
   for (const shell of ["index.html", "email.html"]) {
     assert.ok(files[shell].gzip <= 50 * 1024);
-    assert.ok(files[shell].gzip + size <= 250 * 1024);
+    assert.ok(files[shell].gzip + size <= 360 * 1024);
     const html = read(shell).toString();
     assert.doesNotMatch(html, /base64,|<iframe|<audio|<video|radioVisitor|radioMember/);
     assert.equal(html.includes('name="radio-accounts" content="email"'), shell === "email.html");
