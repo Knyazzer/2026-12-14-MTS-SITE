@@ -2116,7 +2116,13 @@ function Songs() {
   const city = CITIES[s.user.city];
   const region = trackRegions[regionOf(city)];
   const trackLimit = 100;
-  const canSuggest = s.songs.length < 3;
+  const maxTracks = 3;
+  const canSuggest = s.songs.length < maxTracks;
+  const counter = (
+    <div className="box songCounter" role="status">
+      Предложено <strong>{s.songs.length} из {maxTracks}</strong> треков
+    </div>
+  );
   async function submit(e) {
     e.preventDefault();
     if (sending || after || !canSuggest || !region) return;
@@ -2142,6 +2148,7 @@ function Songs() {
         title="Твой трек в игре!"
         text="Спасибо, что создаешь музыкальное настроение праздника. Подключайся 23 декабря — возможно, прозвучит именно твоя песня."
       >
+        {counter}
         <Btn soft onClick={() => show(false)}>
           {canSuggest ? "Предложить еще" : "Твои песни"}
         </Btn>
@@ -2159,10 +2166,10 @@ function Songs() {
           <dd>{region || "Не определен"}</dd>
         </div>
       </dl>
-      <p className="muted">Можно предложить до трех треков</p>
-      {after || !canSuggest ? (
-        <div className="box">{after ? "Прием завершен" : "Ты отправил три песни"}</div>
-      ) : region ? (
+      {counter}
+      {after ? (
+        <div className="box">Прием завершен</div>
+      ) : canSuggest && (region ? (
         <form className="stack" onSubmit={submit}>
           <p className="muted">Напиши название песни, которую хочешь услышать в&nbsp;новогоднем эфире</p>
           <div className="songTitleField">
@@ -2198,7 +2205,7 @@ function Songs() {
           <p className="muted">Чтобы предложить песню, укажи город в&nbsp;профиле</p>
           <Btn soft onClick={() => go("profile")}>Открыть профиль</Btn>
         </>
-      )}
+      ))}
       <SongList songs={s.songs} />
     </div>
   );

@@ -1381,6 +1381,11 @@ dialog::-webkit-scrollbar {
   margin: 4px 0 0;
   font-weight: 500;
 }
+.songCounter {
+  background: var(--soft);
+  color: var(--ink);
+  text-align: left;
+}
 .songList {
   margin: 0;
   padding: 0;
