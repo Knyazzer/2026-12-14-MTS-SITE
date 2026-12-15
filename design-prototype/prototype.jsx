@@ -2594,7 +2594,7 @@ function Jingle() {
   return (
     <div className="stack">
       <p className="muted">
-        Выбери музыку, эффект и&nbsp;фразу для&nbsp;своей новогодней радиозаставки. Нажми на&nbsp;вариант, чтобы послушать.
+        Миксуй музыку, звуки и&nbsp;фразы, пока не&nbsp;найдешь идеальное сочетание
       </p>
       {jingle.map((group, k) => (
         <div key={k}>
