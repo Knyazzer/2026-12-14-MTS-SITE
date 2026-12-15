@@ -21,7 +21,6 @@ import {
   Image as Picture,
   MapPin,
   Tv,
-  AudioLines,
   ChevronRight,
   ChevronLeft,
   ChevronDown,
@@ -77,12 +76,13 @@ const range = (n) => Array.from({ length: n }, (_, i) => i + 1),
       minute: "2-digit",
       timeZone: "Europe/Moscow",
     });
-const icons = [null, null, null, null, null, AudioLines, Gift, MapPin, Mic, Mic, Mic, Mic, Tv];
+const icons = [null, null, null, null, null, null, Gift, MapPin, Mic, Mic, Mic, Mic, Tv];
 const doorSymbols = {
   1: "img/dv2/time.png",
   2: "img/dv2/music.png",
   3: "img/dv2/time-forecast.png",
   4: "img/dv2/megafon.png",
+  5: "img/dv2/music.png",
 };
 const doorBackColors = [
   "#b3b7f5", "#63a1fa", "#e31d20", "#3f65f2", "#d50712", "#cec9e3",
