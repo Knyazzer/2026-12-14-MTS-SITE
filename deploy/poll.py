@@ -1,3 +1,4 @@
+import argparse
 import json
 from pathlib import Path
 import re
@@ -6,6 +7,7 @@ from urllib.request import Request, urlopen
 
 REPO = "Megapolis-Media/2026-12-14-MTS-SITE"
 MARKER = Path("/srv/mts-site/.release")
+RUNTIME_MARKER = Path("/srv/mts-production/.release")
 OWNER_ID = 356184416
 
 
@@ -35,7 +37,13 @@ def has_owner_approval(revision):
     return False
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--runtime", action="store_true", help="Update the PostgreSQL deployment")
+    parser.add_argument("--verify-only", action="store_true", help="Check CI and approval without installing")
+    args = parser.parse_args(argv)
+    marker = RUNTIME_MARKER if args.runtime else MARKER
+    installer = "/usr/local/sbin/mts-deploy-runtime" if args.runtime else "/usr/local/sbin/mts-deploy"
     branch = subprocess.check_output(
         ["git", "ls-remote", "--exit-code", f"https://github.com/{REPO}.git", "refs/heads/master"],
         text=True, timeout=25,
@@ -43,10 +51,17 @@ def main():
     if len(branch) != 2 or branch[1] != "refs/heads/master" or not re.fullmatch(r"[0-9a-f]{40}", branch[0]):
         raise SystemExit("Unexpected master reference")
     revision = branch[0]
-    if MARKER.exists() and MARKER.read_text().strip() == revision:
+    if not args.verify_only and marker.exists() and marker.read_text().strip() == revision:
         return
-    if next(successful_runs("check.yml", revision), None) and has_owner_approval(revision):
-        subprocess.run(["/usr/local/sbin/mts-deploy", revision], check=True, timeout=960)
+    if args.runtime and not args.verify_only and not marker.is_file():
+        raise SystemExit("Install and verify the first runtime release manually")
+    approved = bool(next(successful_runs("check.yml", revision), None)) and has_owner_approval(revision)
+    if args.verify_only:
+        if not approved:
+            raise SystemExit("CI or owner approval pending")
+        print(f"Verified approved master {revision}")
+    elif approved:
+        subprocess.run([installer, revision], check=True, timeout=960)
 
 
 if __name__ == "__main__":
