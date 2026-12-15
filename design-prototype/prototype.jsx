@@ -1997,7 +1997,7 @@ function Quiz() {
     const result = quizResults[i];
     async function saveResult() {
       try {
-        save(await picture(1, { i }), "Персонаж.png");
+        save(await picture(1, { i }), `${result.name}.png`);
       } catch {
         notify("Не удалось сохранить открытку. Попробуй еще раз.");
       }
