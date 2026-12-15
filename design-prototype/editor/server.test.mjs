@@ -223,10 +223,12 @@ test("Подтвержденные ответы и неизменяемый пр
   ]) {
     await send(first === "Анна" ? "anna" : email, "/local/state", {});
     const who = first === "Анна" ? "anna" : email;
-    await send(who, "/local/account-code", { first, last, email, company: "МТС" });
+    const city = first === "Иван" ? 0 : undefined;
+    await send(who, "/local/account-code", { first, last, email, company: "МТС", city });
     await send(who, "/local/account-verify", { code: "000000" }, 401);
     const { member } = await send(who, "/local/account-verify", { code: codes.get(email) });
-    assert.equal(member.city, null);
+    assert.equal(member.city, city ?? null);
+    assert.equal((await send(who, "/local/state", {})).member.city, city ?? null);
     await send(who, "/local/entry", { ...entry, text: response });
     await send(who, "/local/entry", { ...entry, text: response }, 422);
   }

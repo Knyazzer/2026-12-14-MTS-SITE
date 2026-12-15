@@ -115,9 +115,9 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const codes = new Map();
   const worker = await startWorker({ ...deps, key, send: async (email, code) => codes.set(email, code) });
   cleanups.push(() => worker.close());
-  async function login(person, email) {
+  async function login(person, email, city) {
     await person.state();
-    const job = await person.send("/local/account-code", { email, first: "Тест", last: "Автор", company: "МТС" }, 202);
+    const job = await person.send("/local/account-code", { email, first: "Тест", last: "Автор", company: "МТС", city }, 202);
     await until(() => codes.has(email), "mock mail");
     await until(async () => (await person.send("/local/mail-status", { job: job.job })).status === "sent", "mail status");
     await guest.state();
@@ -129,8 +129,9 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
     await person.send("/local/account-verify", { code }, 401);
   }
   await login(a, "first@mts.ru");
-  await login(other, "second@mts.ru");
+  await login(other, "second@mts.ru", 0);
   assert.equal((await a.state()).member.city, 1);
+  assert.equal((await other.state()).member.cityName, "Москва");
   const cityKey = randomUUID();
   await a.send("/local/profile-city", { city: 0 }, 200, cityKey);
   await a.send("/local/profile-city", { city: 1 }, 409, cityKey);

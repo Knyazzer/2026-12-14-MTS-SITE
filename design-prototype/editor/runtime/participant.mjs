@@ -30,6 +30,11 @@ export async function participant(db, context) {
     const saved = await get("SELECT city FROM participant_cities WHERE email=?", member.email);
     return saved ? { ...member, city: saved.city, cityName: cityName(profileCities[saved.city]) } : member;
   }
+  async function saveProfileCity(email, city) {
+    await run("INSERT INTO participant_cities(email,city) VALUES(?,?) ON CONFLICT(email) DO UPDATE SET city=excluded.city",
+      email, city);
+    await db.emit?.("user:" + digest("participant/" + email), { type: "mine" });
+  }
   const savedMember = account ? JSON.parse(account.profile) : null;
   const member = savedMember && allowedParticipantEmail(savedMember.email) ? savedMember : null;
   const profile = member?.email ?? string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
@@ -107,6 +112,7 @@ export async function participant(db, context) {
       return send({ error: "Код не подошел" }, undefined, 401);
     const member = JSON.parse(attempt.profile);
     check(allowedParticipantEmail(member.email), "Адрес отсутствует в списке разрешенных", 403);
+    if (Number.isSafeInteger(member.city) && profileCities[member.city]) await saveProfileCity(member.email, member.city);
     await run("DELETE FROM participant_codes WHERE visitor=?", visitorHash);
     const secret = token();
     const seconds = 7 * 86400;
@@ -191,9 +197,7 @@ export async function participant(db, context) {
       if (previous) return previous;
     }
     await rate("profile-city/" + author, 30, 60000);
-    await run("INSERT INTO participant_cities(email,city) VALUES(?,?) ON CONFLICT(email) DO UPDATE SET city=excluded.city",
-      member.email, b.city);
-    await db.emit?.("user:" + author, { type: "mine" });
+    await saveProfileCity(member.email, b.city);
     return send({ member: await withProfileCity(member) });
   }
   if (sendParticipantCode) check(member, "Войдите с подтвержденной почтой", 401);

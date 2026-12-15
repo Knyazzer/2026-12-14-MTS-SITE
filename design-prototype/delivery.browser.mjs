@@ -84,6 +84,10 @@ for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 
       const field = page.locator('.loginForm input[type="email"]');
       await field.fill("test@example.invalid");
       assert.equal(await field.inputValue(), "test@example.invalid");
+      const city = page.getByRole("combobox", { name: "Город", exact: true });
+      await city.fill("Казань");
+      await page.getByRole("option", { name: /^Казань/ }).click();
+      assert.equal(await city.inputValue(), "Казань");
       const terms = page.locator(".loginForm .terms");
       assert.deepEqual(await terms.getByRole("button").allTextContents(), [
         "согласие на\u00a0обработку персональных данных", "правила акции",

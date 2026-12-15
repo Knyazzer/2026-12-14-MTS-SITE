@@ -1644,7 +1644,7 @@ const defaultCompanies = [
   "МТС Web Services",
   "Другая компания",
 ];
-let draft = accountLogin ? { first: "", last: "", email: "", company: "" } : { ...sample },
+let draft = accountLogin ? { first: "", last: "", email: "", company: "", city: -1 } : { ...sample },
   loginStep = null,
   loginRound = null;
 function Login() {
@@ -1701,7 +1701,7 @@ function Login() {
   async function requestCode() {
     lock(true);
     try {
-      if (accountLogin) setMail(await sendAccountCode({ first: data.first, last: data.last, email: data.email, company }));
+      if (accountLogin) setMail(await sendAccountCode({ first: data.first, last: data.last, email: data.email, company, city: data.city }));
       else if (linked) await allowedEmail(data.email);
       error("");
       loginStep = Date.now() + 60000;
@@ -1722,7 +1722,7 @@ function Login() {
         return error("Заполни имя, фамилию и почту");
       if (!data.company || (data.company === companies.at(-1) && !data.other?.trim()))
         return error("Укажи компанию");
-      if (!accountLogin && data.city < 0) return error("Выбери город из списка");
+      if (!CITIES[data.city]) return error("Выбери город из списка");
       if (!data.terms) return error("Подтверди согласие");
       return requestCode();
     }
@@ -1731,7 +1731,7 @@ function Login() {
       if (!accountLogin && code !== "123456") return error("Код не подошел. Введи 123456");
       identify(accountLogin ? await verifyAccountCode(code) : { ...data, company });
       loginStep = null;
-      if (accountLogin) draft = { first: "", last: "", email: "", company: "" };
+      if (accountLogin) draft = { first: "", last: "", email: "", company: "", city: -1 };
       if (loginRound) visit(loginRound);
       else home();
       loginRound = null;
@@ -1796,13 +1796,13 @@ function Login() {
               />
             </Line>
           )}
-          {!accountLogin && <Suggest
+          <Suggest
             label="Город"
             placeholder="Начни вводить название города"
             initial={CITIES[data.city]?.[0] || ""}
             items={CITIES}
             choose={(i) => update({ city: i })}
-          />}
+          />
           <div className="terms">
             <input
               type="checkbox"
