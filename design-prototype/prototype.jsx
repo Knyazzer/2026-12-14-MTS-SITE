@@ -718,7 +718,6 @@ function Calendar() {
   );
 }
 function Broadcast() {
-  const [activated, activate] = state(!publicPreview);
   const {
     radio,
     offline,
@@ -738,8 +737,8 @@ function Broadcast() {
     offline ||
     [5, 7, 12, "mapEditor"].includes(modal);
   return (
-    <div className={"cinema " + (interrupted || !activated ? "pre" : "")}>
-      {!interrupted && activated ? (
+    <div className={"cinema " + (interrupted ? "pre" : "")}>
+      {!interrupted ? (
         config.video ? (
           <iframe
             className="comdiPlayer"
@@ -762,11 +761,6 @@ function Broadcast() {
             распаковка
           </b>
           <img className="pLogo" src={kv("mts-logo")} alt="" />
-          {!interrupted && (
-            <button type="button" className="vplay" aria-label="Подключить видеоэфир" onClick={() => activate(true)}>
-              <Play aria-hidden="true" />
-            </button>
-          )}
           {offline ? (
             <button className="reconnect" onClick={() => down(false)}>
               <RefreshCw />
@@ -774,7 +768,7 @@ function Broadcast() {
             </button>
           ) : (
             radio.active && (
-              <button className="reconnect" onClick={() => { radio.stop(); activate(true); }}>
+              <button className="reconnect" onClick={radio.stop}>
                 <Tv />
                 Вернуться к видео
               </button>

@@ -75,7 +75,7 @@ async function quizPostcard(result) {
     document.fonts.load(labelFont, quizNoteTitles.join(" ")),
   ]);
   const width = 1080;
-  const resolutionScale = 2;
+  const resolutionScale = 1.4;
   const canvas = document.createElement("canvas");
   canvas.width = width * resolutionScale;
   const g = canvas.getContext("2d");
@@ -129,7 +129,7 @@ async function quizPostcard(result) {
   const notesY = top + imageRowHeight + 28;
   const panelBottom = notesY + noteHeight + padding;
   const height = panelBottom + 48;
-  canvas.height = height * resolutionScale;
+  canvas.height = Math.round(height * resolutionScale);
   g.scale(resolutionScale, resolutionScale);
   g.imageSmoothingQuality = "high";
 
