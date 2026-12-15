@@ -61,9 +61,9 @@ import {
   accountLogin, allowedEmail, linked, logoutAccount, mailStatus, publicPreview, RequestForm, saveAccountCity, sendAccountCode,
   usePortal, verifyAccountCode, event as trackEvent,
 } from "./editor/participant";
-import { documentUrl, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
-import { AudioMap, TraditionForm, MapEditor } from "./audioMap";
-import { regionOf } from "./map-geography.mjs";
+import { chatModerator, documentUrl, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
+import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./audioMap";
+import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
 import { storyMaxLength, storyMinLength, storyTextError } from "./story-text.mjs";
 const Ctx = createContext(null),
@@ -666,9 +666,7 @@ function Calendar() {
             <LockKeyhole />
             {n <= 7
               ? "Откроется " + (n + 15) + " декабря"
-              : n === 12
-                ? "В финале эфира"
-                : "Откроется в эфире"}
+              : "Откроется в эфире"}
           </span>
         )}
       </button>
@@ -924,8 +922,8 @@ function Chat({ large = false }) {
     locked = phase !== 0 && phase <= 7;
   const input = s.chatDraft,
     type = (chatDraft) => patch({ chatDraft }),
-    paused = !!s.blocked || ["pause", "block"].includes(s.chatMode);
-  const chatStatus = offline ? "Нет связи" : locked ? "Откроется 23 декабря" : after ? "Только чтение" : null;
+    paused = !!s.blocked || !!s.chatBlocked || ["pause", "block"].includes(s.chatMode);
+  const chatStatus = offline ? "Нет связи" : after ? "Только чтение" : null;
   const bottom = () => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
     badge(0);
@@ -991,7 +989,7 @@ function Chat({ large = false }) {
       <div>
         <strong>
           {name}
-          {host ? " · Ведущие" : ""}
+          {host && name !== chatModerator ? " · Ведущие" : ""}
           <time>{time || "08:0" + i}</time>
         </strong>
         {text}
@@ -1033,7 +1031,7 @@ function Chat({ large = false }) {
         }}
       >
         {locked ? (
-          <p className="empty">Чат откроется ближе к эфиру</p>
+          <p className="empty">Чат откроется 23&nbsp;декабря</p>
         ) : (
           <>
             {!linked && messages.map(bubble)}
@@ -1185,7 +1183,7 @@ function Modal({ id }) {
           <div>
             {tag && <small>{tag}</small>}
             <h2 id="modalTitle">{title}</h2>
-            {participantGate ? <p>Войдите по рабочей почте: окошки, эфир и чат откроются сразу после входа</p> :
+            {participantGate ? <p>Войди по&nbsp;рабочей почте: окошки, эфир и&nbsp;чат откроются сразу после&nbsp;входа</p> :
               sub && <p>{sub}</p>}
           </div>
           {(isDoor || gate || air) && (
@@ -1646,7 +1644,7 @@ const defaultCompanies = [
   "МТС Web Services",
   "Другая компания",
 ];
-let draft = accountLogin ? { first: "", last: "", email: "", company: "" } : { ...sample },
+let draft = accountLogin ? { first: "", last: "", email: "", company: "", city: -1 } : { ...sample },
   loginStep = null,
   loginRound = null;
 function Login() {
@@ -1703,7 +1701,7 @@ function Login() {
   async function requestCode() {
     lock(true);
     try {
-      if (accountLogin) setMail(await sendAccountCode({ first: data.first, last: data.last, email: data.email, company }));
+      if (accountLogin) setMail(await sendAccountCode({ first: data.first, last: data.last, email: data.email, company, city: data.city }));
       else if (linked) await allowedEmail(data.email);
       error("");
       loginStep = Date.now() + 60000;
@@ -1724,7 +1722,7 @@ function Login() {
         return error("Заполни имя, фамилию и почту");
       if (!data.company || (data.company === companies.at(-1) && !data.other?.trim()))
         return error("Укажи компанию");
-      if (!accountLogin && data.city < 0) return error("Выбери город из списка");
+      if (!CITIES[data.city]) return error("Выбери город из списка");
       if (!data.terms) return error("Подтверди согласие");
       return requestCode();
     }
@@ -1733,7 +1731,7 @@ function Login() {
       if (!accountLogin && code !== "123456") return error("Код не подошел. Введи 123456");
       identify(accountLogin ? await verifyAccountCode(code) : { ...data, company });
       loginStep = null;
-      if (accountLogin) draft = { first: "", last: "", email: "", company: "" };
+      if (accountLogin) draft = { first: "", last: "", email: "", company: "", city: -1 };
       if (loginRound) visit(loginRound);
       else home();
       loginRound = null;
@@ -1798,13 +1796,13 @@ function Login() {
               />
             </Line>
           )}
-          {!accountLogin && <Suggest
+          <Suggest
             label="Город"
             placeholder="Начни вводить название города"
             initial={CITIES[data.city]?.[0] || ""}
             items={CITIES}
             choose={(i) => update({ city: i })}
-          />}
+          />
           <div className="terms">
             <input
               type="checkbox"
@@ -1815,14 +1813,10 @@ function Login() {
             <span>
               Даю{" "}
               <DocumentLink kind="consent" className="link">
-                согласие на обработку персональных данных
+                согласие на&nbsp;обработку персональных данных
               </DocumentLink>{" "}
-              и принимаю{" "}
-              <DocumentLink kind="rules" className="link">правила акции</DocumentLink>{" "}
-              и{" "}
-              <button type="button" className="link" onClick={() => go("policy")}>
-                политику конфиденциальности
-              </button>
+              и&nbsp;принимаю{" "}
+              <DocumentLink kind="rules" className="link">правила акции</DocumentLink>
             </span>
           </div>
           <ErrorText text={err} />
@@ -1833,7 +1827,7 @@ function Login() {
           {accountLogin ? <p role="status">{mail?.status === "queued" ? "Готовим письмо с кодом входа." :
             ["failed", "expired"].includes(mail?.status) ? "Не удалось отправить письмо. Запроси код еще раз." :
             mail?.status === "unknown" ? "Проверь рабочую почту. Если письма нет, запроси код еще раз." :
-            "Введи код из письма на рабочей почте."}</p> :
+            "Введи код из письма на рабочей почте"}</p> :
             <p>Письмо не&nbsp;отправляется. Для&nbsp;входа в&nbsp;демоверсию введи код&nbsp;123456.</p>}
           <Line title="Код входа">
             <input
@@ -1914,12 +1908,14 @@ function Login() {
   );
 }
 function Profile() {
-  const { s, go, visit, identify } = useDemo(),
+  const { s, go, identify } = useDemo(),
     { first, last, company, city, email } = s.user,
     [editCity, setEditCity] = state(false),
     [nextCity, setNextCity] = state(city),
     [savingCity, setSavingCity] = state(false),
     [cityError, setCityError] = state("");
+  const place = CITIES[editCity ? nextCity : city];
+  const region = mapRegions[mapRegionOf(place)]?.[0];
   async function saveCity() {
     setSavingCity(true);
     setCityError("");
@@ -1938,11 +1934,19 @@ function Profile() {
         <h3>
           {first} {last}
         </h3>
-        <p>
-          {[company, CITIES[city]?.[0]].filter(Boolean).join(" · ")}
-        </p>
+        {company && <p>{company}</p>}
         <p>{email}</p>
       </div>
+      <dl className="box profileLocation">
+        <div>
+          <dt>Город</dt>
+          <dd>{place?.[0] || "Не указан"}</dd>
+        </div>
+        <div>
+          <dt>Регион</dt>
+          <dd>{region || "Не определен"}</dd>
+        </div>
+      </dl>
       {editCity ? (
         <div className="stack">
           <Suggest
@@ -1973,18 +1977,6 @@ function Profile() {
         <Picture />
         Мои открытки · {s.cards.length}
       </Btn>
-      <SongList songs={s.songs} />
-      <h4>Мои результаты · {s.done.length} из 12</h4>
-      {s.done.length === 0 ? (
-        <p className="muted">Здесь появятся результаты заданий.</p>
-      ) : (
-        s.done.map((n) => (
-          <button className="listBtn" key={n} onClick={() => visit(n)}>
-            {n}. {n === 1 ? quizResults[s.quiz].name : days[n][1]}
-            <ChevronRight />
-          </button>
-        ))
-      )}
       <div className="row">
         <Btn soft onClick={() => go("help")}>
           Поддержка
@@ -2198,7 +2190,7 @@ function Songs() {
     );
   return (
     <div className="stack">
-      <dl className="box songLocation">
+      <dl className="box profileLocation">
         <div>
           <dt>Твой город</dt>
           <dd>{city?.[0] || "Не указан"}</dd>

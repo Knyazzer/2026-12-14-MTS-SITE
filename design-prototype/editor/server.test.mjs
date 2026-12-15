@@ -223,10 +223,12 @@ test("Подтвержденные ответы и неизменяемый пр
   ]) {
     await send(first === "Анна" ? "anna" : email, "/local/state", {});
     const who = first === "Анна" ? "anna" : email;
-    await send(who, "/local/account-code", { first, last, email, company: "МТС" });
+    const city = first === "Иван" ? 0 : undefined;
+    await send(who, "/local/account-code", { first, last, email, company: "МТС", city });
     await send(who, "/local/account-verify", { code: "000000" }, 401);
     const { member } = await send(who, "/local/account-verify", { code: codes.get(email) });
-    assert.equal(member.city, null);
+    assert.equal(member.city, city ?? null);
+    assert.equal((await send(who, "/local/state", {})).member.city, city ?? null);
     await send(who, "/local/entry", { ...entry, text: response });
     await send(who, "/local/entry", { ...entry, text: response }, 422);
   }
@@ -406,7 +408,7 @@ test("Сервер кабинета и восемь типов заявок", as
   assert.equal((await getSite("other")).mine.length, 0);
   assert.equal((await getSite("listener", "other@mts.ru")).mine.length, 0);
   assert.equal((await getSite()).mine.length, 7);
-  assert.equal((await getSite("other")).chat.length, 0);
+  assert.equal((await getSite("other")).chat[0].id, entry("chat").id);
   await create("tracks", { text: "группа - новая песня", region: "Центр" }, 422);
   await create("tracks", { region: "Центр", email: "wrong@example.org" }, 422);
   await create("stories", { edit: entry("stories").id, category: "Победа команды" }, 409, "other");
@@ -450,10 +452,21 @@ test("Сервер кабинета и восемь типов заявок", as
   published = (await getSite("other")).stories;
   assert.deepEqual(published.map((row) => row[3]), [newer.id, storyId]);
   assert.deepEqual(published[1].slice(2), [0, storyId, "Другое", false]);
-  await edit("chat", "status", { status: "approved" });
-  assert.equal((await getSite("other")).chat.length, 1);
+  await edit("chat", "status", { status: "rejected" });
+  assert.equal((await getSite("other")).chat.length, 0);
+  assert.equal((await getSite()).chat.length, 0);
+  assert.equal((await state()).rows.find((x) => x.id === entry("chat").id).status, "rejected");
   await endpoint("message", { name: "Студия", text: "Привет из студии" });
-  assert.equal((await getSite("other")).chat[1].host, true);
+  const [moderatorMessage] = (await getSite("other")).chat;
+  assert.equal(moderatorMessage.host, true);
+  assert.equal(moderatorMessage.name, "Модератор");
+  await edit("chat", "block", { blocked: true, rev: 1 });
+  assert.equal((await getSite()).chatBlocked, true);
+  assert.equal((await getSite()).blocked, false);
+  await create("chat", {}, 403);
+  await like("listener", storyId, true);
+  await edit("chat", "block", { blocked: false, rev: 2 });
+  assert.equal((await getSite()).chatBlocked, false);
   await edit("tracks", "track", { region: "Юг", text: "Группа — Другая песня" });
   assert.equal((await getSite()).mine.find((x) => x.kind === "tracks").region, "Юг");
   await edit("air", "block", { blocked: true });

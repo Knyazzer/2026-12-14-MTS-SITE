@@ -1,0 +1,13 @@
+[Unit]
+Description=Install a verified Radio MTS master release on the PostgreSQL host
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+ConditionPathExists=/srv/mts-production/.release
+
+[Service]
+Type=oneshot
+UMask=0077
+Environment=GIT_TERMINAL_PROMPT=0
+ExecStart=/usr/bin/python3 -I /usr/local/lib/mts-site/poll.py --runtime
+TimeoutStartSec=18min

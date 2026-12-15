@@ -102,6 +102,6 @@ export function examples(insert) {
   add("cards", "Встречай 2027 ярко!", { fixture: "card" });
   for (let round = 8; round <= 11; round++)
     add("answers", ["Снег", "Дружба", "Кино", "Салют"][round - 8], { round });
-  add("chat", "Привет из Владивостока! Уже ждем эфир.");
+  add("chat", "Привет из Владивостока! Уже ждем эфир.", {}, "approved");
   add("chat", "У нас сегодня первый снег!", {}, "approved");
 }

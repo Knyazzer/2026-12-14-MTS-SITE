@@ -115,9 +115,9 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const codes = new Map();
   const worker = await startWorker({ ...deps, key, send: async (email, code) => codes.set(email, code) });
   cleanups.push(() => worker.close());
-  async function login(person, email) {
+  async function login(person, email, city) {
     await person.state();
-    const job = await person.send("/local/account-code", { email, first: "Тест", last: "Автор", company: "МТС" }, 202);
+    const job = await person.send("/local/account-code", { email, first: "Тест", last: "Автор", company: "МТС", city }, 202);
     await until(() => codes.has(email), "mock mail");
     await until(async () => (await person.send("/local/mail-status", { job: job.job })).status === "sent", "mail status");
     await guest.state();
@@ -129,8 +129,9 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
     await person.send("/local/account-verify", { code }, 401);
   }
   await login(a, "first@mts.ru");
-  await login(other, "second@mts.ru");
+  await login(other, "second@mts.ru", 0);
   assert.equal((await a.state()).member.city, 1);
+  assert.equal((await other.state()).member.cityName, "Москва");
   const cityKey = randomUUID();
   await a.send("/local/profile-city", { city: 0 }, 200, cityKey);
   await a.send("/local/profile-city", { city: 1 }, 409, cityKey);
@@ -158,11 +159,9 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal(results[0].id, 2);
   await a.send("/local/entry", { ...chat, text: "Другой текст" }, 409, id);
   await until(() => studio.events().some(e => e.type === "update"), "editor notification");
-  assert.equal(second.events().some(e => e.type === "chat"), false);
-  assert.equal((await other.state()).chat.length, 0);
   assert.equal((await pool.query("SELECT 1 FROM entries WHERE kind='chat'")).rowCount, 1);
-  await admin.send("/admin/api/edit", { id: 2, action: "status", status: "approved", rev: 0 });
   await until(() => second.events().some(e => e.type === "chat"), "chat delivery without redis");
+  assert.equal((await other.state()).chat[0].id, results[0].id);
   assert.equal(second.events().find(e => e.type === "chat").mine, false);
   assert.equal(first.events().find(e => e.type === "chat").mine, true);
   assert.equal(spectator.events().some(e => e.type === "chat"), false);
@@ -174,6 +173,13 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   await relay.tick();
   const next = await subscribe(wsPort, other, { ...(await other.state()).stream, cursor });
   assert.deepEqual(next.events().filter(e => e.type === "chat").map(e => e.text), ["Пропущенное"]);
+  assert.equal(next.events().find(e => e.type === "chat").name, "Модератор");
+  await admin.send("/admin/api/edit", { id: results[0].id, action: "status", status: "rejected", rev: 0 });
+  await until(() => next.events().some(e => e.type === "hideChat" && e.id === results[0].id), "chat deletion");
+  assert.ok(!(await a.state()).chat.some(item => item.id === results[0].id));
+  await admin.send("/admin/api/edit", { id: results[0].id, action: "block", blocked: true, rev: 1 });
+  await until(() => first.events().some(e => e.type === "chatBlocked" && e.blocked), "chat block");
+  await a.send("/local/entry", chat, 403);
   const invalid = await subscribe(wsPort, other, { ...(await other.state()).stream, cursor: 999999 });
   assert.equal(invalid.messages[0].type, "reset");
   const answer = { kind: "answers", text: "Тест", round: 8 };

@@ -30,17 +30,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash -n deploy/release.sh
-          for revision in '' master ../../etc/passwd 123 'deadbeef;id'; do
-            status=0
-            bash deploy/release.sh "$revision" || status=$?
-            test "$status" = 2
+          python3 -I -B deploy/test_poll.py
+          node --check design-prototype/editor/runtime/smoke-origin.mjs
+          for installer in deploy/release.sh deploy/runtime/release.sh; do
+            bash -n "$installer"
+            for revision in '' master ../../etc/passwd 123 'deadbeef;id'; do
+              status=0
+              bash "$installer" "$revision" || status=$?
+              test "$status" = 2
+            done
           done
           config=$(mktemp -d)
           trap 'rm -rf -- "$config"' EXIT
           touch "$config/runtime.env"
           MTS_IMAGE=mts-site:ci MTS_BIND_PORT=18000 \
             docker compose --project-directory "$config" -f deploy/compose.yaml config --quiet
+          MTS_IMAGE=mts-site:ci MTS_PUBLIC_ORIGIN=https://radio.example.invalid \
+            MTS_DB_PASSWORD=fixture1 MTS_APP_PASSWORD=fixture2 MTS_REDIS_PASSWORD=fixture3 \
+            docker compose -p mts-ci -f deploy/runtime/compose.yaml config --quiet
       - name: Build and verify the application image
         shell: bash
         run: |

@@ -1370,18 +1370,18 @@ dialog::-webkit-scrollbar {
 .line input[readonly] {
   color: var(--text-secondary);
 }
-.songLocation {
+.profileLocation {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin: 0;
   background: var(--soft);
 }
-.songLocation dt {
+.profileLocation dt {
   color: var(--ink);
   font-size: 14px;
 }
-.songLocation dd {
+.profileLocation dd {
   margin: 4px 0 0;
   font-weight: 500;
 }

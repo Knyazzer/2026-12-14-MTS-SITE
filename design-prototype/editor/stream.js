@@ -96,6 +96,7 @@ export function updateSnapshot(snapshot, events) {
     if (event.type === "documents") snapshot.documents = event.documents;
     if (event.type === "config") snapshot.config = event.config;
     if (event.type === "blocked") snapshot.blocked = event.blocked;
+    if (event.type === "chatBlocked") snapshot.chatBlocked = event.blocked;
     if (event.type === "phase") snapshot.phase = event.phase;
     if (event.type === "chat" || event.type === "hideChat") {
       snapshot.chat = snapshot.chat.filter((item) => item.id !== event.id);

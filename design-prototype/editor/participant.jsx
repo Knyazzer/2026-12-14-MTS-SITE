@@ -63,7 +63,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
       first.current = false;
       event("visit");
     }
-    const next = JSON.stringify([data.mine, data.stories, data.chat, data.blocked, user.email]);
+    const next = JSON.stringify([data.mine, data.stories, data.chat, data.blocked, data.chatBlocked, user.email]);
     if (saved.current === next) return;
     saved.current = next;
     const filter = (k) =>
@@ -89,6 +89,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
       guesses,
       posts,
       blocked: data.blocked,
+      chatBlocked: data.chatBlocked,
       publishedStories: data.stories,
       done: [
         ...new Set([
