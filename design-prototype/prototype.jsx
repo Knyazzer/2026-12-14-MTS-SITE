@@ -2259,7 +2259,7 @@ function Stories() {
   return (
     <div className="stack">
       {!after && (s.stories.length < 3 || editing >= 0) ? (
-        <form className="stack" onSubmit={submit}>
+        <form className="stack storyForm" onSubmit={submit}>
           <Line title="Категория">
             <select className="activitySelect" value={cat} onChange={(e) => {
               pick(e.target.value);
