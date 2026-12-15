@@ -85,6 +85,7 @@ export function examples(insert) {
   add("stories", "В этом году я впервые пробежала полумарафон. На финише встречала вся команда.", {
     category: "Личное достижение",
     ready: true,
+    consent: true,
     phone: "+7 000 000-00-00",
   });
   add("stories", "Вместе открыли офис и сделали первый проект за месяц.", {
@@ -94,7 +95,7 @@ export function examples(insert) {
   add(
     "stories",
     "На зимнем выезде познакомились коллеги из восьми городов.",
-    { category: "Другое", selected: true },
+    { category: "Другое", selected: true, consent: true },
     "approved",
   );
   add("traditions", "Каждый декабрь делаем новую игрушку из бумаги и пишем на ней желание.");

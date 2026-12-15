@@ -416,7 +416,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
             author,
           )
             .map(unpack)
-            .map(({ id, kind, status, text, region, category, round, created }) => ({
+            .map(({ id, kind, status, text, region, category, round, created, consent }) => ({
               id,
               kind,
               status,
@@ -425,6 +425,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
               category,
               round,
               created,
+              ...(kind === "stories" ? { consent: consent === true } : {}),
             }));
           const stories = all(
             `SELECT e.id,e.data,COUNT(l.author) AS likes,MAX(l.author IN (?,?)) AS liked
@@ -554,6 +555,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         if (kind === "stories") {
           if (member) row.verified = true;
           row.category = string(b.category, 120, 1);
+          row.consent = b.consent === true;
           check(topics.includes(row.category), "Выберите категорию из списка");
           const problem = storyTextError(b.text);
           check(!problem, problem);
@@ -811,6 +813,8 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
             data.region = b.region;
           } else {
             check(x.kind === "stories" && ["interesting", "selected"].includes(b.action));
+            if (b.action === "selected" && !data.selected)
+              check(data.consent === true, "Автор не разрешил озвучить историю в эфире");
             data[b.action] = !data[b.action];
           }
           run(

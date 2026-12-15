@@ -386,7 +386,8 @@ function Composer({ mutate, busy, enabled }) {
 }
 function Card({ item: x, data, rows, mutate, busy, show }) {
   const blocked = data.blocked.includes(x.author),
-    media = "/admin/media/" + x.id;
+    media = "/admin/media/" + x.id,
+    storyConsent = x.consent === true;
   const edit = (action, extra = {}) => mutate("edit", { id: x.id, rev: x.rev, action, ...extra });
   const buttons =
     x.kind === "chat"
@@ -411,13 +412,14 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
       {x.category && (
         <div className="details">
           {x.category}
-          {x.ready ? " · Готов к эфиру" : ""}
+          {x.ready && (x.kind !== "stories" || storyConsent) ? " · Готов к эфиру" : ""}
         </div>
       )}
       {x.kind === "stories" && (
         <div className="details storyRating">
           <span>Лайки · <b>{x.likes ?? 0}</b></span>
           {x.storyRank && <strong>Место {x.storyRank} в категории</strong>}
+          <span>{storyConsent ? "Согласие на эфир получено" : "Без согласия на эфир"}</span>
         </div>
       )}
       {x.to && (
@@ -495,7 +497,11 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
               <Star />
               {x.interesting ? "Интересная" : "Отметить интересной"}
             </button>
-            <button aria-pressed={!!x.selected} onClick={() => edit("selected")}>
+            <button
+              aria-pressed={!!x.selected}
+              disabled={busy || (!storyConsent && !x.selected)}
+              onClick={() => edit("selected")}
+            >
               <Mic />
               {x.selected ? "В подборке для эфира" : "В подборку для эфира"}
             </button>
@@ -738,7 +744,7 @@ function Queue(props) {
       (!region || x.region === region) &&
       (!cat || x.category === cat || String(x.round) === cat) &&
       (!correctOnly || isCorrect(x)) &&
-      (!selection || x[selection]) &&
+      (!selection || (x[selection] && (selection === "interesting" || x.consent === true))) &&
       (!match || (trackKey(x.text) === match.key && x.status !== "rejected")) &&
       (!q ||
         keyFor(

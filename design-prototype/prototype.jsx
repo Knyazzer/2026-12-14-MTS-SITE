@@ -2346,6 +2346,7 @@ function Stories() {
     feed = linked ? s.publishedStories || [] : stories,
     [text, type] = state(""),
     [cat, pick] = state(""),
+    [consent, setConsent] = state(false),
     [filter, filterBy] = state(""),
     [editing, edit] = state(-1),
     [err, error] = state(""),
@@ -2387,7 +2388,7 @@ function Stories() {
     if (linked) {
       setSending(true);
       try {
-        await portal.submit("stories", { text, category: cat, edit: s.stories[editing]?.id });
+        await portal.submit("stories", { text, category: cat, consent, edit: s.stories[editing]?.id });
       } catch (e) {
         return error(e.message);
       } finally {
@@ -2395,12 +2396,13 @@ function Stories() {
       }
     } else {
       const all = s.stories.slice();
-      if (editing >= 0) all[editing] = { ...all[editing], text: text.trim(), cat };
-      else all.unshift({ text: text.trim(), cat });
+      if (editing >= 0) all[editing] = { ...all[editing], text: text.trim(), cat, consent };
+      else all.unshift({ text: text.trim(), cat, consent });
       complete(4, { stories: all });
     }
     type("");
     pick("");
+    setConsent(false);
     edit(-1);
     error("");
     sent(true);
@@ -2463,6 +2465,22 @@ function Stories() {
               </div>
             </dl>
           </div>
+          <label className="terms storyConsent">
+            <span className="termsControl">
+              <input
+                type="checkbox"
+                aria-labelledby="story-air-label"
+                aria-describedby="story-air-consent"
+                checked={consent}
+                onChange={(e) => setConsent(e.target.checked)}
+              />
+              <Check aria-hidden="true" />
+            </span>
+            <span>
+              <b id="story-air-label">Поделиться в эфире</b>
+              <small id="story-air-consent">Разрешаю озвучить мою историю в&nbsp;эфире</small>
+            </span>
+          </label>
           <ErrorText text={err} />
           <Btn type="submit" disabled={sending}>{editing >= 0 ? "Сохранить изменения" : "Поделиться историей"}</Btn>
           {editing >= 0 && (
@@ -2471,6 +2489,7 @@ function Stories() {
               onClick={() => {
                 type("");
                 pick("");
+                setConsent(false);
                 edit(-1);
               }}
             >
@@ -2497,6 +2516,7 @@ function Stories() {
                     onClick={() => {
                       type(item.text);
                       pick(item.cat);
+                      setConsent(item.consent === true);
                       edit(i);
                       document.querySelector("dialog").scrollTop = 0;
                     }}
