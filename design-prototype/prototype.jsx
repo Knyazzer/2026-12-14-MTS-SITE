@@ -1140,7 +1140,6 @@ function Modal({ id }) {
           className={
             "banner " +
             (isDoor || gate || air ? "snow " : "solid ") +
-            (isDoor ? "activityBanner " : "") +
             (air ? "airB " : "") +
             (gate ? "entry " : "") +
             (id === 6 || id === 12 ? "tall" : id === 7 ? "wide" : "")

@@ -1063,88 +1063,24 @@ dialog::-webkit-scrollbar {
   rotate: 3deg;
   filter: drop-shadow(0 14px 22px #3c28a04d);
 }
+.modal-2 .snow h2 {
+  line-height: 1.02;
+  text-wrap: wrap;
+}
+.modal-2 .snow p {
+  max-width: 280px;
+  margin-top: 6px;
+}
 .modal-2 .x {
   width: 40px;
   height: 40px;
 }
-.activity .activityBanner {
-  min-height: 240px;
-  padding: 24px clamp(18px, 4vw, 32px) 48px;
-  isolation: isolate;
+.snow.tall img {
+  width: 20%;
+  max-width: 110px;
 }
-.activityBanner::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  background: linear-gradient(90deg, #30204cdb, #3e2e65ba 74%, #30204c17 100%);
-}
-.activity .activityBanner > div {
-  z-index: 2;
-  max-width: 78%;
-}
-.activity .activityBanner h2 {
-  max-width: 12ch;
-  color: white;
-  font-size: clamp(29px, 4.5vw, 38px);
-  overflow-wrap: normal;
-  text-wrap: wrap;
-}
-.activity .activityBanner p {
-  max-width: 34ch;
-  color: white;
-  font-size: clamp(16px, 2.2vw, 19px);
-  line-height: 1.35;
-  text-wrap: pretty;
-}
-.activity .activityBanner small {
-  font-size: clamp(13px, 1.8vw, 15px);
-}
-.activity .activityBanner > img {
-  position: absolute;
-  right: -2%;
-  bottom: 18px;
-  width: 54%;
-  max-width: 380px;
-  max-height: 91%;
-  margin: 0;
-  object-fit: contain;
-  object-position: right bottom;
-}
-.activity .activityBanner.tall > img {
-  right: 3%;
-  width: 47%;
-}
-.activity .activityBanner.wide > img {
-  right: 6%;
-  bottom: 34px;
-  width: 53%;
-  max-width: 430px;
-}
-@media (max-width: 760px) {
-  .activity .activityBanner {
-    min-height: 220px;
-  }
-  .activity .activityBanner > div {
-    max-width: 86%;
-  }
-  .activity .activityBanner h2 {
-    font-size: clamp(22px, 6.7vw, 31px);
-  }
-  .activity .activityBanner > img {
-    right: -5%;
-    bottom: 22px;
-    width: 56%;
-  }
-  .activity .activityBanner.wide > img {
-    right: 1%;
-    bottom: 34px;
-    width: 55%;
-  }
-  .activityBanner::after {
-    background: linear-gradient(90deg, #30204ce8, #3e2e65c9 78%, #30204c38 100%);
-  }
+.snow.wide img {
+  width: 41%;
 }
 .snow.entry {
   min-height: 202px;
@@ -2381,6 +2317,12 @@ dialog .toast {
   .banner h2 {
     font-size: clamp(20px, 5vw, 25px);
   }
+  .snow.tall img {
+    width: 18%;
+  }
+  .snow.wide img {
+    width: 34%;
+  }
   .solid h2 {
     font-size: 22px;
   }
@@ -2438,6 +2380,33 @@ dialog .toast {
   }
   .quizResultActions .button {
     padding-inline: 10px;
+  }
+  .snow:not(.entry, .airB) .banner {
+    gap: 6px;
+  }
+  .snow:not(.entry, .airB) > div {
+    max-width: 100%;
+  }
+  .snow:not(.entry, .airB) img {
+    position: absolute;
+    right: 15px;
+    bottom: 15px;
+    margin: 0;
+    width: 26%;
+  }
+  .snow.tall:not(.entry) img {
+    width: 17%;
+  }
+  .snow.wide:not(.entry) img {
+    width: 32%;
+  }
+  .snow:not(.entry, .airB) h2,
+  .snow:not(.entry, .airB) p {
+    max-width: 69%;
+  }
+  .snow:not(.entry, .airB) h2 {
+    font-size: clamp(17px, 5.25vw, 24px);
+    text-wrap: wrap;
   }
   .snow.entry {
     min-height: 200px;
@@ -2509,8 +2478,15 @@ dialog .toast {
   .feature {
     height: 218px;
   }
+  .snow:not(.entry, .airB) h2,
+  .snow:not(.entry, .airB) p {
+    max-width: 73%;
+  }
   .layout header .date {
     display: none;
+  }
+  .snow:not(.entry, .airB) img {
+    width: 23%;
   }
   .content {
     padding: 18px 14px 26px;
@@ -2811,6 +2787,12 @@ dialog {
 }
 
 /* Door 7 */
+.modal-7 .snow p {
+  text-wrap: pretty;
+}
+.modal-7 .snow h2 {
+  text-wrap: wrap;
+}
 @media (min-width: 761px) {
   .mapAction {
     grid-column: 1/-1;
@@ -2846,6 +2828,27 @@ dialog {
 @media (min-width: 761px) {
   dialog.modal-7 {
     width: min(858px, calc(100vw - 46px));
+  }
+  .modal-7 .snow {
+    min-height: 240px;
+    padding: 22px 16px 54px;
+  }
+  .modal-7 .snow > div {
+    max-width: 49%;
+  }
+  .modal-7 .snow h2 {
+    max-width: 10em;
+  }
+  .modal-7 .snow p {
+    max-width: 255px;
+  }
+  .modal-7 .snow.wide > img {
+    position: absolute;
+    right: 11%;
+    bottom: 30px;
+    width: 41%;
+    max-width: 300px;
+    margin: 0;
   }
 }
 .soundscape {
@@ -3233,6 +3236,24 @@ dialog {
   .location7 .choices {
     width: calc(100vw - 36px);
   }
+  .modal-7 .snow {
+    min-height: 146px;
+    padding-bottom: 42px;
+  }
+  .modal-7 .snow.wide:not(.entry) img {
+    bottom: 42px;
+    width: 28%;
+    right: 11px;
+  }
+  .modal-7 .snow small {
+    font-size: 11px;
+  }
+  .modal-7 .snow p {
+    font-size: 12px;
+  }
+  .modal-7 .banner h2 {
+    margin-top: 6px;
+  }
   .deck7 {
     padding: 9px 12px;
     gap: 11px;
@@ -3293,5 +3314,15 @@ dialog {
   .tag7 {
     font-size: 10px;
     padding: 3px 6px;
+  }
+  .modal-7 .snow.wide:not(.entry) img {
+    bottom: 51px;
+    right: 5px;
+  }
+  .modal-7 .snow:not(.entry, .airB) h2 {
+    font-size: 17px;
+  }
+  .modal-7 .snow:not(.entry, .airB) p {
+    max-width: 72%;
   }
 }
