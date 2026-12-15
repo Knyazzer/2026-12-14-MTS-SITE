@@ -1298,7 +1298,8 @@ dialog::-webkit-scrollbar {
 }
 @media (forced-colors: none) {
   .songTitleField .line input:focus-visible,
-  .storyForm .line :is(input, select, textarea):focus-visible {
+  .storyForm .line :is(input, select, textarea):focus-visible,
+  .location7 .suggest input:focus-visible {
     outline: none;
   }
 }
