@@ -1,0 +1,270 @@
+import { randomInt, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { regions, keyFor, onAir, phaseAt } from "../shared.mjs";
+import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "../answer-draw.mjs";
+import { binding } from "./auth.mjs";
+import { check, string, credential, configOf, derive, token, digest, unpack } from "./common.mjs";
+
+export async function editor(db, context) {
+  const { get, all, run, insert, rate } = db;
+  const { path, post, b, send, cookie, setCookie, config, settings, root, key, query } = context;
+  const audit = (event, id = null) => run("INSERT INTO log VALUES(?,?,?)", Date.now(), event, id);
+  const admin = await get("SELECT * FROM admin"),
+    sid = digest(cookie("radioEditor"));
+  const logged = !!admin && !!await get("SELECT 1 FROM sessions WHERE hash=? AND expires>?", sid, Date.now());
+  const duration = 8 * 3600;
+  async function session() {
+    const secret = token();
+    await run("DELETE FROM sessions WHERE expires<=? OR hash=?", Date.now(), sid);
+    await run("INSERT INTO sessions VALUES(?,?)", digest(secret), Date.now() + duration * 1000);
+    setCookie("radioEditor", secret, "/admin", duration);
+    await db.forget("auth");
+  }
+  async function verify(pass) {
+    await rate("auth", 10, 900000);
+    const valid =
+      typeof pass === "string" &&
+      pass.length <= 256 &&
+      admin &&
+      timingSafeEqual(derive(pass, admin.salt), admin.hash);
+    check(valid, "Неверный пароль", 401);
+  }
+  if (!post && path === "/admin/api/session")
+    return send({ login: logged ? admin.login : null });
+  if (path === "/admin/api/setup")
+    return send({ error: "Страница не найдена" }, undefined, 404);
+  if (post && path === "/admin/api/login") {
+    await verify(b.password);
+    await session();
+    await audit("login");
+    return send({ login: admin.login });
+  }
+  check(logged, "Войдите в кабинет", 401);
+  if (context.uploadDocument) {
+    const kind = context.uploadDocument;
+    let filename;
+    try {
+      filename = decodeURIComponent(b.filename || "");
+    } catch {
+      check(false, "Проверьте имя файла");
+    }
+    const name = string(filename, 255, 1);
+    check(/\.pdf$/i.test(name), "Выберите PDF-файл");
+    check(b.file.subarray(0, 5).toString() === "%PDF-" &&
+      b.file.subarray(-1024).includes("%%EOF"), "Выберите действительный PDF-файл");
+    if (db.pg) {
+      check(key, "Нужен идентификатор команды");
+      const replay = await db.previous(sid, path, key, { name, hash: digest(b.file) });
+      if (replay) return replay;
+    }
+    await run(`INSERT INTO site_documents(kind,name,file) VALUES(?,?,?)
+      ON CONFLICT(kind) DO UPDATE SET name=excluded.name,file=excluded.file`, kind, name, b.file);
+    await audit("document-" + kind);
+    return send({ ok: true });
+  }
+  if (post && ["/admin/api/message", "/admin/api/edit", "/admin/api/answer-key", "/admin/api/answer-draw", "/admin/api/settings"].includes(path)) {
+    if (db.pg) check(key, "Нужен идентификатор команды");
+    const replay = await db.previous?.(sid, path, key, b);
+    if (replay) return replay;
+  }
+  if (post && ["/admin/api/logout", "/admin/api/logout-all"].includes(path)) {
+    if (path.endsWith("-all")) await run("DELETE FROM sessions");
+    else await run("DELETE FROM sessions WHERE hash=?", sid);
+    await db.emit?.(path.endsWith("-all") ? "revoke-admin" : "revoke:" + sid, {});
+    setCookie("radioEditor", "", "/admin", 0);
+    await audit(path);
+    return send({ ok: true });
+  }
+  if (post && path === "/admin/api/password") {
+    await verify(b.old);
+    check(b.password !== b.old, "Укажите другой пароль");
+    await run("UPDATE admin SET salt=?,hash=? WHERE id=1", ...credential(b.password));
+    await run("DELETE FROM sessions");
+    await session();
+    await db.emit?.("revoke-admin", {});
+    await audit("password");
+    return send({ ok: true });
+  }
+  async function decorateStories(rows) {
+    const byId = new Map(rows.filter((r) => r.kind === "stories").map((r) => [r.id, r]));
+    if (!byId.size) return;
+    for (const story of byId.values()) story.likes = 0;
+    // Rank against every eligible story even if it is outside this page.
+    const ranks = new Map();
+    const ranked = await all(`SELECT e.id,e.data,e.status,COUNT(*) AS likes
+      FROM story_likes l JOIN entries e ON e.id=l.story
+      GROUP BY e.id ORDER BY likes DESC,e.id DESC`);
+    for (const row of ranked) {
+      const current = byId.get(row.id);
+      if (current) current.likes = Number(row.likes);
+      const { sample, category } = JSON.parse(row.data);
+      if (sample || row.status !== "approved") continue;
+      const rank = (ranks.get(category) ?? 0) + 1;
+      ranks.set(category, rank);
+      if (current && rank <= 3) current.storyRank = rank;
+    }
+  }
+  if (!post && path === "/admin/api/rows") {
+    const ids = query.get("ids")?.split(",").map(Number);
+    check(ids?.length && ids.length <= 100 && ids.every((id) => Number.isSafeInteger(id) && id > 0));
+    const slots = ids.map(() => "?").join(",");
+    const rows = await all("SELECT id,kind,author,status,data,rev,mime FROM entries WHERE id IN (" + slots + ")", ...ids);
+    const items = rows.map(unpack);
+    await decorateStories(items);
+    return send({ rows: items });
+  }
+  async function statistics() {
+    const events = await all(
+      "SELECT name,value,COUNT(*) n,COUNT(DISTINCT author) people FROM events GROUP BY name,value",
+    );
+    const metrics = await get(
+      "SELECT COUNT(DISTINCT author) total, COUNT(DISTINCT CASE WHEN created>? THEN author END) today,COUNT(DISTINCT CASE WHEN name='jingle' THEN author END) makers,COUNT(DISTINCT CASE WHEN name IN ('forecast','forecastCategory') THEN author END) listeners FROM events",
+      Date.now() - 86400000,
+    );
+    return { events, metrics };
+  }
+  const counts = () => db.pg ? db.statistics(statistics) : statistics();
+  if (!post && path === "/admin/api/statistics") return send(await counts());
+  if (!post && path === "/admin/api/state") {
+    const page = query.get("before");
+    const limit = db.pg ? 250 : -1;
+    check(!page || /^[1-9][0-9]{0,9}$/.test(page));
+    const rows = (await all("SELECT id,kind,author,status,data,rev,mime FROM entries" +
+      (page ? " WHERE id<?" : "") + " ORDER BY id DESC LIMIT ?", ...(page ? [Number(page), limit] : [limit]))).map(unpack);
+    await decorateStories(rows);
+    const next = rows.length === limit ? rows.at(-1).id : null;
+    if (page) return send({ rows, next });
+    return send({
+      rows, next, stream: await context.stream(binding(sid)),
+      config,
+      version: settings.rev,
+      documents: Object.fromEntries((await all("SELECT kind,name FROM site_documents")).map(({ kind, name }) => [kind, name])),
+      ...await counts(),
+      blocked: (await all("SELECT author FROM blocks")).map((r) => r.author),
+      answerRounds: (await all("SELECT round,correct,draw FROM answer_rounds ORDER BY round")).map((r) => ({
+        ...r, draw: summarizeDraw(JSON.parse(r.draw)),
+      })),
+      answerDrawOpen: answerRounds.filter((round) => config.preview || phaseAt(config) > round),
+    });
+  }
+  if (post && path === "/admin/api/answer-key") {
+    check(answerRounds.includes(b.round));
+    await db.lock("round/" + b.round);
+    const correct = string(b.correct, 40, 1);
+    check(keyFor(correct));
+    const result = await run(`INSERT INTO answer_rounds(round,correct) VALUES(?,?)
+      ON CONFLICT(round) DO UPDATE SET correct=excluded.correct WHERE answer_rounds.draw IS NULL`,
+      b.round, correct);
+    check(result.changes, "Результат уже зафиксирован", 409);
+    await audit("answer-key", b.round);
+    return send({ ok: true });
+  }
+  if (post && path === "/admin/api/answer-draw") {
+    check(answerRounds.includes(b.round));
+    check(config.preview || phaseAt(config) > b.round, "Дождитесь окончания приема ответов", 409);
+    await db.lock("round/" + b.round);
+    const item = await get("SELECT correct,draw FROM answer_rounds WHERE round=?", b.round);
+    check(item?.correct, "Сначала сохраните правильный ответ");
+    check(!item.draw, "Розыгрыш по этому окошку уже проведен", 409);
+    check(b.correct === item.correct, "Правильный ответ изменился. Обновите список", 409);
+    const entries = (await all(`SELECT id,kind,status,data FROM entries
+      WHERE kind='answers' AND ${db.roundExpr}=? AND author NOT IN (SELECT author FROM blocks)
+      ORDER BY id`, b.round)).map(unpack);
+    const candidates = eligibleAnswers(entries, b.round, item.correct);
+    check(candidates.length, "Нет верных ответов от подтвержденных участников");
+    const hash = digest(answerSnapshot(b.round, item.correct, candidates));
+    check(b.hash === hash, "Список участников изменился. Обновите список", 409);
+    const draw = { round: b.round, correct: item.correct, candidates, hash, at: Date.now(),
+      winnerIndex: randomInt(candidates.length) };
+    await run("UPDATE answer_rounds SET draw=? WHERE round=?", JSON.stringify(draw), b.round);
+    await audit("answer-draw", b.round);
+    return send(summarizeDraw(draw));
+  }
+  if (!post && /^\/admin\/api\/answer-draw\/(8|9|10|11)$/.test(path)) {
+    const row = await get("SELECT draw FROM answer_rounds WHERE round=?", Number(path.split("/").at(-1)));
+    check(row?.draw, "Розыгрыш еще не проведен", 404);
+    return send(JSON.parse(row.draw));
+  }
+  if (!post && /^\/admin\/media\/\d+$/.test(path)) {
+    const row = await get("SELECT file,mime,data FROM entries WHERE id=?", Number(path.split("/").pop()));
+    check(row, "Файл не найден", 404);
+    const fixture = JSON.parse(row.data).fixture;
+    if (fixture === "audio")
+      return send(readFileSync(join(root, "../assets/snd/v1.mp3")), "audio/mpeg");
+    if (fixture === "card")
+      return send(readFileSync(join(root, "../assets/img/p13/radio.webp")), "image/webp");
+    check(row.file, "Файл не найден", 404);
+    return send(row.file, row.mime);
+  }
+  if (post && path === "/admin/api/settings") {
+    const next = configOf(b.config);
+    check(b.version === settings.rev, "Настройки уже изменились. Откройте раздел заново", 409);
+    const changed = await run("UPDATE settings SET rev=rev+1,data=? WHERE id=1 AND rev=?", JSON.stringify(next), settings.rev);
+    check(changed.changes, "Настройки уже изменились", 409);
+    await audit("settings");
+    return send({ ok: true });
+  }
+  if (post && path === "/admin/api/message") {
+    check(config.chat, "Включите чат в настройках");
+    const id = await insert({
+      kind: "chat",
+      name: string(b.name, 60, 1),
+      text: string(b.text, 300, 1),
+      host: true,
+      author: "studio",
+      created: Date.now(),
+      status: "approved",
+    });
+    await audit("message", id);
+    return send({ id });
+  }
+  if (post && path === "/admin/api/edit") {
+    check(Number.isSafeInteger(b.id));
+    if (b.action === "block") {
+      const owner = await get("SELECT author FROM entries WHERE id=?", b.id);
+      if (owner) await db.lock("author/" + owner.author);
+    }
+    const x = await get("SELECT * FROM entries WHERE id=?" + db.forUpdate, b.id);
+    check(x && x.rev === b.rev, "Заявка уже изменилась. Обновите список", 409);
+    const data = JSON.parse(x.data);
+    if (b.action === "block") {
+      check(!data.host && typeof b.blocked === "boolean");
+      if (b.blocked) await run("INSERT INTO blocks VALUES(?) ON CONFLICT DO NOTHING", x.author);
+      else await run("DELETE FROM blocks WHERE author=?", x.author);
+      await run("UPDATE entries SET rev=rev+1 WHERE author=?", x.author);
+    } else {
+      let status = x.status;
+      if (b.action === "status") {
+        check(
+          ["approved", "rejected", "pending"].includes(b.status) ||
+            (onAir.includes(x.kind) && b.status === "aired"),
+        );
+        check(
+          !(x.kind === "greetings" && !data.consent && b.status === "aired"),
+          "Автор не разрешил передачу в эфир",
+        );
+        status = b.status;
+      } else if (b.action === "track") {
+        check(x.kind === "tracks" && regions.includes(b.region));
+        data.original ??= data.text;
+        data.text = string(b.text, 160, 2);
+        data.region = b.region;
+      } else {
+        check(x.kind === "stories" && ["interesting", "selected"].includes(b.action));
+        if (b.action === "selected" && !data.selected)
+          check(data.consent === true, "Автор не разрешил озвучить историю в эфире");
+        data[b.action] = !data[b.action];
+      }
+      await run(
+        "UPDATE entries SET data=?,status=?,rev=rev+1 WHERE id=?",
+        JSON.stringify(data),
+        status,
+        x.id,
+      );
+    }
+    await audit(b.action === "status" ? b.status : b.action, x.id);
+    return send({ ok: true });
+  }
+  return send({ error: "Страница не найдена" }, undefined, 404);
+}

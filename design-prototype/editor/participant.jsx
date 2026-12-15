@@ -1,16 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { defaults } from "./shared.mjs";
+import { command, watch, updateSnapshot } from "./stream";
 const mode = document.querySelector('meta[name="radio-local"]')?.content;
 export const linked = Boolean(mode);
 export const publicPreview = mode === "public-preview";
 export const accountLogin = document.querySelector('meta[name="radio-accounts"]')?.content === "email";
 async function local(path, data, signal) {
-  const r = await fetch(
-    "/local/" + path,
-    data
-      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data), signal }
-      : { cache: "no-store" },
-  );
+  const r = await command("/local/" + path, data, signal);
   let res = await r.json();
   if (!r.ok) throw Error(res.error);
   return res;
@@ -21,6 +17,9 @@ export async function allowedEmail(email) {
 }
 export function sendAccountCode(profile) {
   return local("account-code", profile);
+}
+export function mailStatus(job) {
+  return local("mail-status", { job });
 }
 export async function verifyAccountCode(code) {
   return (await local("account-verify", { code })).member;
@@ -40,7 +39,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
     [documents, setDocuments] = useState([]),
     [memberReady, setMemberReady] = useState(!accountLogin),
     last = useRef(),
-    generation = useRef(0),
+    feed = useRef(),
     saved = useRef(""),
     first = useRef(true);
   function apply(data) {
@@ -117,11 +116,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
       minute: "2-digit",
     });
   }
-  async function refresh() {
-    const n = ++generation.current;
-    const data = await local("state", { email: user?.email }, AbortSignal.timeout(3000));
-    if (n === generation.current) apply(data);
-  }
+  const refresh = () => feed.current.refresh();
   useEffect(() => {
     if (!linked) return;
     first.current = true;
@@ -130,24 +125,27 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
     const fallback = accountLogin && setTimeout(() => setMemberReady(true), 1100);
     let warned = false;
     let disposed = false;
-    const poll = () =>
-      refresh().catch(() => {
+    let snapshot;
+    feed.current = watch("/local/ws",
+      async () => {
+        snapshot = await local("state", { email: user?.email }, AbortSignal.timeout(6000));
+        if (!disposed) apply(snapshot);
+        return snapshot.stream;
+      },
+      (events) => {
+        if (updateSnapshot(snapshot, events)) return true;
+        apply(snapshot);
+      },
+      () => {
         if (disposed || warned || !first.current) return;
         warned = true;
         setMemberReady(true);
         notify(publicPreview ? "Не удалось обновить данные. Попробуем еще раз" : "Нет связи с кабинетом редактора");
       });
-    poll();
-    const clock = setInterval(() => {
-      if (!document.hidden) poll();
-    }, 3500);
-    window.addEventListener("focus", poll);
     return () => {
       disposed = true;
       clearTimeout(fallback);
-      clearInterval(clock);
-      window.removeEventListener("focus", poll);
-      generation.current++;
+      feed.current.close();
     };
   }, [user?.email, user?.verified, user?.city]);
   async function submit(kind, data) {

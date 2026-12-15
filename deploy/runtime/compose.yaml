@@ -1,0 +1,116 @@
+# Separate single-host stack. The existing master release pipeline does not use this file.
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+x-env: &env
+  MTS_PUBLIC_ORIGIN: ${MTS_PUBLIC_ORIGIN:?Set HTTPS origin}
+  MTS_ACCOUNTS: ${MTS_ACCOUNTS:-preview}
+  MTS_DATABASE_URL: postgresql://mts_app:${MTS_APP_PASSWORD:?Use a random hex password}@db:5432/mts
+  MTS_REDIS_URL: redis://:${MTS_REDIS_PASSWORD:?Use a random hex password}@redis:6379/0
+x-node: &node
+  <<: *service
+  image: ${MTS_IMAGE:?Set application image}
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  networks: [private]
+  command: ["node", "editor/runtime/main.mjs"]
+  depends_on:
+    migrate: {condition: service_completed_successfully}
+    redis: {condition: service_healthy}
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9091/health/ready').then(r=>process.exit(r.ok?0:1))"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+services:
+  db:
+    <<: *service
+    image: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    networks: [private]
+    environment:
+      POSTGRES_DB: mts
+      POSTGRES_PASSWORD: ${MTS_DB_PASSWORD:?Use a separate random hex password}
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "mts"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  redis:
+    <<: *service
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    networks: [private]
+    environment:
+      REDISCLI_AUTH: ${MTS_REDIS_PASSWORD}
+    command: ["sh", "-ec", "printf 'requirepass %s\\n' \"$$REDISCLI_AUTH\" | exec redis-server - --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction"]
+    user: redis
+    volumes: [cache:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 12
+  migrate:
+    image: ${MTS_IMAGE}
+    command: ["node", "editor/runtime/migrate.mjs"]
+    networks: [private]
+    healthcheck: {disable: true}
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      MTS_MIGRATION_URL: postgresql://postgres:${MTS_DB_PASSWORD}@db:5432/mts
+      MTS_APP_PASSWORD: ${MTS_APP_PASSWORD}
+      MTS_EDITOR_PASSWORD: ${MTS_EDITOR_PASSWORD:-}
+  api:
+    <<: *node
+    environment:
+      <<: *env
+      MTS_ROLE: api
+      MTS_MAIL_KEY: ${MTS_MAIL_KEY:-}
+      MTS_MAIL_QUEUE_LIMIT: ${MTS_MAIL_QUEUE_LIMIT:-2000}
+  gateway:
+    <<: *node
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+    environment:
+      <<: *env
+      MTS_ROLE: gateway
+  relay:
+    <<: *node
+    environment:
+      <<: *env
+      MTS_ROLE: relay
+  worker:
+    <<: *node
+    networks: [private, outbound]
+    stop_grace_period: 45s
+    environment:
+      <<: *env
+      MTS_ROLE: worker
+      MTS_MAIL_KEY: ${MTS_MAIL_KEY:-}
+      MTS_PARTICIPANT_SMTP_URL: ${MTS_PARTICIPANT_SMTP_URL:-}
+      MTS_PARTICIPANT_MAIL_FROM: ${MTS_PARTICIPANT_MAIL_FROM:-}
+      MTS_MAIL_CONCURRENCY: ${MTS_MAIL_CONCURRENCY:-8}
+      MTS_MAIL_PER_SECOND: ${MTS_MAIL_PER_SECOND:-10}
+  router:
+    <<: *service
+    image: nginx:alpine@sha256:54f2a904c251d5a34adf545a72d32515a15e08418dae0266e23be2e18c66fefa
+    networks: [private, entry]
+    ports: ["127.0.0.1:${MTS_BIND_PORT:-18292}:8080"]
+    volumes: ["./nginx.conf:/etc/nginx/nginx.conf:ro"]
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+    depends_on:
+      api: {condition: service_healthy}
+      gateway: {condition: service_healthy}
+networks:
+  private: {internal: true}
+  outbound: {}
+  entry: {}
+volumes:
+  pg: {}
+  cache: {}

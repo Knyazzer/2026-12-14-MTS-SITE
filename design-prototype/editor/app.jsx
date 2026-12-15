@@ -31,6 +31,7 @@ import {
 } from "./shared.mjs";
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
+import { command, watch, rankStories } from "./stream";
 const localTime = (ts) =>
   new Date(ts).toLocaleString("ru-RU", {
     day: "2-digit",
@@ -47,19 +48,8 @@ const buttonText = {
   pending: "На модерацию",
 };
 async function api(action, body) {
-  const document = body instanceof File;
-  const res = await fetch(
-    "/admin/api/" + action,
-    body
-      ? {
-          method: "POST",
-          headers: document
-            ? { "Content-Type": "application/pdf", "X-Document-Name": encodeURIComponent(body.name) }
-            : { "Content-Type": "application/json" },
-          body: document ? body : JSON.stringify(body),
-        }
-      : { cache: "no-store" },
-  );
+  const url = "/admin/api/" + action;
+  const res = await (body ? command(url, body) : fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) }));
   if (res.status === 413) throw new Error("Слишком большой файл");
   let value = await res.json();
   if (!res.ok)
@@ -185,10 +175,17 @@ function Panel() {
     const n = ++counter.current;
     try {
       const d = await api("state");
+      while (d.next && n === counter.current) {
+        const page = await api("state?before=" + d.next);
+        d.rows.push(...page.rows);
+        d.next = page.next;
+      }
       if (n === counter.current) {
+        d.rows = rankStories(d.rows);
         set(d);
         fail("");
       }
+      return d.stream;
     } catch (e) {
       if (n !== counter.current) return;
       if (e.status === 401) leave();
@@ -205,18 +202,60 @@ function Panel() {
   }
   effect(start, []);
   effect(() => {
+    if (!user?.login || tab !== "stats") return;
+    let active = true;
+    async function update() {
+      if (document.hidden) return;
+      try {
+        const stats = await api("statistics");
+        if (active) set((old) => old && { ...old, ...stats });
+      } catch (error) {
+        if (active && error.status === 401) leave();
+      }
+    }
+    update();
+    const timer = setInterval(update, 15000);
+    return () => { active = false; clearInterval(timer); };
+  }, [tab, user?.login]);
+  effect(() => {
     if (!user?.login) return;
-    refresh();
-    const interval = setInterval(() => {
-      if (!document.hidden && !inFlight.current) refresh();
-    }, 5000);
-    const onFocus = () => {
-      if (!inFlight.current) refresh();
-    };
-    window.addEventListener("focus", onFocus);
+    // Merge moderation changes by revision. Rebuild only for settings, bulk updates or gaps.
+    let active = true, timer, fetching = false;
+    const pending = new Set();
+    async function flush() {
+      timer = null;
+      if (fetching) return;
+      const ids = [...pending];
+      pending.clear();
+      if (ids.length > 100) return channel.refresh();
+      fetching = true;
+      try {
+        const { rows } = await api("rows?ids=" + ids.join(","));
+        if (active) set((old) => {
+          if (!old) return old;
+          const byId = new Map(old.rows.map((row) => [row.id, row]));
+          for (const row of rows) {
+            if ((byId.get(row.id)?.rev ?? -1) <= row.rev) byId.set(row.id, row);
+          }
+          return { ...old, rows: rankStories([...byId.values()].sort((a, b) => b.id - a.id)) };
+        });
+      } catch {
+        if (active) channel.refresh();
+      } finally {
+        fetching = false;
+        if (active && pending.size) timer ??= setTimeout(flush, 300);
+      }
+    }
+    const channel = watch("/admin/ws", refresh, (events) => {
+      if (events.some((event) => !event.id)) return true;
+      for (const event of events) pending.add(event.id);
+      timer ??= setTimeout(flush, 300);
+    }, () => fail("Нет связи с кабинетом"));
     return () => {
-      clearInterval(interval);
-      window.removeEventListener("focus", onFocus);
+      active = false;
+      clearTimeout(timer);
+      counter.current++;
+      channel.close();
     };
   }, [user?.login]);
   async function mutate(action, fields = {}, msg = "") {
