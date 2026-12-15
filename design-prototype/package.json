@@ -1,7 +1,11 @@
 {
   "scripts": {
-    "build": "node build.cjs && node editor/build.cjs",
-    "test": "node --test editor/server.test.mjs media.test.mjs",
+    "build": "node build.cjs && node build-public.cjs && node editor/build.cjs",
+    "build:demo": "node build.cjs",
+    "build:public": "node build-public.cjs",
+    "export:cdn": "node export-cdn.mjs",
+    "test": "node --test editor/server.test.mjs media.test.mjs delivery.test.mjs",
+    "test:browser": "node --test delivery.browser.mjs",
     "start": "node editor/server.mjs"
   },
   "dependencies": {
@@ -11,5 +15,10 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "russia-cities-data": "^1.0.6"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.0",
+    "sharp": "0.35.6",
+    "subset-font": "2.10.0"
   }
 }

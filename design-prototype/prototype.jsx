@@ -288,6 +288,7 @@ function App() {
   };
   effect(() => {
     if (accountLogin && portal.memberReady && !s.user?.verified && screen === null) change("login");
+    if (accountLogin && s.user?.verified && screen === "login") change(null);
   }, [portal.memberReady, s.user?.verified, screen]);
   effect(() => {
     let onBack = () => {
@@ -582,6 +583,7 @@ function Calendar() {
   let { phase, s, available, visit, notify } = useDemo();
   let [feature, show] = state(phase > 0 && phase <= 12 ? phase : 1),
     [active, turn] = state(0),
+    [hovered, hover] = state(0),
     [locked, shake] = state(0),
     finger = ref(0),
     swiped = ref(false),
@@ -636,12 +638,16 @@ function Calendar() {
           hero ? (n === 6 || n === 12 ? "tall" : n === 7 ? "wide" : "") : "",
         ].join(" ")}
         style={{ "--door-back": doorBackColors[n - 1], gridArea: hero ? undefined : "n" + n }}
+        onPointerMove={(e) => {
+          if (e.pointerType === "mouse" && available(n)) hover(n);
+        }}
+        onPointerLeave={() => hover(0)}
         onClick={() => {
           if (!hero || !swiped.current) open(n);
         }}
       >
-        <img src={door(n, "o")} alt="" />
-        <img className="symbol" src={ART[doorSymbols[n]]} alt="" />
+        {(seen || active === n || hovered === n) && <img src={door(n, "o")} alt="" />}
+        {(seen || active === n) && <img className="symbol" src={ART[doorSymbols[n]]} alt="" />}
         <span className="leaf" aria-hidden="true">
           <img draggable="false" src={door(n)} alt="" />
         </span>
@@ -703,6 +709,7 @@ function Calendar() {
   );
 }
 function Broadcast() {
+  const [activated, activate] = state(!publicPreview);
   const {
     radio,
     offline,
@@ -722,8 +729,8 @@ function Broadcast() {
     offline ||
     [5, 7, 12, "mapEditor"].includes(modal);
   return (
-    <div className={"cinema " + (interrupted ? "pre" : "")}>
-      {!interrupted ? (
+    <div className={"cinema " + (interrupted || !activated ? "pre" : "")}>
+      {!interrupted && activated ? (
         config.video ? (
           <iframe
             className="comdiPlayer"
@@ -746,6 +753,11 @@ function Broadcast() {
             распаковка
           </b>
           <img className="pLogo" src={kv("mts-logo")} alt="" />
+          {!interrupted && (
+            <button type="button" className="vplay" aria-label="Подключить видеоэфир" onClick={() => activate(true)}>
+              <Play aria-hidden="true" />
+            </button>
+          )}
           {offline ? (
             <button className="reconnect" onClick={() => down(false)}>
               <RefreshCw />
@@ -753,7 +765,7 @@ function Broadcast() {
             </button>
           ) : (
             radio.active && (
-              <button className="reconnect" onClick={radio.stop}>
+              <button className="reconnect" onClick={() => { radio.stop(); activate(true); }}>
                 <Tv />
                 Вернуться к видео
               </button>

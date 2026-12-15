@@ -9,8 +9,9 @@ export async function mix(picks) {
   const decoder = new OfflineAudioContext(2, 1, rate);
   const stereo = await Promise.all(
     clips.map(async (clip) => {
-      const bytes = Uint8Array.from(atob(source(clip).split(",")[1]), (c) => c.charCodeAt(0));
-      const audio = await decoder.decodeAudioData(bytes.buffer);
+      const response = await fetch(source(clip));
+      if (!response.ok) throw Error("Не удалось загрузить запись");
+      const audio = await decoder.decodeAudioData(await response.arrayBuffer());
       return [audio.getChannelData(0), audio.getChannelData(audio.numberOfChannels - 1)];
     }),
   );

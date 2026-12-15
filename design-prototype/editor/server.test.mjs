@@ -45,8 +45,14 @@ test("Публичный сайт и защищенный кабинет с па
   const home = await request("/");
   assert.equal(home.status, 200);
   assert.equal(home.headers["www-authenticate"], undefined);
+  assert.equal(home.headers["set-cookie"], undefined);
+  assert.match(home.headers["cache-control"], /public, max-age=0, s-maxage=60/);
+  assert.equal((await request("/?campaign=test")).headers.etag, home.headers.etag);
+  assert.equal((await request("/", { host: "other.test" })).status, 403);
+  assert.equal((await request("/assets/missing.js")).status, 404);
   const guestState = await request("/local/state");
   assert.equal(guestState.status, 200);
+  assert.equal(guestState.headers["cache-control"], "no-store");
   const [guestCookie] = guestState.headers["set-cookie"][0].split(";");
   const stateForGuest = async () => (await request("/local/state", { cookie: guestCookie })).json();
   const likeStory = (story, liked, cookie = guestCookie) =>
@@ -63,6 +69,8 @@ test("Публичный сайт и защищенный кабинет с па
   assert.match(cookie, /; Secure$/);
   const result = await request("/admin/api/state", { cookie: cookie.split(";")[0] });
   assert.equal(result.status, 200);
+  assert.equal(result.headers["cache-control"], "no-store");
+  assert.equal((await request("/admin")).headers["cache-control"], "no-store");
   assert.deepEqual((await result.json()).rows, []);
   const db = new DatabaseSync(join(dir, "radio.sqlite"));
   const text = "Мы запустили новый проект вместе с коллегами.";

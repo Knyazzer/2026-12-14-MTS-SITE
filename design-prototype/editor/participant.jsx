@@ -4,11 +4,11 @@ const mode = document.querySelector('meta[name="radio-local"]')?.content;
 export const linked = Boolean(mode);
 export const publicPreview = mode === "public-preview";
 export const accountLogin = document.querySelector('meta[name="radio-accounts"]')?.content === "email";
-async function local(path, data) {
+async function local(path, data, signal) {
   const r = await fetch(
     "/local/" + path,
     data
-      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data), signal }
       : { cache: "no-store" },
   );
   let res = await r.json();
@@ -113,16 +113,23 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
   }
   async function refresh() {
     const n = ++generation.current;
-    const data = await local("state", { email: user?.email });
+    const data = await local("state", { email: user?.email }, AbortSignal.timeout(3000));
     if (n === generation.current) apply(data);
   }
   useEffect(() => {
     if (!linked) return;
     first.current = true;
     saved.current = "";
+    // Let a returning session arrive during the intro, but never block the form on the API.
+    const fallback = accountLogin && setTimeout(() => setMemberReady(true), 1100);
+    let warned = false;
+    let disposed = false;
     const poll = () =>
       refresh().catch(() => {
-        if (first.current) notify("Нет связи с кабинетом редактора");
+        if (disposed || warned || !first.current) return;
+        warned = true;
+        setMemberReady(true);
+        notify(publicPreview ? "Не удалось обновить данные. Попробуем еще раз" : "Нет связи с кабинетом редактора");
       });
     poll();
     const clock = setInterval(() => {
@@ -130,6 +137,8 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
     }, 3500);
     window.addEventListener("focus", poll);
     return () => {
+      disposed = true;
+      clearTimeout(fallback);
       clearInterval(clock);
       window.removeEventListener("focus", poll);
       generation.current++;
