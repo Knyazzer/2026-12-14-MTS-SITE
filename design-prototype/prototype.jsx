@@ -1995,10 +1995,12 @@ function Profile() {
           </Btn>
         </div>
       )}
-      <Btn onClick={() => go("gallery")}>
-        <Picture />
-        Мои открытки · {s.cards.length}
-      </Btn>
+      {s.cards.length > 0 && (
+        <Btn onClick={() => go("gallery")}>
+          <Picture />
+          Мои открытки · {s.cards.length}
+        </Btn>
+      )}
       <div className="row">
         <Btn soft onClick={() => go("help")}>
           Поддержка
