@@ -271,10 +271,13 @@ small,
   box-shadow: 0 8px 22px #ff003248;
   margin-right: auto;
 }
+.layout header .guide,
+.date {
+  border-radius: 12px;
+}
 .date {
   font-size: 14px;
   background: #fff;
-  border-radius: 12px;
   padding: 10px 18px;
   font-weight: 500;
   box-shadow: 0 6px 18px #4637aa1f;
