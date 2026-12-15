@@ -1792,7 +1792,7 @@ function Login() {
             </span>
           </div>
           <ErrorText text={err} />
-          <Btn type="submit" disabled={busy}>Получить код</Btn>
+          <Btn type="submit" disabled={busy || !data.terms}>Получить код</Btn>
         </>
       ) : (
         <>

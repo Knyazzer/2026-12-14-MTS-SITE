@@ -170,6 +170,13 @@ for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 
       assert.deepEqual(await terms.getByRole("button").allTextContents(), [
         "согласие на\u00a0обработку персональных данных", "правила акции",
       ]);
+      const consent = terms.getByRole("checkbox");
+      const requestCode = page.getByRole("button", { name: "Получить код", exact: true });
+      assert.equal(await requestCode.isEnabled(), false);
+      await consent.check();
+      assert.equal(await requestCode.isEnabled(), true);
+      await consent.uncheck();
+      assert.equal(await requestCode.isEnabled(), false);
     } else {
       await page.getByRole("button", { name: "Слушать эфир" }).click();
       await page.waitForFunction(() => window.blocked.includes("media-src"));
