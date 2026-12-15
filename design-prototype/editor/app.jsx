@@ -32,7 +32,8 @@ import {
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 import { command, watch, rankStories } from "./stream";
-const sidebarSections = ["tracks", ...Object.keys(sections).filter((key) => key !== "tracks")];
+const firstSidebarSections = ["tracks", "stories"];
+const sidebarSections = [...firstSidebarSections, ...Object.keys(sections).filter((key) => !firstSidebarSections.includes(key))];
 const localTime = (ts) =>
   new Date(ts).toLocaleString("ru-RU", {
     day: "2-digit",
