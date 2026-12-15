@@ -12,7 +12,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { sound, stopSound, save } from "./media";
-import { cityPoint, regionOf } from "./map-geography.mjs";
+import { cityPoint, mapRegionOf } from "./map-geography.mjs";
 
 export const regions = [
   [
@@ -64,7 +64,9 @@ export const effects = [
 const effectURL = (i) => ART[(effects[i][1] ? "snd/e" + effects[i][1] : "map-demo/fx" + (i + 1)) + ".mp3"];
 const track = (region, final) => (final ? "mix" : "base") + region;
 const recording = (key) => ART["map-demo/" + key + ".mp3"];
-const cities = [...CITIES, ["Минск", "Беларусь"]];
+const mapCityIds = CITIES.flatMap((city, id) => mapRegionOf(city) === null ? [] : [id]);
+const mapCities = mapCityIds.map((id) => CITIES[id]);
+const validMapVote = (vote) => mapRegionOf(CITIES[vote.city]) !== null;
 const paths = new Map(
   Array.from(
     atob(ART["img/map/russia.svg"].split(",")[1]).matchAll(/<path id="([^"]+)" d="([^"]+)"/g),
@@ -173,11 +175,12 @@ function Rating({ region, votes }) {
 export function AudioMap({ demo, Btn, Suggest, Wave }) {
   const { s, mapData, setMapData, live, after, complete, notify, offline, home } = demo;
   const account = s.user.email.trim().toLowerCase(),
-    vote = mapData.votes.find((v) => v.account === account);
+    votes = mapData.votes.filter(validMapVote),
+    vote = votes.find((v) => v.account === account);
   const published = live || after,
     voting = !published && !vote;
   const [city, setCity] = useState(vote?.city ?? s.user.city),
-    own = regionOf(cities[city]);
+    own = mapRegionOf(CITIES[city]);
   const [region, select] = useState(own ?? 7),
     [final, version] = useState(published),
     [step, stage] = useState("map"),
@@ -187,7 +190,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
   const current = track(region, final),
     listening = active === current;
   const [title, genre] = regions[region],
-    pin = vote && cityPoint(cities[vote.city]);
+    pin = vote && cityPoint(CITIES[vote.city]);
   const pane = useRef(),
     pending = useRef(false);
   useLayoutEffect(() => {
@@ -222,7 +225,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
     pending.current = true;
     const entry = { account, region: own, city, fx };
     setMapData((old) =>
-      old.votes.some((x) => x.account === account) ? old : { ...old, votes: [...old.votes, entry] },
+      old.votes.some((x) => x.account === account && validMapVote(x)) ? old : { ...old, votes: [...old.votes, entry] },
     );
     trackEvent("map", [own, fx]);
     complete(7);
@@ -235,7 +238,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
   }
   const chosen = fx !== null;
   const hometown = own !== null && regions[own][0];
-  const place = cities[city],
+  const place = own === null ? null : CITIES[city],
     area = place && place[0] !== place[1] ? ", " + place[1] : "";
   return (
     <div className="soundscape stack" tabIndex={-1} ref={pane}>
@@ -245,16 +248,17 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
             <div className="location7">
               <Suggest
                 label="Твой город"
-                items={cities}
+                items={mapCities}
                 initial={place?.[0]}
                 placeholder="Начни вводить город"
-                choose={(i) => {
+                choose={(option) => {
                   silence();
-                  setCity(i);
+                  const id = mapCityIds[option];
+                  setCity(id);
                   choose(null);
                   heardOwn(false);
-                  const id = regionOf(cities[i]);
-                  if (id !== null) select(id);
+                  const nextRegion = mapRegionOf(CITIES[id]);
+                  if (nextRegion !== null) select(nextRegion);
                 }}
               />
               <div className="homeRegion" aria-live="polite">
@@ -267,11 +271,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
                     </strong>
                   </>
                 ) : (
-                  <small>
-                    {place
-                      ? "Для Минска еще уточняем регион МТС. Пока можно слушать карту."
-                      : "Выбери город из списка, чтобы проголосовать"}
-                  </small>
+                  <small>Выбери город из списка, чтобы проголосовать</small>
                 )}
               </div>
             </div>
@@ -319,11 +319,6 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
                   role="img"
                   aria-label={"Музыкальная карта. Выбран регион " + title}
                 >
-                  <defs>
-                    <pattern id="map-claims-hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-                      <line x1="0" x2="0" y1="0" y2="10" stroke="white" strokeWidth="4" />
-                    </pattern>
-                  </defs>
                   {regions.map(([name, , color], i) => (
                     <path
                       key={i}
@@ -336,13 +331,6 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
                       <title>{name}</title>
                     </path>
                   ))}
-                  <path
-                    className="mapClaims"
-                    d={paths.get("claimed-territories")}
-                    fill="url(#map-claims-hatch)"
-                    fillRule="evenodd"
-                    aria-hidden="true"
-                  />
                   {pin && (
                     <g className="glow7" transform={"translate(" + pin.join(" ") + ")"}>
                       <circle r="31" />
@@ -352,7 +340,6 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
                 </svg>
                 <span className="tag7">{final ? "Финальная версия" : "Исходная версия"} · Демо</span>
               </div>
-              <p className="mapLegend">Штриховка — территории Украины, на которые претендует Россия.</p>
               <div className="deck7">
                 <button
                   className="disc7"
@@ -421,7 +408,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
             </>
           ) : (
             <>
-              <Rating votes={mapData.votes} region={region} />
+              <Rating votes={votes} region={region} />
               <Btn soft onClick={home}>
                 К календарю
               </Btn>
@@ -611,7 +598,8 @@ function exportRows(name, rows) {
 }
 export function MapEditor({ demo, Btn, Line }) {
   const { mapData, setMapData, notify } = demo,
-    { files, votes, traditions } = mapData;
+    { files, traditions } = mapData,
+    votes = mapData.votes.filter(validMapVote);
   const [region, select] = useState(7),
     [pending, stage] = useState({});
   const { play, silence, active } = usePlayback(demo);
@@ -719,7 +707,7 @@ export function MapEditor({ demo, Btn, Line }) {
         onClick={() =>
           exportRows("votes", [
             ["Город", "Субъект", "Регион", "Звук"],
-            ...votes.map((v) => [...cities[v.city].slice(0, 2), regions[v.region][0], effects[v.fx][0]]),
+            ...votes.map((v) => [...CITIES[v.city].slice(0, 2), regions[v.region][0], effects[v.fx][0]]),
           ])
         }
       >

@@ -11,21 +11,30 @@ const districts = {
   "Северо-Кавказский": 6,
 };
 
+const excludedMapSubjects = new Set([
+  "Республика Крым",
+  "Севастополь",
+  "Донецкая Народная Республика",
+  "Луганская Народная Республика",
+  "Запорожская область",
+  "Херсонская область",
+]);
+
 export function regionOf(city) {
   if (!city || city[0] === "Минск") return null;
   if (city[1] === "Москва" || city[1] === "Московская область") return 7;
   return districts[city[2]] ?? null;
 }
 
-export function cityPoint([name, subject, , latitude, longitude]) {
+export function mapRegionOf(city) {
+  return excludedMapSubjects.has(city?.[1]) ? null : regionOf(city);
+}
+
+export function cityPoint([name, subject, , lat, lon]) {
   // Keep markers on land where the coastline is simplified at map scale.
   const coastalPoint = coastalMarkers[name + "|" + subject];
   if (coastalPoint) return coastalPoint;
 
-  // The upstream directory has coordinates of a different Pervomaisk.
-  const [lat, lon] = name === "Первомайск" && subject === "Луганская Народная Республика"
-    ? [48.62939, 38.55051]
-    : [latitude, longitude];
   const rho = 2 * 6371007 * Math.sin(((90 - lat) * Math.PI) / 360);
   const angle = ((lon - 90) * Math.PI) / 180;
   return [
