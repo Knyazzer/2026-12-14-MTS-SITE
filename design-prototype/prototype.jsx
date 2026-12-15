@@ -2140,7 +2140,7 @@ function Forecast() {
             <h3 ref={viewFocus} tabIndex={-1}>{station.name}</h3>
             <p>{prediction}</p>
           </div>
-          <Btn onClick={saveForecast}>Сохранить карточку</Btn>
+          <Btn onClick={saveForecast}>Сохранить предсказание</Btn>
           <Btn soft onClick={() => pick(-1)}>Настроиться на другую частоту</Btn>
         </>
       ) : (
