@@ -18,32 +18,25 @@ import {
   Send,
   LockKeyhole,
   Gift,
-  Music2,
-  Radio,
   Image as Picture,
-  MapPin,
   Tv,
-  AudioLines,
   ChevronRight,
   ChevronLeft,
   ChevronDown,
-  Check,
   X,
   Download,
-  Share2,
   Heart,
   UserRound,
   RefreshCw,
   Copy,
-  Phone,
   ArrowDown,
   SlidersHorizontal,
   Mail,
-  Stars,
   Camera,
   ArrowLeft,
   Headphones,
   Clock,
+  Check,
   CheckCircle2,
   LoaderCircle,
   Expand,
@@ -52,21 +45,26 @@ import {
   days,
   sample,
   questions,
+  quizNoteTitles,
   quizResults,
-  forecasts,
-  fm,
-  bands,
+  forecastStations,
+  predictions,
   topics,
   jingle,
   backgrounds,
   captions,
   messages,
 } from "./content";
-import { sound, stopSound, save, share, picture, profileArt } from "./media";
+import { sound, stopSound, save, share, picture } from "./media";
 import { mix, source } from "./jingle";
-import { allowedEmail, linked, publicPreview, usePortal, RequestForm, event as trackEvent } from "./editor/participant";
-import { AudioMap, TraditionForm, MapEditor, regions as zones, regionOf } from "./audioMap";
+import {
+  accountLogin, allowedEmail, linked, logoutAccount, publicPreview, RequestForm, sendAccountCode,
+  usePortal, verifyAccountCode, event as trackEvent,
+} from "./editor/participant";
+import { AudioMap, TraditionForm, MapEditor, regions as zones } from "./audioMap";
+import { regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
+import { storyMaxLength, storyMinLength, storyTextError } from "./story-text.mjs";
 const Ctx = createContext(null),
   useDemo = () => useContext(Ctx);
 const kv = (k) => ART["img/kv/" + k + ".webp"],
@@ -80,10 +78,27 @@ const range = (n) => Array.from({ length: n }, (_, i) => i + 1),
       minute: "2-digit",
       timeZone: "Europe/Moscow",
     });
-const icons = [null, Stars, Music2, Radio, Picture, AudioLines, Gift, MapPin, Mic, Mic, Mic, Mic, Tv];
+const doorSymbols = {
+  1: "img/dv2/time.png",
+  2: "img/dv2/music.png",
+  3: "img/dv2/time-forecast.png",
+  4: "img/dv2/megafon.png",
+  5: "img/dv2/music.png",
+  6: "img/dv2/growth.png",
+  7: "img/dv2/location.svg",
+  8: "img/dv2/podcast.png",
+  9: "img/dv2/podcast.png",
+  10: "img/dv2/podcast.png",
+  11: "img/dv2/podcast.png",
+  12: "img/dv2/present.png",
+};
+const doorBackColors = [
+  "#b3b7f5", "#63a1fa", "#e31d20", "#3f65f2", "#d50712", "#cec9e3",
+  "#99a7fb", "#dad5f3", "#df0f24", "#c6cbfb", "#2f81ff", "#c1c4fc",
+];
 const labels = {
   how: ["Как участвовать", "Три шага"],
-  air: ["", "Хочу в эфир!"],
+  air: ["", "Хочу в\u00a0эфир!"],
   request: ["Радио МТС", "Заявка на эфир"],
   greetings: ["Радио МТС", "Передать привет"],
   profile: ["Участник", "Мой профиль"],
@@ -96,6 +111,7 @@ const labels = {
   review: ["Дизайн-прототип", "Сценарии"],
   logout: ["Мой профиль", "Выйти из аккаунта?"],
   policy: ["Документы", "Политика конфиденциальности"],
+  rules: ["Документы", "Правила акции"],
   consent: ["Документы", "Согласие на обработку данных"],
   reset: ["Дизайн-прототип", "Начать заново?"],
   gallery: ["Мой профиль", "Мои открытки"],
@@ -124,9 +140,9 @@ function blank() {
     mix: null,
   };
 }
-function Btn({ children, soft, styleName = "", ...props }) {
+function Btn({ children, soft, variant = soft ? "secondary" : "", styleName = "", ...props }) {
   return (
-    <button type="button" className={"button " + (soft ? "secondary " : "") + styleName} {...props}>
+    <button type="button" className={["button", variant, styleName].filter(Boolean).join(" ")} {...props}>
       {children}
     </button>
   );
@@ -139,9 +155,9 @@ function Line({ title, children }) {
     </label>
   );
 }
-function ErrorText({ text }) {
+function ErrorText({ text, id }) {
   return text ? (
-    <p role="alert" className="error">
+    <p id={id} role="alert" className="error">
       {text}
     </p>
   ) : null;
@@ -227,7 +243,7 @@ function App() {
     note(m);
     timer.current = setTimeout(() => note(""), 3000);
   };
-  const portal = usePortal(s.user, mode, patch, setMapData, notify);
+  const portal = usePortal(s.user, mode, patch, setMapData, notify, (member) => identify(member || sample));
   function stop() {
     radio.stop();
     stopSound();
@@ -262,7 +278,8 @@ function App() {
     note("");
   };
   const leave = () => {
-    if (screen === "login") return;
+    if (screen === "login" && !accountLogin) return;
+    if (screen === "login") loginRound = null;
     if (["consent", "policy", "help", "reset", "logout", "gallery"].includes(screen) && before.current) {
       change(before.current);
       before.current = null;
@@ -302,7 +319,7 @@ function App() {
   };
   const live = phase >= 8 && phase <= 12,
     after = phase === 13,
-    available = (n) => !phase || n <= phase,
+    available = (n) => !phase || n <= phase || (n === 4 && Boolean(s.publishedStories?.length)),
     closed = (n) => after || (n > 7 && n < phase && n < 12);
   const reset = () => {
     if (linked) {
@@ -485,7 +502,6 @@ function HomePage() {
     live,
     after,
     big,
-    grow,
     phase,
     visit: visitLive,
   } = useDemo();
@@ -493,14 +509,16 @@ function HomePage() {
     <div className={"layout " + (live ? "live " : "") + (big ? "expanded" : "")}>
       <header>
         <img className="logo" src={kv("mts-logo")} alt="МТС" />
-        <button className="guide" onClick={() => go("how")}>
+        <Btn soft styleName="guide" onClick={() => go("how")}>
           Как участвовать
-        </button>
+        </Btn>
         <span className="date">
           <i />
           {live ? "В эфире" : after ? "Эфир завершен" : config.header}
         </span>
-        {!publicPreview && <div className="account">
+        {accountLogin && !s.user.verified ? (
+          <Btn soft onClick={() => go("login")}>Войти</Btn>
+        ) : (!publicPreview || s.user.verified) && <div className="account">
           <button onClick={() => go("profile")} aria-label="Мой профиль">
             <UserRound />
             <span>
@@ -508,18 +526,11 @@ function HomePage() {
             </span>
             {s.job && <b className="jobDot" aria-label={s.job} />}
           </button>
-          <button onClick={() => go("logout")}>Выйти</button>
+          <Btn variant="alternate" onClick={() => go("logout")}>Выйти</Btn>
         </div>}
       </header>
       <div className="broadcastLayout">
-        {big && (
-          <div className="expandedVid">
-            <Btn soft onClick={() => grow(false)}>
-              <Minimize2 />
-              Свернуть
-            </Btn>
-          </div>
-        )}
+        {big && <div className="expandedVid" aria-hidden="true" />}
         <main>
           <Calendar key={phase} />
           <aside id="broadcast">
@@ -532,16 +543,6 @@ function HomePage() {
                 <Btn onClick={() => go("air")}>
                   <Mic />
                   Хочу в эфир
-                </Btn>
-                <Btn
-                  soft
-                  onClick={() => {
-                    grow(true);
-                    window.scrollTo({ top: 0, behavior: short() ? "instant" : "smooth" });
-                  }}
-                >
-                  {big ? <Tv /> : <Maximize2 />}
-                  {big ? "К видео" : "Развернуть"}
                 </Btn>
               </div>
             </div>
@@ -563,10 +564,10 @@ function HomePage() {
         </main>
       </div>
       <footer>
-        <button onClick={() => go("how")}>Как участвовать</button>Новогодний радиоэфир <span>·</span>
+        <Btn soft onClick={() => go("how")}>Как участвовать</Btn>Новогодний радиоэфир <span>·</span>
         <button onClick={() => go("consent")}>Согласие на обработку данных</button>
         <span>·</span>
-        <button onClick={() => go("policy")}>Политика конфиденциальности</button>
+        <button onClick={() => go("rules")}>Правила акции</button>
         <span>·</span>
         <button onClick={() => go("help")}>Техническая поддержка</button>
       </footer>
@@ -609,9 +610,8 @@ function Calendar() {
     );
   }
   function tile(n, hero = false) {
-    const Icon = icons[n],
-      seen = s.visited.includes(n) && available(n),
-      done = s.done.includes(n) && available(n);
+    const done = s.done.includes(n) && available(n);
+    const seen = done || (s.visited.includes(n) && available(n));
     return (
       <button
         aria-label={
@@ -631,15 +631,17 @@ function Calendar() {
           locked === n ? "shake" : "",
           hero ? (n === 6 || n === 12 ? "tall" : n === 7 ? "wide" : "") : "",
         ].join(" ")}
-        style={hero ? {} : { gridArea: "n" + n }}
+        style={{ "--door-back": doorBackColors[n - 1], gridArea: hero ? undefined : "n" + n }}
         onClick={() => {
           if (!hero || !swiped.current) open(n);
         }}
       >
         <img src={door(n, "o")} alt="" />
-        <Icon className="symbol" />
-        <img className="leaf" draggable="false" src={door(n)} alt="" />
-        {!available(n) ? (
+        <img className="symbol" src={ART[doorSymbols[n]]} alt="" />
+        <span className="leaf" aria-hidden="true">
+          <img draggable="false" src={door(n)} alt="" />
+        </span>
+        {!available(n) && (
           <span className="lockedDate">
             <LockKeyhole />
             {n <= 7
@@ -648,11 +650,7 @@ function Calendar() {
                 ? "В финале эфира"
                 : "Откроется в эфире"}
           </span>
-        ) : done ? (
-          <span className="check">
-            <Check />
-          </span>
-        ) : null}
+        )}
       </button>
     );
   }
@@ -707,6 +705,8 @@ function Broadcast() {
     down,
     modal,
     live,
+    big,
+    grow,
     portal: { config },
   } = useDemo();
   // The widget owns its audio controls. Disconnect that frame while playing a
@@ -757,6 +757,18 @@ function Broadcast() {
           )}
         </>
       )}
+      <button
+        className="playerSize"
+        type="button"
+        aria-label={big ? "Свернуть видеоплеер" : "Развернуть видеоплеер"}
+        aria-expanded={big}
+        onClick={() => {
+          grow(!big);
+          if (!big) window.scrollTo({ top: 0, behavior: short() ? "instant" : "smooth" });
+        }}
+      >
+        {big ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+      </button>
     </div>
   );
 }
@@ -1045,9 +1057,9 @@ function Chat({ large = false }) {
               value={input}
               onChange={(e) => type(e.target.value)}
             />
-            <button type="submit" aria-label="Отправить" disabled={!input.trim()}>
+            <Btn type="submit" aria-label="Отправить" disabled={!input.trim()}>
               <Send />
-            </button>
+            </Btn>
           </form>
         ))}
     </div>
@@ -1055,17 +1067,15 @@ function Chat({ large = false }) {
 }
 
 function Modal({ id }) {
-  const { s, leave, notice, go, home, stop, playing, after, live, requestClose, available } = useDemo(),
+  const { s, leave, notice, go, home, stop, playing, after, requestClose, available } = useDemo(),
     d = ref(),
     [confirm, ask] = state(false),
     [closing, hide] = state(false);
   const isDoor = typeof id === "number",
-    [tag, title, description] = isDoor ? days[id] : labels[id],
-    sub =
-      id === 7 && (after || live || s.done.includes(7))
-        ? "Послушай, как звучит праздник в восьми регионах МТС"
-        : description,
+    [tag, label, sub] = isDoor ? days[id] : labels[id],
+    title = id === 7 ? "Новогодняя карта" : label,
     gate = id === "login",
+    dismissible = !gate || accountLogin,
     air = id === "air";
   useLayoutEffect(() => {
     const el = d.current;
@@ -1081,7 +1091,7 @@ function Modal({ id }) {
     [playing],
   );
   function close(force = false) {
-    if (gate || closing) return;
+    if (!dismissible || closing) return;
     if (!force && d.current.querySelector('[data-dirty="true"]')) return ask(true);
     hide(true);
     setTimeout(leave, short() ? 1 : 190);
@@ -1127,7 +1137,7 @@ function Modal({ id }) {
       }}
     >
       <div className="inside" inert={confirm ? true : undefined}>
-        {!gate && (
+        {dismissible && (
           <div className="closeAnchor">
             <button className="x" aria-label="Закрыть" onClick={() => close()}>
               <X />
@@ -1311,13 +1321,20 @@ function Review() {
   );
 }
 function Info({ id }) {
-  const { portal, s, go, leave, home, live, after, patch, reset, stop } = useDemo(),
+  const { portal, go, leave, home, after, patch, reset, stop, notify, identify } = useDemo(),
     [call, show] = state(false);
   if (linked && ["request", "greetings"].includes(id))
     return (
       <RequestForm portal={portal} air={id === "request"} Btn={Btn} Line={Line} Owner={Owner} home={home} />
     );
   if (id === "chat") return <Chat large />;
+  if (id === "rules")
+    return (
+      <div className="stack">
+        <p>Правила акции пока не опубликованы.</p>
+        <Btn onClick={leave}>Закрыть</Btn>
+      </div>
+    );
   if (id === "how")
     return (
       <div className="stack">
@@ -1339,48 +1356,54 @@ function Info({ id }) {
         <Btn onClick={home}>Понятно</Btn>
       </div>
     );
-  if (id === "air")
+  if (id === "air") {
+    const studioPhone = process.env.STUDIO_PHONE.trim();
+    const demoPhone = studioPhone === "8 800 000 00 00";
     return (
-      <div className="stack">
+      <div className="airInfo stack">
         <p>
-          Стань частью новогоднего радиоадвента МТС! Поздравляй коллег, делись историями и участвуй в
-          интерактивах.
+          Стань частью новогоднего радиоадвента МТС! Поздравляй коллег, делись историями, участвуй
+          в&nbsp;интерактивах и&nbsp;заряжай всю команду праздничным настроением.
         </p>
-        <div className="phone">
-          <b>Телефон радиостудии</b>
-          <strong>{process.env.STUDIO_PHONE}</strong>
-          <span>23 декабря, 08:00–12:00 МСК</span>
-        </div>
-        {call ? (
-          <div className="box">
-            <b>Пример вызова</b>
-            <p>В рабочей версии откроется приложение телефона. Макет не совершает звонки.</p>
-            <button className="link" onClick={() => show(false)}>
-              Вернуться
+        <div className="studioContact">
+          <p>Телефон радиостудии:</p>
+          {after ? (
+            <strong className="studioNumber">{studioPhone}</strong>
+          ) : demoPhone ? (
+            <button type="button" className="studioNumber" onClick={() => show(!call)} aria-expanded={call}>
+              {studioPhone}
             </button>
-          </div>
-        ) : (
-          <Btn onClick={() => show(true)} disabled={after}>
-            <Phone />
-            {after ? "Эфир завершен" : "Позвонить в студию"}
-          </Btn>
+          ) : (
+            <a className="studioNumber" href={"tel:" + studioPhone.replace(/[^\d+]/g, "")}>{studioPhone}</a>
+          )}
+        </div>
+        {call && (
+          <p className="muted" role="status">В&nbsp;макете используется демонстрационный номер.</p>
         )}
-        {linked && !after && (
-          <Btn soft onClick={() => go("request")}>
-            Оставить заявку на эфир
-          </Btn>
-        )}
-        <h3>Как попасть в эфир?</h3>
-        <ol>
-          <li>Позвони в радиостудию и дождись своей очереди.</li>
-          <li>Радиоредактор расскажет об условиях участия и поможет подготовиться.</li>
-          <li>Оставайся на линии до подключения к эфиру.</li>
-        </ol>
-        <p className="muted">
-          Время программы ограничено. Если не получилось дозвониться, напиши ведущим в чат.
+        <section>
+          <h3>Как попасть в&nbsp;эфир?</h3>
+          <ol>
+            <li>Позвони в&nbsp;нашу радиостудию. Звонки принимаются в&nbsp;порядке очереди.</li>
+            <li>
+              Радиоредактор пообщается с&nbsp;тобой, расскажет об&nbsp;условиях участия и&nbsp;поможет
+              подготовиться к&nbsp;выходу в&nbsp;прямой эфир.
+            </li>
+            <li>Дождись подключения и&nbsp;стань героем нашего новогоднего радио!</li>
+          </ol>
+        </section>
+        <p>Желающих выйти в&nbsp;эфир может быть много, а&nbsp;время нашей программы ограничено.</p>
+        <p>
+          Просим отнестись с&nbsp;пониманием, если не&nbsp;получится подключить тебя к&nbsp;студии.
+          Продолжай слушать эфир, участвуй в&nbsp;интерактивах и&nbsp;делись своим настроением в&nbsp;чате.
         </p>
+        <p>
+          Каждый голос важен, ведь именно из&nbsp;ваших историй, эмоций и&nbsp;поздравлений складывается
+          наш общий праздник!
+        </p>
+        <p>12&nbsp;открытий. Один общий праздник.</p>
       </div>
     );
+  }
   if (id === "reset" || id === "logout")
     return (
       <div className="stack">
@@ -1391,16 +1414,29 @@ function Info({ id }) {
               : "Все тестовые результаты и открытки исчезнут."
             : "После выхода можно войти снова по коду из письма."}
         </p>
-        <Btn
-          onClick={() => {
-            if (id === "reset") return reset();
-            stop();
-            draft = { ...sample };
-            loginStep = null;
-            patch({ user: null });
-            go("login");
-          }}
-        >
+          <Btn
+            onClick={async () => {
+              if (id === "reset") return reset();
+              if (accountLogin) {
+                try {
+                  await logoutAccount();
+                } catch (e) {
+                  return notify(e.message);
+                }
+                stop();
+                loginStep = null;
+                draft = { first: "", last: "", email: "", company: "", city: -1 };
+                identify(sample);
+                home();
+                return;
+              }
+              stop();
+              draft = { ...sample };
+              loginStep = null;
+              patch({ user: null });
+              go("login");
+            }}
+          >
           {id === "reset" ? "Сбросить и начать заново" : "Выйти"}
         </Btn>
         <Btn soft onClick={leave}>
@@ -1431,6 +1467,7 @@ function Help() {
       title="Обращение принято"
       text="Пример заявки № 1042. В демонстрации письмо не отправляется."
       back={leave}
+      icon={<CheckCircle2 />}
     />
   ) : (
     <form
@@ -1465,11 +1502,11 @@ function Help() {
     </form>
   );
 }
-function Success({ title, text, back, children }) {
+function Success({ title, text, back, icon, children }) {
   const { home } = useDemo();
   return (
     <div className="stack success">
-      <CheckCircle2 />
+      {icon}
       <h3>{title}</h3>
       <p>{text}</p>
       {children}
@@ -1577,14 +1614,16 @@ const defaultCompanies = [
   "МТС Web Services",
   "Другая компания",
 ];
-let draft = { ...sample },
-  loginStep = null;
+let draft = accountLogin ? { first: "", last: "", email: "", company: "", city: -1 } : { ...sample },
+  loginStep = null,
+  loginRound = null;
 function Login() {
   const {
       go,
       identify,
       home,
       s,
+      visit,
       notify,
       portal: { config },
     } = useDemo(),
@@ -1600,6 +1639,7 @@ function Login() {
     [data, edit] = state(draft),
     [code, enter] = state(loginStep ? "" : null),
     [err, error] = state(""),
+    [busy, lock] = state(false),
     [wait, tick] = state(loginStep ? Math.max(0, Math.ceil((loginStep - Date.now()) / 1000)) : 0),
     [terms, agree] = state(!!loginStep);
   function update(o) {
@@ -1612,34 +1652,50 @@ function Login() {
     let t = setTimeout(() => tick(wait - 1), 1000);
     return () => clearTimeout(t);
   }, [wait]);
+  const company = data.company === companies.at(-1) ? data.other : data.company;
+  async function requestCode() {
+    lock(true);
+    try {
+      if (accountLogin) await sendAccountCode({ ...data, company });
+      else if (linked) await allowedEmail(data.email);
+      error("");
+      loginStep = Date.now() + 60000;
+      tick(60);
+      enter("");
+      document.querySelector("dialog").scrollTop = 0;
+    } catch (e) {
+      error(e.message);
+    } finally {
+      lock(false);
+    }
+  }
   async function next(e) {
     e.preventDefault();
+    if (busy) return;
     if (code === null) {
       if (!data.first.trim() || !data.last.trim() || !data.email.trim())
         return error("Заполни имя, фамилию и почту");
       if (!data.company || (data.company === companies.at(-1) && !data.other?.trim()))
         return error("Укажи компанию");
       if (data.city < 0) return error("Выбери город из списка");
-      if (!terms) return error("Подтверди согласие в макете");
-      if (linked)
-        try {
-          await allowedEmail(data.email);
-        } catch (e) {
-          return error(e.message);
-        }
-      error("");
-      loginStep = Date.now() + 60000;
-      tick(60);
-      enter("");
-      document.querySelector("dialog").scrollTop = 0;
-      return;
+      if (!terms) return error("Подтверди согласие");
+      return requestCode();
     }
-    if (code !== "123456") return error("Код не подошел. Введи 123456");
-    loginStep = null;
-    identify({ ...data, company: data.company === companies.at(-1) ? data.other : data.company });
-    home();
-    toTop();
-    setTimeout(() => notify("Готово, ты вошел в демоверсию"), 140);
+    lock(true);
+    try {
+      if (!accountLogin && code !== "123456") return error("Код не подошел. Введи 123456");
+      identify(accountLogin ? await verifyAccountCode(code) : { ...data, company });
+      loginStep = null;
+      if (loginRound) visit(loginRound);
+      else home();
+      loginRound = null;
+      toTop();
+      setTimeout(() => notify(accountLogin ? "Почта подтверждена" : "Готово, ты вошел в демоверсию"), 140);
+    } catch (e) {
+      error(e.message);
+    } finally {
+      lock(false);
+    }
   }
   return (
     <form className="stack loginForm" onSubmit={next} autoComplete="off">
@@ -1659,7 +1715,7 @@ function Login() {
           </div>
           <Line title="Рабочая почта">
             <input type="email" value={data.email} onChange={(e) => update({ email: e.target.value })} />
-            <small>В макете письмо не отправляется. Используй тестовый профиль.</small>
+            {!accountLogin && <small>В макете письмо не отправляется. Используй тестовый профиль.</small>}
           </Line>
           <Suggest
             label="Компания"
@@ -1703,20 +1759,20 @@ function Login() {
             </span>
           </div>
           <ErrorText text={err} />
-          <Btn type="submit">Получить код</Btn>
+          <Btn type="submit" disabled={busy}>Получить код</Btn>
         </>
       ) : (
         <>
-          <p>
-            Отправили код на <b>{data.email.replace(/^(.).*@/, "$1•••@")}</b>. Если письма нет, проверь
-            папку со спамом
-          </p>
-          <Line title="Код из письма">
+          {accountLogin ? <p>Введи код, который пришел на&nbsp;рабочую почту.</p> :
+            <p>Письмо не&nbsp;отправляется. Для&nbsp;входа в&nbsp;демоверсию введи код&nbsp;123456.</p>}
+          <Line title="Код входа">
             <input
               autoFocus
               className="code"
               inputMode="numeric"
               placeholder="••••••"
+              aria-invalid={Boolean(err)}
+              aria-describedby={err ? "login-code-error" : undefined}
               value={code}
               onChange={(e) => {
                 enter(e.target.value.replace(/\D/g, "").slice(0, 6));
@@ -1724,24 +1780,32 @@ function Login() {
               }}
             />
           </Line>
-          <button type="button" className="link" onClick={() => enter("123456")}>
+          {!accountLogin && <button
+            type="button"
+            className="link"
+            onClick={() => {
+              enter("123456");
+              error("");
+            }}
+          >
             Подставить демо-код 123456
-          </button>
-          <ErrorText text={err} />
-          <Btn type="submit">Войти</Btn>
+          </button>}
+          <ErrorText id="login-code-error" text={err} />
+          <Btn type="submit" disabled={busy}>Войти</Btn>
           <div className="row">
             <button
               type="button"
               className="link"
-              disabled={!!wait}
+              disabled={!!wait || busy}
               onClick={() => {
+                if (accountLogin) return requestCode();
                 loginStep = Date.now() + 60000;
                 tick(60);
                 enter("");
                 notify("Демо-код 123456");
               }}
             >
-              {wait ? "Новый код через " + wait + " с" : "Прислать снова"}
+              {wait ? "Повтор через " + wait + " с" : accountLogin ? "Отправить код еще раз" : "Показать демо-код"}
             </button>
             <button
               type="button"
@@ -1856,50 +1920,40 @@ function Quiz() {
         <Btn onClick={() => show(0)}>Узнать, кто я</Btn>
       </div>
     );
-  if (step === 5) return <Loader text="Узнаем твоего персонажа…" />;
   if (step === 6) {
     const i = s.quiz;
     const result = quizResults[i];
+    async function saveResult() {
+      try {
+        save(await picture(1, { i }), "Персонаж.png");
+      } catch {
+        notify("Не удалось сохранить открытку. Попробуй еще раз.");
+      }
+    }
     return (
       <div className="stack">
         <div className="quizResult">
-          <div
-            className="portrait"
-            role="img"
-            aria-label={result.name}
-            style={
-              result.image
-                ? { backgroundImage: "url(" + ART[result.image] + ")", backgroundSize: "cover" }
-                : {
-                    backgroundImage: "url(" + ART["characters.jpg"] + ")",
-                    backgroundPosition: (profileArt[i] / 1010) * 100 + "% " + (169 / 359) * 100 + "%",
-                  }
-            }
-          />
+          <img className="portrait" src={ART[result.image]} alt={result.name} />
           <div>
             <p className="muted">Твой новогодний персонаж</p>
             <h3>{result.name}</h3>
             <p>{result.description}</p>
-            {result.superpower && (
-              <p className="quizResultNote">
-                <strong>Твоя суперсила:</strong> {result.superpower}
-              </p>
-            )}
-            {result.wish && (
-              <p className="quizResultNote">
-                <strong>Пожелание на&nbsp;2027 год:</strong> {result.wish}
-              </p>
-            )}
+          </div>
+          <div className="quizResultDetails">
+            <p className="quizResultNote">
+              <strong>{quizNoteTitles[0]}</strong>
+              {result.superpower}
+            </p>
+            <p className="quizResultNote">
+              <strong>{quizNoteTitles[1]}</strong>
+              {result.wish}
+            </p>
           </div>
         </div>
-        <div className="resultBtns">
-          <Btn onClick={async () => save(await picture(1, { i }), "Персонаж.png")}>
+        <div className="quizResultActions">
+          <Btn onClick={saveResult}>
             <Download />
             Сохранить
-          </Btn>
-          <Btn soft onClick={async () => share(await picture(1, { i }), "Персонаж.png", notify)}>
-            <Share2 />
-            Поделиться
           </Btn>
           {!after && (
             <Btn
@@ -1916,47 +1970,69 @@ function Quiz() {
       </div>
     );
   }
+  const total = questions.length;
+  const completeQuiz = step === total;
+  const percent = Math.round((step / total) * 100);
   return (
     <div className="stack">
-      <div className="spread">
-        <b>Вопрос {step + 1} из 5</b>
-        {step ? (
-          <button className="link" disabled={busy} onClick={() => show(step - 1)}>
-            Назад
-          </button>
-        ) : (
-          <span>0%</span>
-        )}
+      <div className="quizProgress">
+        <div className="quizProgressHeader">
+          <strong aria-live="polite">
+            Вопрос {Math.min(step + 1, total)} из&nbsp;{total}
+          </strong>
+          {step > 0 && !completeQuiz && (
+            <button type="button" className="quizBack" disabled={busy} onClick={() => show(step - 1)}>
+              Назад
+            </button>
+          )}
+        </div>
+        <div
+          className="quizProgressTrack"
+          role="progressbar"
+          aria-label="Прогресс теста"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+        >
+          <div style={{ width: percent + "%" }} aria-hidden="true" />
+        </div>
       </div>
-      <div className="progress">
-        <div style={{ width: step * 20 + "%" }} />
-      </div>
-      <div key={step} className="stack swap">
-        <h3>{questions[step][0]}</h3>
-        {questions[step].slice(1).map((t, i) => (
-          <button
-            disabled={busy}
-            key={i}
-            className={"option " + (picks[step] === i ? "chosen" : "")}
-            onClick={() => answer(i)}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
+      {completeQuiz ? (
+        <Loader text="Узнаем твоего персонажа…" />
+      ) : (
+        <div key={step} className="stack swap">
+          <h3>{questions[step][0]}</h3>
+          {questions[step].slice(1).map((text, i) => (
+            <button
+              type="button"
+              disabled={busy}
+              key={i}
+              className={"option " + (picks[step] === i ? "chosen" : "")}
+              aria-pressed={picks[step] === i}
+              onClick={() => answer(i)}
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 function Songs() {
-  const { portal, s, complete, home, after } = useDemo(),
+  const { portal, s, complete, after } = useDemo(),
     [text, type] = state(""),
     [err, error] = state(""),
+    [fieldError, setFieldError] = state(""),
     [ok, show] = state(false),
     [region, pick] = state(zones[regionOf(CITIES[s.user.city]) ?? 7][0]);
+  const trackLimit = 100;
   async function submit(e) {
     e.preventDefault();
-    if (text.trim().length < 2) return error("Напиши исполнителя и название");
-    if (s.songs.some((x) => norm(x.text) === norm(text))) return error("Ты уже предложил эту песню");
+    error("");
+    if (text.trim().length < 2) return setFieldError("Напиши исполнителя и название");
+    if (s.songs.some((x) => norm(x.text) === norm(text))) return setFieldError("Ты уже предложил эту песню");
+    setFieldError("");
     if (linked) {
       try {
         await portal.submit("tracks", { text, region });
@@ -1983,28 +2059,39 @@ function Songs() {
       {!after && s.songs.length < 3 ? (
         <form className="stack" onSubmit={submit}>
           <p className="muted">Выбери регион и напиши песню, которую хочешь услышать в новогоднем эфире</p>
-          <div className="row">
+          <div className="row songFields">
             <Line title="Регион">
-              <select value={region} onChange={(e) => pick(e.target.value)}>
-                {zones
-                  .map((x) => x[0])
-                  .map((r) => (
-                    <option key={r}>{r}</option>
-                  ))}
+              <select className="activitySelect" value={region} onChange={(e) => pick(e.target.value)}>
+                {zones.map(([name]) => (
+                  <option key={name}>{name}</option>
+                ))}
               </select>
             </Line>
-            <Line title="Исполнитель и название">
-              <input
-                data-dirty={!!text}
-                value={text}
-                onChange={(e) => {
-                  type(e.target.value);
-                  error("");
-                }}
-                maxLength={100}
-                placeholder="Например, Let It Snow"
-              />
-            </Line>
+            <div className="songTitleField">
+              <Line
+                title={
+                  <>
+                    Исполнитель и название
+                    <small aria-hidden="true">{text.length} / {trackLimit}</small>
+                  </>
+                }
+              >
+                <input
+                  aria-invalid={Boolean(fieldError)}
+                  aria-describedby={fieldError ? "song-title-error" : undefined}
+                  data-dirty={!!text}
+                  value={text}
+                  onChange={(e) => {
+                    type(e.target.value);
+                    setFieldError("");
+                    error("");
+                  }}
+                  maxLength={trackLimit}
+                  placeholder="Например, Let It Snow"
+                />
+              </Line>
+              <ErrorText id="song-title-error" text={fieldError} />
+            </div>
           </div>
           <ErrorText text={err} />
           <Btn type="submit">Предложить песню</Btn>
@@ -2032,35 +2119,72 @@ function Forecast() {
   effect(() => {
     trackEvent("receiver");
   }, []);
-  const { s, complete, after } = useDemo(),
-    [index, pick] = state(s.lastBand ?? -1),
-    [busy, spin] = state(false),
-    [needle, tune] = state(index < 0 ? 0 : index);
-  async function choose(i) {
-    spin(true);
+  const { s, complete, after, notify } = useDemo();
+  const [index, pick] = state(s.lastForecastStation ?? -1);
+  const [needle, tune] = state(s.lastForecastStation ?? 0);
+  const [busy, setBusy] = state(false);
+  const viewFocus = ref();
+  const tuningTimer = ref();
+  const station = forecastStations[index];
+  const prediction = s.forecasts[index];
+  const availableStations = forecastStations.flatMap((_, i) => after && !s.forecasts[i] ? [] : [i]);
+  effect(() => {
+    viewFocus.current?.focus({ preventScroll: true });
+  }, [index, busy]);
+  effect(() => () => clearTimeout(tuningTimer.current), []);
+  function choose(i) {
+    if (tuningTimer.current || (after && !s.forecasts[i])) return;
     tune(i);
-    await sleep(short() ? 100 : 1150);
-    let text = s.forecasts[i] || forecasts[i][Math.floor(Math.random() * forecasts[i].length)];
-    trackEvent("forecast", i);
-    complete(3, { forecasts: { ...s.forecasts, [i]: text }, lastBand: i });
-    pick(i);
-    spin(false);
+    setBusy(true);
+    tuningTimer.current = setTimeout(() => {
+      tuningTimer.current = null;
+      if (!after) {
+        const previous = s.forecasts[s.lastForecastStation];
+        const choices = predictions.filter((text) => text !== s.forecasts[i] && text !== previous);
+        const text = choices[Math.floor(Math.random() * choices.length)];
+        trackEvent("forecast", i);
+        complete(3, { forecasts: { ...s.forecasts, [i]: text }, lastForecastStation: i });
+      }
+      pick(i);
+      setBusy(false);
+    }, short() ? 100 : 1150);
+  }
+  function catchForecast() {
+    const previous = after ? needle : s.lastForecastStation;
+    const alternatives = availableStations.filter((i) => i !== previous);
+    const choices = alternatives.length ? alternatives : availableStations;
+    if (choices.length) choose(choices[Math.floor(Math.random() * choices.length)]);
+  }
+  async function saveForecast() {
+    try {
+      save(await picture(3, { i: index, text: prediction }), "Прогноз.png");
+      trackEvent("forecastSave");
+    } catch {
+      notify("Не удалось сохранить карточку. Попробуй еще раз.");
+    }
   }
   return (
     <div className="stack">
-      <div className={"receiver " + (busy ? "tuning" : "")}>
+      <div className={"receiver " + (busy ? "tuning" : "")} aria-busy={busy}>
         <div>
           <Wave />
           <strong>
-            {fm[needle]} <small>FM</small>
+            {forecastStations[needle].frequency} <small>FM</small>
           </strong>
         </div>
         <div className="scale">
-          <i style={{ left: 8 + 21 * needle + "%" }} />
-          {bands.map((b, i) => (
-            <button key={i} disabled={busy || (after && !s.forecasts[i])} onClick={() => choose(i)}>
-              <small>{fm[i]}</small>
-              {"BRAIN"[i]}
+          <i style={{ left: (100 * (needle + 0.5)) / forecastStations.length + "%" }} />
+          {forecastStations.map(({ letter, frequency }, i) => (
+            <button
+              type="button"
+              key={letter}
+              aria-label={`${letter} · ${frequency} FM`}
+              aria-pressed={i === needle}
+              disabled={busy || (after && !s.forecasts[i])}
+              onClick={() => choose(i)}
+            >
+              <small>{frequency}</small>
+              {letter}
             </button>
           ))}
         </div>
@@ -2068,44 +2192,20 @@ function Forecast() {
       </div>
       {busy ? (
         <Loader text="Ловим волну…" />
-      ) : index < 0 ? (
-        <>
-          <h4>На что хочешь настроиться в 2027 году?</h4>
-          {bands.map((b, i) => (
-            <button
-              key={i}
-              className="option"
-              disabled={after && !s.forecasts[i]}
-              onClick={() => choose(i)}
-            >
-              <b>{"BRAIN"[i]}</b>
-              <span className="grow">{b}</span>
-              {s.forecasts[i] && <Check />}
-              <small>{fm[i]} FM</small>
-            </button>
-          ))}
-        </>
-      ) : (
+      ) : station && prediction ? (
         <>
           <div className="reading">
-            <small>
-              На частоте BRAIN · {"BRAIN"[index]} · {fm[index]} FM
-            </small>
-            <h3>{bands[index]}</h3>
-            <b>{s.forecasts[index]}</b>
+            <small>На частоте BRAIN · {station.letter} · {station.frequency} FM</small>
+            <h3 ref={viewFocus} tabIndex={-1}>{station.name}</h3>
+            <p>{prediction}</p>
           </div>
-          <Btn
-            onClick={async () => (
-              trackEvent("forecastSave"),
-              save(await picture(3, { i: index, text: s.forecasts[index] }), "Прогноз.png")
-            )}
-          >
-            Сохранить карточку
-          </Btn>
-          <Btn soft onClick={() => pick(-1)}>
-            Поймай другую частоту
-          </Btn>
+          <Btn onClick={saveForecast}>Сохранить предсказание</Btn>
+          <Btn soft onClick={() => pick(-1)}>Настроиться на другую частоту</Btn>
         </>
+      ) : (
+        <Btn ref={viewFocus} disabled={!availableStations.length} onClick={catchForecast}>
+          Поймать предсказание
+        </Btn>
       )}
     </div>
   );
@@ -2115,35 +2215,75 @@ const stories = [
     "Олег · Казань",
     "В ноябре мы собрали первую команду для городского забега. В следующем году бежим вдвое большим составом!",
     12,
+    1,
+    topics[1],
   ],
   [
     "Полина · Пермь",
     "Запомнилась командировка на Дальний Восток. Впервые встретились всей командой после двух лет видеозвонков.",
     8,
+    2,
+    topics[3],
   ],
 ];
 function Stories() {
-  const { portal, s, complete, patch, notify, after } = useDemo(),
+  const { portal, s, complete, patch, after, phase } = useDemo(),
     feed = linked ? s.publishedStories || [] : stories,
     [text, type] = state(""),
     [cat, pick] = state(""),
+    [filter, filterBy] = state(""),
     [editing, edit] = state(-1),
     [err, error] = state(""),
+    [likeError, setLikeError] = state(""),
+    [liking, setLiking] = state(false),
+    [sending, setSending] = state(false),
     [ok, sent] = state(false);
+  const visibleStories = feed
+    .map(([author, story, count, id, category, liked]) => {
+      const selected = linked ? liked : s.likes.includes(id);
+      return { id, author, story, category, liked: Boolean(selected), likes: count + Number(!linked && selected) };
+    })
+    .filter(({ category }) => !filter || category === filter)
+    .sort((a, b) => b.likes - a.likes);
+
+  async function toggleLike(id, liked) {
+    if (!linked) {
+      patch((old) => ({ likes: liked ? old.likes.filter((x) => x !== id) : [...old.likes, id] }));
+      return;
+    }
+    if (liking) return;
+    setLiking(true);
+    setLikeError("");
+    try {
+      await portal.likeStory(id, !liked);
+    } catch (e) {
+      setLikeError(e.message);
+    } finally {
+      setLiking(false);
+    }
+  }
+
   async function submit(e) {
     e.preventDefault();
-    if (!cat) return error("Выбери категорию");
-    if (text.trim().length < 20) return error("Добавь еще " + (20 - text.trim().length) + " зн.");
-    let all = s.stories.slice();
-    if (editing >= 0) all[editing] = { text, cat };
-    else all.unshift({ text, cat });
+    if (sending) return;
+    if (!cat) return error("Укажи категорию истории.");
+    const problem = storyTextError(text);
+    if (problem) return error(problem);
     if (linked) {
+      setSending(true);
       try {
         await portal.submit("stories", { text, category: cat, edit: s.stories[editing]?.id });
       } catch (e) {
         return error(e.message);
+      } finally {
+        setSending(false);
       }
-    } else complete(4, { stories: all });
+    } else {
+      const all = s.stories.slice();
+      if (editing >= 0) all[editing] = { ...all[editing], text: text.trim(), cat };
+      else all.unshift({ text: text.trim(), cat });
+      complete(4, { stories: all });
+    }
     type("");
     pick("");
     edit(-1);
@@ -2162,13 +2302,17 @@ function Stories() {
         </Btn>
       </Success>
     );
+  const canSubmit = !publicPreview && !after && (!phase || phase >= 4);
   return (
     <div className="stack">
-      {!after && (s.stories.length < 3 || editing >= 0) ? (
-        <form className="stack" onSubmit={submit}>
+      {canSubmit && (s.stories.length < 3 || editing >= 0) ? (
+        <form className="stack storyForm" onSubmit={submit}>
           <Line title="Категория">
-            <select value={cat} onChange={(e) => pick(e.target.value)}>
-              <option value="">Выбери категорию</option>
+            <select className="activitySelect" value={cat} onChange={(e) => {
+              pick(e.target.value);
+              error("");
+            }}>
+              <option value="" hidden disabled>Не выбрана</option>
               {topics.map((t) => (
                 <option key={t}>{t}</option>
               ))}
@@ -2177,16 +2321,19 @@ function Stories() {
           <Line title="Какой момент 2026 года в МТС запомнился тебе больше всего?">
             <textarea
               data-dirty={!!text && text !== s.stories[editing]?.text}
-              maxLength={500}
-              placeholder="От 20 до 500 знаков"
+              maxLength={storyMaxLength}
+              placeholder={`От ${storyMinLength} до ${storyMaxLength} знаков`}
               value={text}
-              onChange={(e) => type(e.target.value)}
+              onChange={(e) => {
+                type(e.target.value);
+                error("");
+              }}
             />
-            <small>{text.length} из 500</small>
+            <small>{text.length} из {storyMaxLength}</small>
           </Line>
           <Owner />
           <ErrorText text={err} />
-          <Btn type="submit">{editing >= 0 ? "Сохранить изменения" : "Поделиться историей"}</Btn>
+          <Btn type="submit" disabled={sending}>{editing >= 0 ? "Сохранить изменения" : "Поделиться историей"}</Btn>
           {editing >= 0 && (
             <Btn
               soft
@@ -2200,8 +2347,10 @@ function Stories() {
             </Btn>
           )}
         </form>
-      ) : (
-        <p>{after ? "Сбор историй завершен" : "Ты уже отправил три истории."}</p>
+      ) : after ? (
+        <p>Сбор историй завершен</p>
+      ) : canSubmit && (
+        <p>Ты уже отправил три истории.</p>
       )}
       {!!s.stories.length && (
         <>
@@ -2211,7 +2360,7 @@ function Stories() {
               <p>{item.text}</p>
               <div className="spread">
                 <span className="status">{item.status || "На проверке"}</span>
-                {!after && (!linked || item.status === "На проверке") && (
+                {canSubmit && (!linked || item.status === "На проверке") && (
                   <button
                     className="link"
                     onClick={() => {
@@ -2230,29 +2379,38 @@ function Stories() {
         </>
       )}
       <h4>Истории коллег · {feed.length}</h4>
-      {!linked && <small>Пермь · 1 история　 Казань · 1 история</small>}
-      {feed.map(([name, story, count, id], index) => {
-        const i = id ?? index;
-        let liked = s.likes.includes(i);
-        return (
-          <div className="box" key={i}>
-            <p>{story}</p>
-            <div className="spread">
-              <small>{name}</small>
-              <button
-                disabled={after}
-                aria-label={"Нравится · " + name}
-                aria-pressed={liked}
-                className="like"
-                onClick={() => patch({ likes: liked ? s.likes.filter((v) => v !== i) : [...s.likes, i] })}
-              >
-                <Heart fill={liked ? "currentColor" : "none"} />
-                {count + Number(liked)}
-              </button>
-            </div>
+      <div className="storyFilters" role="group" aria-label="Категории историй">
+        <button type="button" aria-pressed={!filter} onClick={() => filterBy("")}>Все</button>
+        {topics.map((topic) => (
+          <button type="button" key={topic} aria-pressed={filter === topic} onClick={() => filterBy(topic)}>
+            {topic}
+          </button>
+        ))}
+      </div>
+      <ErrorText text={likeError} />
+      {visibleStories.length === 0 && (
+        <p className="muted">{filter ? "В этой категории пока нет историй." : "Пока нет опубликованных историй."}</p>
+      )}
+      {visibleStories.map(({ id, author, story, category, likes, liked }) => (
+        <div className="box storyCard" key={id}>
+          {category && <small>{category}</small>}
+          <p>{story}</p>
+          <div className="spread">
+            <small>{author}</small>
+            <button
+              type="button"
+              disabled={liking || s.blocked}
+              aria-label={`Нравится · ${author} · Оценок: ${likes}`}
+              aria-pressed={liked}
+              className="like"
+              onClick={() => toggleLike(id, liked)}
+            >
+              <Heart aria-hidden="true" fill={liked ? "currentColor" : "none"} />
+              {likes}
+            </button>
           </div>
-        );
-      })}
+        </div>
+      ))}
     </div>
   );
 }
@@ -2337,7 +2495,7 @@ function Jingle() {
   return (
     <div className="stack">
       <p className="muted">
-        Выбери музыку, эффект и фразу для своей новогодней радиозаставки. Нажми на вариант, чтобы послушать.
+        Выбери музыку, эффект и&nbsp;фразу для&nbsp;своей новогодней радиозаставки. Нажми на&nbsp;вариант, чтобы послушать.
       </p>
       {jingle.map((group, k) => (
         <div key={k}>
@@ -2587,7 +2745,10 @@ function Cards() {
             ))}
           </div>
           <label className="terms">
-            <input type="checkbox" checked={yes} onChange={(e) => agree(e.target.checked)} />
+            <span className="termsControl">
+              <input type="checkbox" checked={yes} onChange={(e) => agree(e.target.checked)} />
+              <Check aria-hidden="true" />
+            </span>
             Разрешаю использовать фото для открытки
           </label>
           <small>
@@ -2615,7 +2776,7 @@ function MapDesk() {
   return <MapEditor demo={useDemo()} Btn={Btn} Line={Line} />;
 }
 function Round({ id }) {
-  const { portal, s, complete, notify, closed, home, offline, down } = useDemo(),
+  const { portal, s, complete, notify, closed, home, offline, down, go } = useDemo(),
     [word, type] = state(""),
     [err, error] = state(""),
     all = s.guesses[id] || [];
@@ -2639,8 +2800,12 @@ function Round({ id }) {
     <div className="stack">
       {closed(id) || all.length >= 3 ? (
         <p>{closed(id) ? "Прием ответов завершен" : "Три ответа приняты"}</p>
+      ) : publicPreview && !accountLogin ? (
+        <p>Прием ответов пока закрыт</p>
+      ) : accountLogin && !s.user.verified ? (
+        <Btn onClick={() => { loginRound = id; go("login"); }}>Войти и ответить</Btn>
       ) : (
-        <form className="stack" onSubmit={answer}>
+        <form className="stack roundForm" onSubmit={answer}>
           <Line title="Твой ответ">
             <input
               data-dirty={!!word}

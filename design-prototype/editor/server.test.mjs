@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
+import { DatabaseSync } from "node:sqlite";
 import { editorServer } from "./server.mjs";
+import { answerSnapshot, eligibleAnswers } from "./answer-draw.mjs";
 import { regions, defaults, phaseAt, topTracks, csv, queues } from "./shared.mjs";
 
 test("Публичный сайт и защищенный кабинет с паролем из шести знаков", async (t) => {
@@ -43,7 +45,12 @@ test("Публичный сайт и защищенный кабинет с па
   const home = await request("/");
   assert.equal(home.status, 200);
   assert.equal(home.headers["www-authenticate"], undefined);
-  assert.equal((await request("/local/state")).status, 200);
+  const guestState = await request("/local/state");
+  assert.equal(guestState.status, 200);
+  const [guestCookie] = guestState.headers["set-cookie"][0].split(";");
+  const stateForGuest = async () => (await request("/local/state", { cookie: guestCookie })).json();
+  const likeStory = (story, liked, cookie = guestCookie) =>
+    request("/local/story-like", { cookie, data: { story, liked } });
   assert.equal((await request("/local/entry", { data: {} })).status, 403);
   assert.equal((await request("/admin")).status, 200);
   assert.equal((await request("/admin/api/state")).status, 401);
@@ -57,6 +64,45 @@ test("Публичный сайт и защищенный кабинет с па
   const result = await request("/admin/api/state", { cookie: cookie.split(";")[0] });
   assert.equal(result.status, 200);
   assert.deepEqual((await result.json()).rows, []);
+  const db = new DatabaseSync(join(dir, "radio.sqlite"));
+  const text = "Мы запустили новый проект вместе с коллегами.";
+  const insertStory = db.prepare(
+    "INSERT INTO entries(kind,author,status,data) VALUES('stories','participant','pending',?)",
+  );
+  const { lastInsertRowid: story } = insertStory.run(JSON.stringify({
+    name: "Анна Смирнова", city: "Москва", category: "Победа команды", text, email: "private@example.org",
+  }));
+  const newerText = "Коллеги помогли подготовить еще один выпуск.";
+  const { lastInsertRowid: newerStory } = insertStory.run(JSON.stringify({
+    name: "Иван Орлов", city: "Казань", category: "Другое", text: newerText,
+  }));
+  db.close();
+  const moderate = (id, status, rev) => request("/admin/api/edit", {
+    cookie: cookie.split(";")[0], data: { id, rev, action: "status", status },
+  });
+  assert.deepEqual((await stateForGuest()).stories, []);
+  assert.equal((await likeStory(story, true)).status, 404);
+  assert.equal((await moderate(story, "approved", 0)).status, 200);
+  const published = ["Анна · Москва", text, 0, story, "Победа команды", false];
+  assert.deepEqual((await stateForGuest()).stories, [published]);
+  assert.equal((await moderate(newerStory, "approved", 0)).status, 200);
+  const newerPublished = ["Иван · Казань", newerText, 0, newerStory, "Другое", false];
+  assert.deepEqual((await stateForGuest()).stories, [newerPublished, published]);
+  assert.equal((await likeStory(story, true, "")).status, 403);
+  assert.equal((await likeStory(story, true)).status, 200);
+  assert.equal((await likeStory(story, true)).status, 200);
+  assert.deepEqual((await stateForGuest()).stories, [
+    ["Анна · Москва", text, 1, story, "Победа команды", true],
+    newerPublished,
+  ]);
+  const otherGuest = await request("/local/state");
+  assert.equal(otherGuest.json().stories[0][2], 1);
+  assert.equal(otherGuest.json().stories[0][5], false);
+  assert.equal((await likeStory(story, false)).status, 200);
+  assert.deepEqual((await stateForGuest()).stories, [newerPublished, published]);
+  assert.equal((await moderate(story, "rejected", 1)).status, 200);
+  assert.deepEqual((await stateForGuest()).stories, [newerPublished]);
+  assert.equal((await likeStory(story, true)).status, 404);
   const replacement = editorPassword[0] === "A" ? "B" + editorPassword.slice(1) : "A" + editorPassword.slice(1);
   const rotation = await request("/admin/api/password", { cookie: cookie.split(";")[0],
     data: { old: editorPassword, password: replacement } });
@@ -64,6 +110,77 @@ test("Публичный сайт и защищенный кабинет с па
   assert.equal((await request("/admin/api/state", { cookie: cookie.split(";")[0] })).status, 401);
   assert.equal((await request("/admin/api/login", { data: { password: editorPassword } })).status, 401);
   assert.equal((await request("/admin/api/login", { data: { password: replacement } })).status, 200);
+});
+
+test("Подтвержденные ответы и неизменяемый протокол розыгрыша", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "radio-draw-"));
+  const password = randomBytes(8).toString("hex");
+  const codes = new Map();
+  const server = editorServer(dir, {
+    editorPassword: password,
+    sendParticipantCode: async (email, code) => codes.set(email, code),
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true });
+  });
+  const base = "http://127.0.0.1:" + server.address().port;
+  const cookies = new Map();
+  async function send(who, path, data, status = 200) {
+    const jar = cookies.get(who) || new Map();
+    cookies.set(who, jar);
+    const res = await fetch(base + path, {
+      method: data ? "POST" : "GET",
+      headers: { Origin: base, Cookie: [...jar.values()].join("; "), "Content-Type": "application/json" },
+      body: data ? JSON.stringify(data) : undefined,
+    });
+    const body = await res.json();
+    assert.equal(res.status, status, JSON.stringify(body));
+    for (const header of res.headers.getSetCookie()) {
+      const cookie = header.split(";")[0];
+      jar.set(cookie.split("=")[0], cookie);
+    }
+    return body;
+  }
+  const entry = { kind: "answers", round: 8, name: "Подмена Имени", email: "wrong@mts.ru", city: "Подмена", text: "Ёлка" };
+  await send("anna", "/local/state", {});
+  await send("anna", "/local/entry", entry, 401);
+  for (const [first, last, email, response] of [
+    ["Анна", "Смирнова", "anna@mts.ru", "Ёлка"],
+    ["Иван", "Орлов", "ivan@mts.ru", "елка"],
+    ["Сергей", "Громов", "sergei@mts.ru", "снег"],
+  ]) {
+    await send(first === "Анна" ? "anna" : email, "/local/state", {});
+    const who = first === "Анна" ? "anna" : email;
+    await send(who, "/local/account-code", { first, last, email, city: 0, company: "МТС" });
+    await send(who, "/local/account-verify", { code: "000000" }, 401);
+    await send(who, "/local/account-verify", { code: codes.get(email) });
+    await send(who, "/local/entry", { ...entry, text: response });
+    await send(who, "/local/entry", { ...entry, text: response }, 422);
+  }
+  const admin = (route, data, status) => send("admin", "/admin/api/" + route, data, status);
+  await admin("login", { password });
+  const rows = (await admin("state")).rows.filter((row) => row.verified);
+  assert.equal(rows.length, 3);
+  const candidates = eligibleAnswers(rows, 8, "елка");
+  assert.deepEqual(candidates.map(({ first, last, email }) => [first, last, email]), [
+    ["Анна", "Смирнова", "anna@mts.ru"], ["Иван", "Орлов", "ivan@mts.ru"],
+  ]);
+  assert.equal(eligibleAnswers([...rows, { ...rows[2], id: 9999 }], 8, "елка").length, 2);
+  await admin("answer-key", { round: 8, correct: "елка" });
+  const hash = createHash("sha256").update(answerSnapshot(8, "елка", candidates)).digest("hex");
+  await admin("answer-draw", { round: 8, correct: "елка", hash: "stale" }, 409);
+  const draw = await admin("answer-draw", { round: 8, correct: "елка", hash });
+  assert.equal(draw.count, 2);
+  assert.deepEqual(draw.winner, candidates[draw.winnerIndex]);
+  await send("guest", "/admin/api/answer-draw/8", undefined, 401);
+  assert.deepEqual((await admin("answer-draw/8")).candidates, candidates);
+  await admin("answer-draw", { round: 8, correct: "елка", hash }, 409);
+  await admin("answer-key", { round: 8, correct: "снег" }, 409);
+  await send("anna", "/local/entry", { ...entry, text: "другой ответ" }, 409);
+  await send("anna", "/local/account-logout", {});
+  await send("anna", "/local/entry", { ...entry, round: 9 }, 401);
 });
 
 test("Региональный топ, уникальность и выгрузка", () => {
@@ -182,7 +299,10 @@ test("Сервер кабинета и восемь типов заявок", as
   assert.equal((await getSite("other")).chat.length, 0);
   await create("tracks", { text: "группа - новая песня", region: "Центр" }, 422);
   await create("tracks", { region: "Центр", email: "wrong@example.org" }, 422);
-  await create("stories", { edit: entry("stories").id, category: "Победа" }, 409, "other");
+  await create("stories", { edit: entry("stories").id, category: "Победа команды" }, 409, "other");
+  await create("stories", { category: "Другое", text: "У меня сегодня просто пиздец на работе" }, 422);
+  await create("stories", { category: "Другое", text: "Слишком коротко" }, 422);
+  await create("stories", { category: "Другое", text: "а".repeat(501) }, 422);
   const media = "/admin/media/" + entry("greetings").id;
   await call(media, "guest", undefined, 401);
   assert.equal((await call(media)).length, audio.length);
@@ -192,6 +312,27 @@ test("Сервер кабинета и восемь типов заявок", as
   await edit("greetings", "status", { status: "aired" }, 422);
   await edit("stories", "selected");
   await edit("stories", "interesting", {}, 409);
+  const storyId = entry("stories").id;
+  const like = (who, story, liked, status = 200) =>
+    call("/local/story-like", who, { story, liked, email: visitor.email }, status);
+  await like("other", storyId, true, 404);
+  await endpoint("edit", { id: storyId, rev: 1, action: "status", status: "approved" });
+  const newer = await create("stories", { category: "Победа команды" });
+  await endpoint("edit", { id: newer.id, rev: 0, action: "status", status: "approved" });
+  assert.deepEqual((await getSite("other")).stories.map((row) => row[3]), [newer.id, storyId]);
+  assert.deepEqual((await getSite("listener")).stories.map((row) => row[3]), [newer.id, storyId]);
+  await like("other", storyId, true);
+  await like("other", storyId, true);
+  let published = (await getSite("other")).stories;
+  assert.deepEqual(published.map((row) => row[3]), [storyId, newer.id]);
+  assert.deepEqual(published[0].slice(2), [1, storyId, "Другое", true]);
+  assert.equal(published[1][4], "Победа команды");
+  await getSite("voter");
+  assert.equal((await getSite("voter")).stories[0][5], false);
+  await like("other", storyId, false);
+  published = (await getSite("other")).stories;
+  assert.deepEqual(published.map((row) => row[3]), [newer.id, storyId]);
+  assert.deepEqual(published[1].slice(2), [0, storyId, "Другое", false]);
   await edit("chat", "status", { status: "approved" });
   assert.equal((await getSite("other")).chat.length, 1);
   await endpoint("message", { name: "Студия", text: "Привет из студии" });
@@ -219,7 +360,7 @@ test("Сервер кабинета и восемь типов заявок", as
   await boot();
   await endpoint("login", login);
   assert.equal((await state()).config.chat, false);
-  assert.equal((await state()).rows.filter((x) => !x.sample).length, 10);
+  assert.equal((await state()).rows.filter((x) => !x.sample).length, 11);
   await endpoint("logout", {});
   await endpoint("state", undefined, 401);
 });

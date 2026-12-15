@@ -2,13 +2,15 @@ import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { RefreshCw, LoaderCircle } from "lucide-react";
 import { radioStream } from "./media-config.mjs";
 
+const initialRadioVolume = 40;
+
 // Each new connection starts at the live edge. Release the old Icecast connection
 // on pause, even if it is still buffering, and ignore events from stale requests.
 export function useRadioStream() {
   const audio = useRef(null),
     timeout = useRef(),
-    previousLevel = useRef(65);
-  const [level, setLevel] = useState(65),
+    previousLevel = useRef(initialRadioVolume);
+  const [level, setLevel] = useState(initialRadioVolume),
     [status, setStatus] = useState("idle");
   function release() {
     clearTimeout(timeout.current);

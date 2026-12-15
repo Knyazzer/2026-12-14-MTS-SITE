@@ -12,6 +12,10 @@ COPY --from=build --chown=node:node /app/RadioMTS-design.html /app/RadioMTS-desi
 COPY --from=build --chown=node:node /app/design-prototype/editor ./editor
 COPY --from=build --chown=node:node /app/design-prototype/assets ./assets
 COPY --from=build --chown=node:node /app/design-prototype/media-config.mjs ./media-config.mjs
+COPY --from=build --chown=node:node /app/design-prototype/content.js ./content.js
+COPY --from=build --chown=node:node /app/design-prototype/story-text.mjs ./story-text.mjs
+COPY --from=build --chown=node:node /app/design-prototype/node_modules/nodemailer ./node_modules/nodemailer
+COPY --from=build --chown=node:node /app/design-prototype/node_modules/russia-cities-data ./node_modules/russia-cities-data
 ENV NODE_ENV=production PORT=8080 RADIO_LOCAL_DIR=/data
 USER node
 EXPOSE 8080

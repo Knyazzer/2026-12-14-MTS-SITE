@@ -6,6 +6,74 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { radioStream, comdi } from "./media-config.mjs";
 import { defaults } from "./editor/shared.mjs";
+import { days, forecastStations, predictions, questions, quizResults } from "./content.js";
+import { cityPoint, mapRegionOf } from "./map-geography.mjs";
+
+test("Метки городов попадают в контуры восьми зон музыкальной карты", () => {
+  const svg = readFileSync(new URL("./assets/img/map/russia.svg", import.meta.url), "utf8");
+  const ringsByZone = new Map(
+    Array.from(svg.matchAll(/<path id="zone-(\d+)" d="([^"]+)"/g), ([, id, path]) => [
+      Number(id),
+      Array.from(path.matchAll(/M([^Z]+)Z/g), ([, ring]) =>
+        ring.split(" ").map((pair) => pair.split(",").map(Number)),
+      ),
+    ]),
+  );
+  assert.equal(ringsByZone.size, 8);
+  assert.doesNotMatch(svg, /id="claimed-territories"/);
+  const cities = JSON.parse(readFileSync(new URL(import.meta.resolve("russia-cities-data/russia-cities.json")), "utf8"));
+  const cityLabel = (label) => label.replaceAll("ё", "е").replaceAll("Ё", "Е");
+  let excluded = 0;
+  for (const { name, region, coords } of cities) {
+    const city = [cityLabel(name), cityLabel(region.fullname), cityLabel(region.district), coords.lat, coords.lon];
+    const zone = mapRegionOf(city);
+    if (zone === null) {
+      excluded += 1;
+      continue;
+    }
+    const [x, y] = cityPoint(city);
+    const rings = ringsByZone.get(zone);
+    assert.ok(rings, city.slice(0, 3).join(", "));
+    let inside = false;
+    for (const ring of rings) {
+      let [previousX, previousY] = ring.at(-1);
+      for (const [nextX, nextY] of ring) {
+        if (
+          (previousY > y) !== (nextY > y) &&
+          x < previousX + (nextX - previousX) * (y - previousY) / (nextY - previousY)
+        ) inside = !inside;
+        [previousX, previousY] = [nextX, nextY];
+      }
+    }
+    assert.ok(inside, city.slice(0, 3).join(", "));
+  }
+  assert.equal(excluded, 129);
+  assert.equal(cities.length - excluded, 1102);
+});
+
+test("Тексты первого окошка набраны без буквы ё и висящих предлогов", () => {
+  const copy = [
+    ...days[1],
+    ...questions.flat(),
+    ...quizResults.flatMap(({ name, description, superpower, wish }) => [name, description, superpower, wish]),
+  ];
+  const breakAfterShortWord =
+    /(?<![\p{L}-])(?:а|в|во|для|до|за|и|из|к|на|не|но|о|об|обо|от|по|под|при|с|со|среди|у|благодаря)[ \t]/iu;
+  for (const text of copy) {
+    assert.doesNotMatch(text.normalize("NFC"), /[\u0401\u0451]/u, text);
+    assert.doesNotMatch(text, breakAfterShortWord, text);
+  }
+});
+
+test("У BRAIN пять частот и общий набор из 45 предсказаний без нумерации и точек", () => {
+  assert.equal(forecastStations.map(({ letter }) => letter).join(""), "BRAIN");
+  assert.deepEqual(forecastStations.map(({ frequency }) => frequency), [88.1, 92.4, 96.7, 101.2, 105.8]);
+  assert.equal(predictions.length, 45);
+  assert.equal(new Set(predictions).size, 45);
+  for (const text of predictions) {
+    assert.doesNotMatch(text, /[\dёЁ]|\.$/u, text);
+  }
+});
 
 test("Оба макета содержат эфир и все 50 записей без локальных настроек", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "radio-media-"));
@@ -28,6 +96,10 @@ test("Оба макета содержат эфир и все 50 записей 
     assert.ok(site.includes("data-" + name) && site.includes(id), name);
   }
   const embedded = JSON.parse(site.split("const ART=")[1].split(",CITIES=")[0]);
+  assert.equal(new Set(quizResults.map(({ image }) => image)).size, 4);
+  for (const { image } of quizResults) {
+    assert.match(embedded[image], /^data:image\/jpeg;base64,/, image);
+  }
   const names = (prefix, n, start = 1) =>
     Array.from({ length: n }, (_, i) => prefix + (i + start) + ".mp3");
   const expected = [

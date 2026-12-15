@@ -26,7 +26,8 @@ import {
   Ban,
 } from "lucide-react";
 import { regions, states, sections, queues, onAir, csv, keyFor, topTracks, phaseAt } from "./shared.mjs";
-import { topics, quizResults, bands, jingle } from "../content.js";
+import { topics, quizResults, forecastStations, jingle } from "../content.js";
+import { AnswerPanel } from "./answer-panel";
 const localTime = (ts) =>
   new Date(ts).toLocaleString("ru-RU", {
     day: "2-digit",
@@ -212,14 +213,14 @@ function Panel() {
     inFlight.current = true;
     lock(true);
     try {
-      await api(action, fields);
+      const result = await api(action, fields);
       if (action.startsWith("logout")) {
         leave();
         return true;
       }
       await refresh();
       if (msg) toast(msg);
-      return true;
+      return result;
     } catch (e) {
       if (e.status === 401 && action !== "password") leave();
       else {
@@ -392,6 +393,7 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
           {x.city ? ", " + x.city : ""}
         </strong>
         {x.email && <span>{x.email}</span>}
+        {x.kind === "answers" && !x.sample && <small>{x.verified ? "Почта подтверждена" : "Почта не подтверждена"}</small>}
         {x.sample === 1 && <small>Пример</small>}
         <span className={"status " + x.status}>{states[x.status]}</span>
       </div>
@@ -673,22 +675,29 @@ function Leaders({ rows, region, chooseRegion, drill, country = false }) {
 function Queue(props) {
   const { rows, tab, data } = props;
   const tracks = tab === "tracks";
-  const [filter, status] = state(tab === "chat" ? "all" : "pending"),
+  const answers = tab === "answers";
+  const [filter, status] = state(tab === "chat" || answers ? "all" : "pending"),
     [q, search] = state(""),
     [region, select] = state(""),
     [view, mode] = state("list"),
     [order, sort] = state("new"),
-    [cat, category] = state(""),
+    [cat, category] = state(answers ? "8" : ""),
     [selection, selectStory] = state(""),
     [page, paginate] = state(0),
     [dialog, show] = state(),
-    [match, focus] = state(null);
+    [match, focus] = state(null),
+    [correctOnly, setCorrectOnly] = state(false);
+  function isCorrect(row) {
+    const key = data.answerRounds?.find((item) => item.round === row.round)?.correct;
+    return !!key && row.status !== "rejected" && keyFor(row.text) === keyFor(key);
+  }
   const filtered = rows.filter(
     (x) =>
       x.kind === tab &&
       (filter === "all" || filter === x.status) &&
       (!region || x.region === region) &&
       (!cat || x.category === cat || String(x.round) === cat) &&
+      (!correctOnly || isCorrect(x)) &&
       (!selection || x[selection]) &&
       (!match || (keyFor(x.text) === match.key && x.status !== "rejected")) &&
       (!q ||
@@ -711,7 +720,9 @@ function Queue(props) {
   filtered.sort((a, b) =>
     order === "region"
       ? a.region.localeCompare(b.region, "ru") || b.created - a.created
-      : order === "old"
+      : answers && isCorrect(a) !== isCorrect(b)
+        ? Number(isCorrect(b)) - Number(isCorrect(a))
+        : order === "old"
         ? a.created - b.created
         : b.created - a.created,
   );
@@ -728,6 +739,7 @@ function Queue(props) {
     selectStory("");
     select("");
     status("all");
+    setCorrectOnly(false);
     paginate(0);
     focus(null);
   }
@@ -825,13 +837,19 @@ function Queue(props) {
                 />
               </>
             )}
-            {tab === "answers" && (
-              <Select
-                label="Окошко"
-                value={cat}
-                onChange={change(category)}
-                options={[["", "Все окошки"], ...[8, 9, 10, 11].map((n) => [n, "Окошко №" + n])]}
-              />
+            {answers && (
+              <>
+                <Select
+                  label="Окошко"
+                  value={cat}
+                  onChange={change(category)}
+                  options={[["", "Все окошки"], ...[8, 9, 10, 11].map((n) => [n, "Окошко №" + n])]}
+                />
+                <label>
+                  <input type="checkbox" checked={correctOnly} onChange={(e) => change(setCorrectOnly)(e.target.checked)} />
+                  Только верные ответы
+                </label>
+              </>
             )}
             {match && (
               <button onClick={() => mode("top")}>
@@ -846,6 +864,7 @@ function Queue(props) {
             )}
             <small>Найдено · {filtered.length}</small>
           </div>
+          {answers && cat && <AnswerPanel key={cat} round={Number(cat)} {...props} />}
           {match && <h2>{match.title}</h2>}
           {tab === "chat" && <Composer {...props} enabled={data.config.chat} />}
           {filtered.length === 0 && <div className="paper empty">Здесь пока пусто</div>}
@@ -892,7 +911,7 @@ function Stats({ rows, data, jump }) {
     [
       "Частоты BRAIN",
       "forecast",
-      bands.map((s, i) => "BRAIN"[i] + " · " + s),
+      forecastStations.map(({ letter, frequency }) => letter + " · " + frequency + " FM"),
       0,
       "Открыли — " +
         total("receiver") +
@@ -901,6 +920,14 @@ function Stats({ rows, data, jump }) {
         " · Скачали — " +
         total("forecastSave"),
     ],
+    ...(total("forecastCategory")
+      ? [["Категории предсказаний · архив", "forecastCategory", [
+          "Про работу и команду",
+          "Про работу с юмором",
+          "Про Новый год и жизнь",
+          "Новогодние предсказания с юмором",
+        ], 0]]
+      : []),
     ...["Стиль", "Эффект", "Фраза"].map((n, i) => [
       "Джингл · " + n,
       "jingle",
@@ -927,7 +954,7 @@ function Stats({ rows, data, jump }) {
         {[
           [metrics.total, "Вошли на сайт"],
           [metrics.today, "Были за сутки"],
-          [total("forecast"), "Предсказания"],
+          [total("forecast") + total("forecastCategory"), "Предсказания"],
           ...queues.map((k) => [rows.filter((x) => x.kind === k).length, sections[k], k]),
         ].map(([n, label, key]) => (
           <button key={label} disabled={!key} onClick={() => jump(key)} className="paper">
