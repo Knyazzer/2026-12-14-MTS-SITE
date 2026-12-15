@@ -666,9 +666,7 @@ function Calendar() {
             <LockKeyhole />
             {n <= 7
               ? "Откроется " + (n + 15) + " декабря"
-              : n === 12
-                ? "В финале эфира"
-                : "Откроется в эфире"}
+              : "Откроется в эфире"}
           </span>
         )}
       </button>
@@ -925,7 +923,7 @@ function Chat({ large = false }) {
   const input = s.chatDraft,
     type = (chatDraft) => patch({ chatDraft }),
     paused = !!s.blocked || ["pause", "block"].includes(s.chatMode);
-  const chatStatus = offline ? "Нет связи" : locked ? "Откроется 23 декабря" : after ? "Только чтение" : null;
+  const chatStatus = offline ? "Нет связи" : after ? "Только чтение" : null;
   const bottom = () => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
     badge(0);
@@ -1033,7 +1031,7 @@ function Chat({ large = false }) {
         }}
       >
         {locked ? (
-          <p className="empty">Чат откроется ближе к эфиру</p>
+          <p className="empty">Чат откроется 23&nbsp;декабря</p>
         ) : (
           <>
             {!linked && messages.map(bubble)}
