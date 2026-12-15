@@ -16,6 +16,7 @@ import { regionOf } from "../map-geography.mjs";
 import { storyTextError } from "../story-text.mjs";
 import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "./answer-draw.mjs";
 import { participantCodeMail, participantMailFonts } from "./participant-code-mail.mjs";
+import { publicDelivery } from "./delivery.mjs";
 const root = fileURLToPath(new URL(".", import.meta.url));
 const token = () => randomBytes(32).toString("hex");
 const digest = (s) => createHash("sha256").update(s).digest("hex");
@@ -143,6 +144,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
     const url = new URL(publicOrigin);
     check(url.protocol === "https:" && url.origin === publicOrigin, "Нужен канонический HTTPS-адрес");
   }
+  const deliver = publicOrigin && publicDelivery(Boolean(sendParticipantCode));
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   check((statSync(folder).mode & 0o077) === 0, "Нужна личная папка для базы");
   const db = new DatabaseSync(join(folder, "radio.sqlite"));
@@ -221,6 +223,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
   });
   const server = createServer(async (req, res) => {
     const path = req.url,
+      resource = path.split("?", 1)[0],
       post = req.method === "POST",
       origin = publicOrigin || "http://127.0.0.1:" + server.address().port;
     const uploadDocument = post && Object.hasOwn(documentUploadRoutes, path) && documentUploadRoutes[path];
@@ -235,13 +238,16 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     res.setHeader(
       "Content-Security-Policy",
-      path === "/"
+      resource === "/"
         ? "frame-ancestors 'none'; base-uri 'none'"
         : "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'",
     );
     try {
       check(req.headers.host === new URL(origin).host, "Запрос не с адреса сайта", 403);
       check(post || req.method === "GET" || req.method === "HEAD", "Метод не поддерживается", 405);
+      if (deliver && !post && (resource === "/" || resource.startsWith("/assets/"))) {
+        return deliver(req, res, resource);
+      }
       if (!post && path === "/healthz") {
         get("SELECT id FROM settings WHERE id=1");
         return send({ ok: true });
@@ -265,7 +271,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
       }
       if (!post && path === "/") {
         const site = readFileSync(join(root, "../../RadioMTS-design.html"), "utf8")
-          .replace("<head>", `<head><meta name="radio-local" content="${publicOrigin ? "public-preview" : "1"}">`)
+          .replace("<head>", '<head><meta name="radio-local" content="1">')
           .replace("<head>", sendParticipantCode ? '<head><meta name="radio-accounts" content="email">' : "<head>")
           .replace("connect-src data: blob:", "connect-src 'self' data: blob:")
           .replace("media-src data: blob:", "media-src https: data: blob:")

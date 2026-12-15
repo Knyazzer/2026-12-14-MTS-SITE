@@ -3,16 +3,20 @@ WORKDIR /app/design-prototype
 COPY design-prototype/package.json design-prototype/package-lock.json ./
 RUN npm ci
 COPY design-prototype ./
-RUN npm run build
+RUN npm run build:public && node editor/build.cjs
 
 FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 WORKDIR /app/design-prototype
 RUN install -d -o node -g node -m 0700 /data
-COPY --from=build --chown=node:node /app/RadioMTS-design.html /app/RadioMTS-design.html
+COPY --from=build --chown=node:node /app/design-prototype/dist ./dist
 COPY --from=build --chown=node:node /app/design-prototype/editor ./editor
-COPY --from=build --chown=node:node /app/design-prototype/assets ./assets
+COPY --from=build --chown=node:node /app/design-prototype/assets/fonts ./assets/fonts
+COPY --from=build --chown=node:node /app/design-prototype/assets/img/kv/mts-logo.webp ./assets/img/kv/mts-logo.webp
+COPY --from=build --chown=node:node /app/design-prototype/assets/snd/v1.mp3 ./assets/snd/v1.mp3
+COPY --from=build --chown=node:node /app/design-prototype/assets/img/p13/radio.webp ./assets/img/p13/radio.webp
 COPY --from=build --chown=node:node /app/design-prototype/media-config.mjs ./media-config.mjs
 COPY --from=build --chown=node:node /app/design-prototype/content.js ./content.js
+COPY --from=build --chown=node:node /app/design-prototype/map-geography.mjs /app/design-prototype/map-city-markers.json ./
 COPY --from=build --chown=node:node /app/design-prototype/story-text.mjs ./story-text.mjs
 COPY --from=build --chown=node:node /app/design-prototype/node_modules/nodemailer ./node_modules/nodemailer
 COPY --from=build --chown=node:node /app/design-prototype/node_modules/russia-cities-data ./node_modules/russia-cities-data

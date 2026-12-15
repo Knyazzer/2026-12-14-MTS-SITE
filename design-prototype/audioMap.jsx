@@ -75,12 +75,15 @@ const labelPoints = labelCities.map((name, region) =>
   cityPoint(mapCities.find((city) => city[0] === name && mapRegionOf(city) === region)),
 );
 const mapStar = ART["img/map/selection.svg"];
-const paths = new Map(
-  Array.from(
-    atob(ART["img/map/russia.svg"].split(",")[1]).matchAll(/<path id="([^"]+)" d="([^"]+)"/g),
-    ([, id, path]) => [id, path],
-  ),
-);
+async function loadPaths(signal) {
+  const response = await fetch(ART["img/map/russia.svg"], { signal });
+  if (!response.ok) throw Error("Карта недоступна");
+  const svg = await response.text();
+  const paths = new Map(Array.from(svg.matchAll(/<path id="([^"]+)" d="([^"]+)"/g),
+    ([, id, path]) => [id, path]));
+  if (!regions.every((_, i) => paths.has("zone-" + i))) throw Error("Не все регионы найдены");
+  return paths;
+}
 export function ranking(region, votes) {
   const leaders = regions[region][3];
   return effects
@@ -181,6 +184,16 @@ function Rating({ region, votes }) {
 }
 
 export function AudioMap({ demo, Btn, Suggest, Wave }) {
+  const [paths, setPaths] = useState(null);
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    const request = new AbortController();
+    setPaths(null);
+    loadPaths(request.signal).then(setPaths).catch(() => {
+      if (!request.signal.aborted) setPaths(false);
+    });
+    return () => request.abort();
+  }, [attempt]);
   const { s, mapData, setMapData, live, after, complete, notify, offline, home } = demo;
   const account = s.user.email.trim().toLowerCase(),
     votes = mapData.votes.filter(validMapVote),
@@ -324,7 +337,9 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
           <div className="mapColumns">
             <section className="mapCard">
               <div className="atlas">
-                <svg
+                {paths === null && <span role="status">Загружаем карту…</span>}
+                {paths === false && <Btn onClick={() => retry((n) => n + 1)}>Загрузить карту еще раз</Btn>}
+                {paths && <svg
                   viewBox="32 0 1210 739"
                   role="img"
                   aria-label={"Музыкальная карта. Выбран регион " + title}
@@ -362,7 +377,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
                       {title}
                     </text>
                   </g>
-                </svg>
+                </svg>}
                 <span className="tag7">{final ? "Финальная версия" : "Исходная версия"} · Демо</span>
               </div>
               <div className="deck7">

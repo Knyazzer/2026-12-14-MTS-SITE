@@ -7,3 +7,4 @@ design-prototype/**/*.sqlite*
 design-prototype/**/*.pem
 design-prototype/**/*.key
 design-prototype/editor/public/app.js
+design-prototype/dist

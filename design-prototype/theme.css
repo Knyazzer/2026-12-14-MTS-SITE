@@ -250,7 +250,7 @@ small,
   position: absolute;
   inset: 0;
   border: 58px solid transparent;
-  border-image: url(asset:img/kv/frost.webp) 110 stretch;
+  border-image: url(asset:img/kv/frost.webp) 12.72% 22.63% stretch;
   opacity: 0.9;
 }
 .layout {
@@ -687,7 +687,7 @@ aside {
   inset: 0;
   margin: auto;
   color: var(--ink);
-  width: clamp(42px, 16cqw, 90px);
+  width: clamp(48px, 16cqw, 90px);
   height: auto;
   aspect-ratio: 1;
 }
@@ -2716,7 +2716,7 @@ dialog .toast {
   inset: 0;
   pointer-events: none;
   border: 4cqw solid transparent;
-  border-image: url(asset:img/kv/frost.webp) 110 stretch;
+  border-image: url(asset:img/kv/frost.webp) 12.72% 22.63% stretch;
   opacity: 0.65;
 }
 .bubble time {
