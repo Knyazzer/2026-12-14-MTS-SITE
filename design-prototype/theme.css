@@ -1354,6 +1354,7 @@ dialog::-webkit-scrollbar {
   .songTitleField .line input:focus-visible,
   .storyForm .line :is(input, select, textarea):focus-visible,
   .roundForm .line input:focus-visible,
+  .loginForm .line :is(input, select):focus-visible,
   .location7 .suggest input:focus-visible {
     outline: none;
   }
@@ -1510,7 +1511,7 @@ dialog::-webkit-scrollbar {
 .participant-gate .line :is(input, select) {
   min-height: 53px;
   padding: 13px 14px;
-  border: 2px solid #f2f3f7;
+  border-color: #f2f3f7;
   border-radius: 14px;
 }
 .participant-gate .line :is(input, select):focus {
