@@ -2075,6 +2075,7 @@ function Forecast() {
   const tuningTimer = ref();
   const station = forecastStations[index];
   const prediction = s.forecasts[index];
+  const availableStations = forecastStations.flatMap((_, i) => after && !s.forecasts[i] ? [] : [i]);
   effect(() => {
     viewFocus.current?.focus({ preventScroll: true });
   }, [index, busy]);
@@ -2095,6 +2096,12 @@ function Forecast() {
       pick(i);
       setBusy(false);
     }, short() ? 100 : 1150);
+  }
+  function catchForecast() {
+    const previous = after ? needle : s.lastForecastStation;
+    const alternatives = availableStations.filter((i) => i !== previous);
+    const choices = alternatives.length ? alternatives : availableStations;
+    if (choices.length) choose(choices[Math.floor(Math.random() * choices.length)]);
   }
   async function saveForecast() {
     try {
@@ -2144,7 +2151,7 @@ function Forecast() {
           <Btn soft onClick={() => pick(-1)}>Настроиться на другую частоту</Btn>
         </>
       ) : (
-        <Btn ref={viewFocus} disabled={after && !s.forecasts[needle]} onClick={() => choose(needle)}>
+        <Btn ref={viewFocus} disabled={!availableStations.length} onClick={catchForecast}>
           Поймать предсказание
         </Btn>
       )}
