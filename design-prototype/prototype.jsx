@@ -18,7 +18,6 @@ import {
   Send,
   LockKeyhole,
   Gift,
-  Radio,
   Image as Picture,
   MapPin,
   Tv,
@@ -78,8 +77,8 @@ const range = (n) => Array.from({ length: n }, (_, i) => i + 1),
       minute: "2-digit",
       timeZone: "Europe/Moscow",
     });
-const icons = [null, null, null, Radio, Picture, AudioLines, Gift, MapPin, Mic, Mic, Mic, Mic, Tv];
-const doorSymbols = { 1: "img/dv2/time.png", 2: "img/dv2/music.png" };
+const icons = [null, null, null, null, Picture, AudioLines, Gift, MapPin, Mic, Mic, Mic, Mic, Tv];
+const doorSymbols = { 1: "img/dv2/time.png", 2: "img/dv2/music.png", 3: "img/dv2/time-forecast.png" };
 const labels = {
   how: ["Как участвовать", "Три шага"],
   air: ["", "Хочу в эфир!"],
