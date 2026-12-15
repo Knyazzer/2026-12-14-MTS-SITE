@@ -155,20 +155,71 @@ async function quizPostcard(result) {
   });
   return canvas.toDataURL("image/png");
 }
+async function forecastPostcard(frequency, prediction) {
+  const c = document.createElement("canvas");
+  c.width = 1080;
+  c.height = 1350;
+  const g = c.getContext("2d");
+  await Promise.all([
+    document.fonts.load("500 144px Wide", String(frequency)),
+    document.fonts.load("500 66px Text", prediction),
+  ]);
+  const gradient = g.createLinearGradient(0, 0, c.width, c.height);
+  gradient.addColorStop(0, "#ff0032");
+  gradient.addColorStop(1, "#8f0a3a");
+  g.fillStyle = gradient;
+  g.fillRect(0, 0, c.width, c.height);
+
+  g.strokeStyle = "#ffffff30";
+  g.lineWidth = 3;
+  for (let radius = 80; radius <= 520; radius += 55) {
+    g.beginPath();
+    g.arc(960, 170, radius, Math.PI * 0.55, Math.PI * 1.05);
+    g.stroke();
+  }
+
+  g.textBaseline = "top";
+  g.fillStyle = "#fff";
+  g.font = "500 44px Wide";
+  g.fillText("НА ЧАСТОТЕ BRAIN", 90, 112);
+  g.font = "500 144px Wide";
+  g.fillText(String(frequency), 90, 232);
+  g.font = "500 48px Text";
+  g.fillText("FM", 90, 394);
+
+  g.font = "500 66px Text";
+  let line = "";
+  let y = 552;
+  for (const word of prediction.split(" ")) {
+    const next = line ? line + " " + word : word;
+    if (line && g.measureText(next).width > 900) {
+      g.fillText(line, 90, y);
+      line = word;
+      y += 86;
+    } else {
+      line = next;
+    }
+  }
+  g.fillText(line, 90, y);
+
+  g.fillStyle = "#fffd";
+  g.font = "500 38px Text";
+  g.fillText("Новогодний радиоадвент МТС · 2027", 90, 1226);
+  return c.toDataURL("image/png");
+}
 export async function picture(day, o) {
   if (day === 1) return quizPostcard(quizResults[o.i]);
-  const w = day === 6 ? 900 : 1080,
-    h = day === 6 ? 1200 : 1350,
-    c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
+  if (day === 3) return forecastPostcard(forecastCategories[o.i].frequency, o.text);
+  const c = document.createElement("canvas");
+  c.width = 900;
+  c.height = 1200;
   const g = c.getContext("2d");
   await document.fonts.ready;
-  g.drawImage(await image(ART["img/p13/" + backgrounds[o.bg || 0] + ".webp"]), 0, 0, w, h);
+  g.drawImage(await image(ART["img/p13/" + backgrounds[o.bg || 0] + ".webp"]), 0, 0, c.width, c.height);
   g.textBaseline = "top";
-  function wrap(t, x, y, width, size, color = "#fff", wide = true) {
-    g.fillStyle = color;
-    g.font = (wide ? "500 " : "400 ") + size + "px " + (wide ? "Wide" : "Text");
+  function wrap(t, x, y, width, size) {
+    g.fillStyle = "#fff";
+    g.font = "500 " + size + "px Wide";
     let line = "";
     for (let s of t.split(" ")) {
       if (line && g.measureText(line + " " + s).width > width) {
@@ -179,34 +230,23 @@ export async function picture(day, o) {
       line += (line ? " " : "") + s;
     }
     g.fillText(line, x, y);
-    return y + size * 1.14;
   }
   wrap("НОВОГОДНЯЯ РАСПАКОВКА", 48, 38, 435, 35);
-  g.drawImage(await image(ART["img/kv/mts-logo.webp"]), w - 128, 38, 80, 80);
-  if (day === 6) {
-    const photo = await image(o.photo),
-      ratio = Math.min(788 / photo.width, 776 / photo.height),
-      pw = photo.width * ratio,
-      ph = photo.height * ratio;
-    g.save();
-    g.fillStyle = "rgba(255,255,255,.25)";
-    g.fillRect(44, 170, 812, 812);
-    g.strokeStyle = "#fff";
-    g.lineWidth = 5;
-    g.strokeRect(44, 170, 812, 812);
-    g.drawImage(photo, (900 - pw) / 2, 576 - ph / 2, pw, ph);
-    g.restore();
-    g.shadowColor = "#443e95";
-    g.shadowBlur = 14;
-    wrap(captions[o.tx].toUpperCase(), 44, 1010, 812, 48);
-  } else {
-    g.fillStyle = "#fff";
-    g.beginPath();
-    g.roundRect(48, 720, 984, h - 776, 38);
-    g.fill();
-    const caption = wrap("Твое предсказание", 96, 786, 888, 32, "#626c77", false);
-    const title = wrap(forecastCategories[o.i].name, 96, caption + 24, 888, 52, "#1d2023");
-    wrap(o.text, 96, title + 32, 888, 52, "#1d2023", false);
-  }
-  return c.toDataURL(day === 6 ? "image/jpeg" : "image/png", 0.93);
+  g.drawImage(await image(ART["img/kv/mts-logo.webp"]), c.width - 128, 38, 80, 80);
+  const photo = await image(o.photo),
+    ratio = Math.min(788 / photo.width, 776 / photo.height),
+    pw = photo.width * ratio,
+    ph = photo.height * ratio;
+  g.save();
+  g.fillStyle = "rgba(255,255,255,.25)";
+  g.fillRect(44, 170, 812, 812);
+  g.strokeStyle = "#fff";
+  g.lineWidth = 5;
+  g.strokeRect(44, 170, 812, 812);
+  g.drawImage(photo, (900 - pw) / 2, 576 - ph / 2, pw, ph);
+  g.restore();
+  g.shadowColor = "#443e95";
+  g.shadowBlur = 14;
+  wrap(captions[o.tx].toUpperCase(), 44, 1010, 812, 48);
+  return c.toDataURL("image/jpeg", 0.93);
 }

@@ -2105,9 +2105,10 @@ function Forecast() {
             {forecastCategories[needle].frequency} <small>FM</small>
           </strong>
         </div>
+        <b>BRAIN</b>
         <div className="scale">
           <i style={{ left: (100 * (needle + 0.5)) / forecastCategories.length + "%" }} />
-          {forecastCategories.map(({ name, frequency, station }, i) => (
+          {forecastCategories.map(({ name, frequency }, i) => (
             <button
               type="button"
               key={name}
@@ -2116,12 +2117,10 @@ function Forecast() {
               disabled={busy || (after && !s.forecasts[i])}
               onClick={() => choose(i)}
             >
-              <small>{frequency}</small>
-              {station}
+              {frequency}
             </button>
           ))}
         </div>
-        <b>На частоте BRAIN</b>
       </div>
       {busy ? (
         <Loader text="Ловим волну…" />

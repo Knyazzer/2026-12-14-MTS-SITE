@@ -1602,13 +1602,13 @@ dialog::-webkit-scrollbar {
   width: 3%;
 }
 .receiver > b {
-  font: 500 10px Wide;
-  text-transform: uppercase;
+  display: block;
+  margin: 10px 0 6px;
+  font: 500 13px/18px Wide, Text, sans-serif;
   letter-spacing: 0.1em;
-  opacity: 0.72;
+  color: #e6e9ff;
 }
 .scale {
-  margin: 10px 0 8px;
   display: flex;
   position: relative;
   background:
@@ -1618,17 +1618,13 @@ dialog::-webkit-scrollbar {
 }
 .scale button {
   width: 25%;
-  font: 500 14px/20px Text, Arial, sans-serif;
+  min-height: 48px;
+  font: 500 18px/24px Text, Arial, sans-serif;
   padding: 8px 0;
   z-index: 2;
 }
 .scale button:hover {
   color: #ffe7bd;
-}
-.scale small {
-  display: block;
-  font: 400 12px Text;
-  color: white;
 }
 .scale i {
   height: 100%;
@@ -1653,7 +1649,7 @@ dialog::-webkit-scrollbar {
     padding: 9px 10px;
   }
   .scale button {
-    font-size: 12px;
+    font-size: 16px;
   }
 }
 .forecastCategories {
