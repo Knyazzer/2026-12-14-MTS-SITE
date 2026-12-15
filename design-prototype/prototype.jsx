@@ -62,8 +62,8 @@ import {
   usePortal, verifyAccountCode, event as trackEvent,
 } from "./editor/participant";
 import { documentUrl, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
-import { AudioMap, TraditionForm, MapEditor } from "./audioMap";
-import { regionOf } from "./map-geography.mjs";
+import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./audioMap";
+import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
 import { storyMaxLength, storyMinLength, storyTextError } from "./story-text.mjs";
 const Ctx = createContext(null),
@@ -1907,10 +1907,6 @@ function Login() {
     </form>
   );
 }
-const profileSubjectNames = {
-  "Республика Саха /Якутия/": "Республика Саха",
-  "Ханты-Мансийский Автономный округ - Югра": "Ханты-Мансийский автономный округ — Югра",
-};
 function Profile() {
   const { s, go, identify } = useDemo(),
     { first, last, company, city, email } = s.user,
@@ -1918,8 +1914,8 @@ function Profile() {
     [nextCity, setNextCity] = state(city),
     [savingCity, setSavingCity] = state(false),
     [cityError, setCityError] = state("");
-  const [cityName, subject] = CITIES[editCity ? nextCity : city] ?? [];
-  const region = profileSubjectNames[subject] ?? subject;
+  const place = CITIES[editCity ? nextCity : city];
+  const region = mapRegions[mapRegionOf(place)]?.[0];
   async function saveCity() {
     setSavingCity(true);
     setCityError("");
@@ -1944,7 +1940,7 @@ function Profile() {
       <dl className="box profileLocation">
         <div>
           <dt>Город</dt>
-          <dd>{cityName || "Не указан"}</dd>
+          <dd>{place?.[0] || "Не указан"}</dd>
         </div>
         <div>
           <dt>Регион</dt>
