@@ -1150,7 +1150,7 @@ function Modal({ id }) {
             {sub && <p>{sub}</p>}
           </div>
           {(isDoor || gate || air) && (
-            <img alt="" src={gate ? kv("mts-logo") : air ? kv("air-mic") : id === 2 ? ART[doorSymbols[id]] : door(id)} />
+            <img alt="" src={gate ? kv("mts-logo") : air ? kv("air-mic") : door(id)} />
           )}
         </div>
         <div className="content">

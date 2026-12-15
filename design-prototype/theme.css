@@ -1020,10 +1020,17 @@ dialog::-webkit-scrollbar {
   rotate: 3deg;
   filter: drop-shadow(0 14px 22px #3c28a04d);
 }
-.modal-2 .snow > img {
-  width: clamp(48px, 13vw, 82px);
-  margin-bottom: 0;
-  rotate: 0deg;
+.modal-2 .snow h2 {
+  line-height: 1.02;
+  text-wrap: wrap;
+}
+.modal-2 .snow p {
+  max-width: 280px;
+  margin-top: 6px;
+}
+.modal-2 .x {
+  width: 40px;
+  height: 40px;
 }
 .snow.tall img {
   width: 20%;
@@ -1256,8 +1263,23 @@ dialog::-webkit-scrollbar {
   color: var(--text-secondary);
   white-space: nowrap;
 }
-.songTitleField .line:has([aria-invalid="true"]) > span {
-  color: var(--error-ink);
+.songTitleField .line:has([aria-invalid="true"]) > span,
+.songTitleField .error {
+  color: #d8400c;
+}
+.songTitleField .line input:hover:not(:focus):not([aria-invalid="true"]) {
+  border-color: var(--ink);
+}
+.songTitleField .line input[aria-invalid="true"]:not(:focus) {
+  border-color: #f95721;
+}
+.songTitleField .line input:focus {
+  border-color: var(--control-focus);
+}
+@media (forced-colors: none) {
+  .songTitleField .line input:focus-visible {
+    outline: none;
+  }
 }
 .line .songRegion {
   font-size: 17px;
