@@ -152,7 +152,7 @@ export async function participant(db, context) {
       author,
     ))
       .map(unpack)
-      .map(({ id, kind, status, text, region, category, round, created }) => ({
+      .map(({ id, kind, status, text, region, category, round, created, consent }) => ({
         id,
         kind,
         status,
@@ -161,6 +161,7 @@ export async function participant(db, context) {
         category,
         round,
         created,
+        ...(kind === "stories" ? { consent: consent === true } : {}),
       }));
     const stories = (await all(
       `SELECT e.id,e.data,COUNT(l.author) AS likes,
@@ -302,6 +303,7 @@ export async function participant(db, context) {
   if (kind === "stories") {
     if (member) row.verified = true;
     row.category = string(b.category, 120, 1);
+    row.consent = b.consent === true;
     check(topics.includes(row.category), "Выберите категорию из списка");
     const problem = storyTextError(b.text);
     check(!problem, problem);

@@ -184,6 +184,8 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const story = await a.send("/local/entry", { kind: "stories", category: topics[0],
     text: "Команда помогла завершить большой проект в срок." });
   await admin.send("/admin/api/edit", { id: story.id, action: "status", status: "approved", rev: 0 });
+  assert.equal((await a.state()).mine.find(row => row.id === story.id).consent, false);
+  await admin.send("/admin/api/edit", { id: story.id, action: "selected", rev: 1 }, 422);
   await other.send("/local/story-like", { story: story.id, liked: true });
   await until(() => next.events().some(e => e.type === "likes"), "story rating");
   assert.equal(next.events().find(e => e.type === "likes").liked, true);

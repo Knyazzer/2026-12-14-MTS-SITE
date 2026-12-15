@@ -420,15 +420,22 @@ test("Сервер кабинета и восемь типов заявок", as
   const edit = (kind, action, other = {}, code = 200) =>
     endpoint("edit", { id: entry(kind).id, rev: 0, action, ...other }, code);
   await edit("greetings", "status", { status: "aired" }, 422);
-  await edit("stories", "selected");
-  await edit("stories", "interesting", {}, 409);
   const storyId = entry("stories").id;
+  assert.equal(entry("stories").consent, false);
+  assert.equal((await getSite()).mine.find((x) => x.id === storyId).consent, false);
+  await edit("stories", "selected", {}, 422);
+  await create("stories", { edit: storyId, category: "Другое", consent: true });
+  assert.equal((await getSite()).mine.find((x) => x.id === storyId).consent, true);
+  assert.equal((await state()).rows.find((x) => x.id === storyId).consent, true);
+  await edit("stories", "selected", { rev: 1 });
+  await edit("stories", "interesting", {}, 409);
   const like = (who, story, liked, status = 200) =>
     call("/local/story-like", who, { story, liked, email: visitor.email }, status);
   await like("other", storyId, true, 404);
-  await endpoint("edit", { id: storyId, rev: 1, action: "status", status: "approved" });
+  await endpoint("edit", { id: storyId, rev: 2, action: "status", status: "approved" });
   const newer = await create("stories", { category: "Победа команды" });
   await endpoint("edit", { id: newer.id, rev: 0, action: "status", status: "approved" });
+  await endpoint("edit", { id: newer.id, rev: 1, action: "selected" }, 422);
   assert.deepEqual((await getSite("other")).stories.map((row) => row[3]), [newer.id, storyId]);
   assert.deepEqual((await getSite("listener")).stories.map((row) => row[3]), [newer.id, storyId]);
   await like("other", storyId, true);

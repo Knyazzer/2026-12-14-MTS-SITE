@@ -1696,6 +1696,10 @@ dialog::-webkit-scrollbar {
   margin: 4px 0 0;
   font-weight: 500;
 }
+.storyConsent small {
+  display: block;
+  line-height: inherit;
+}
 .storyFilters {
   display: flex;
   gap: 6px;

@@ -252,6 +252,8 @@ export async function editor(db, context) {
         data.region = b.region;
       } else {
         check(x.kind === "stories" && ["interesting", "selected"].includes(b.action));
+        if (b.action === "selected" && !data.selected)
+          check(data.consent === true, "Автор не разрешил озвучить историю в эфире");
         data[b.action] = !data[b.action];
       }
       await run(
