@@ -18,7 +18,6 @@ import {
   Send,
   LockKeyhole,
   Gift,
-  Music2,
   Radio,
   Image as Picture,
   MapPin,
@@ -79,7 +78,8 @@ const range = (n) => Array.from({ length: n }, (_, i) => i + 1),
       minute: "2-digit",
       timeZone: "Europe/Moscow",
     });
-const icons = [null, null, Music2, Radio, Picture, AudioLines, Gift, MapPin, Mic, Mic, Mic, Mic, Tv];
+const icons = [null, null, null, Radio, Picture, AudioLines, Gift, MapPin, Mic, Mic, Mic, Mic, Tv];
+const doorSymbols = { 1: "img/dv2/time.png", 2: "img/dv2/music.png" };
 const labels = {
   how: ["Как участвовать", "Три шага"],
   air: ["", "Хочу в эфир!"],
@@ -638,7 +638,11 @@ function Calendar() {
         }}
       >
         <img src={door(n, "o")} alt="" />
-        {n === 1 ? <img className="symbol" src={ART["img/dv2/time.png"]} alt="" /> : <Icon className="symbol" />}
+        {doorSymbols[n] ? (
+          <img className="symbol" src={ART[doorSymbols[n]]} alt="" />
+        ) : (
+          <Icon className="symbol" />
+        )}
         <img className="leaf" draggable="false" src={door(n)} alt="" />
         {!available(n) && (
           <span className="lockedDate">
@@ -1146,7 +1150,7 @@ function Modal({ id }) {
             {sub && <p>{sub}</p>}
           </div>
           {(isDoor || gate || air) && (
-            <img alt="" src={gate ? kv("mts-logo") : air ? kv("air-mic") : door(id)} />
+            <img alt="" src={gate ? kv("mts-logo") : air ? kv("air-mic") : id === 2 ? ART[doorSymbols[id]] : door(id)} />
           )}
         </div>
         <div className="content">
@@ -1960,15 +1964,19 @@ function Quiz() {
   );
 }
 function Songs() {
-  const { portal, s, complete, home, after } = useDemo(),
+  const { portal, s, complete, after } = useDemo(),
     [text, type] = state(""),
     [err, error] = state(""),
+    [fieldError, setFieldError] = state(""),
     [ok, show] = state(false),
     [region, pick] = state(zones[regionOf(CITIES[s.user.city]) ?? 7][0]);
+  const trackLimit = 100;
   async function submit(e) {
     e.preventDefault();
-    if (text.trim().length < 2) return error("Напиши исполнителя и название");
-    if (s.songs.some((x) => norm(x.text) === norm(text))) return error("Ты уже предложил эту песню");
+    error("");
+    if (text.trim().length < 2) return setFieldError("Напиши исполнителя и название");
+    if (s.songs.some((x) => norm(x.text) === norm(text))) return setFieldError("Ты уже предложил эту песню");
+    setFieldError("");
     if (linked) {
       try {
         await portal.submit("tracks", { text, region });
@@ -1995,28 +2003,39 @@ function Songs() {
       {!after && s.songs.length < 3 ? (
         <form className="stack" onSubmit={submit}>
           <p className="muted">Выбери регион и напиши песню, которую хочешь услышать в новогоднем эфире</p>
-          <div className="row">
+          <div className="row songFields">
             <Line title="Регион">
-              <select value={region} onChange={(e) => pick(e.target.value)}>
-                {zones
-                  .map((x) => x[0])
-                  .map((r) => (
-                    <option key={r}>{r}</option>
-                  ))}
+              <select className="songRegion" value={region} onChange={(e) => pick(e.target.value)}>
+                {zones.map(([name]) => (
+                  <option key={name}>{name}</option>
+                ))}
               </select>
             </Line>
-            <Line title="Исполнитель и название">
-              <input
-                data-dirty={!!text}
-                value={text}
-                onChange={(e) => {
-                  type(e.target.value);
-                  error("");
-                }}
-                maxLength={100}
-                placeholder="Например, Let It Snow"
-              />
-            </Line>
+            <div className="songTitleField">
+              <Line
+                title={
+                  <>
+                    Исполнитель и название
+                    <small aria-hidden="true">{text.length} / {trackLimit}</small>
+                  </>
+                }
+              >
+                <input
+                  aria-invalid={Boolean(fieldError)}
+                  aria-describedby={fieldError ? "song-title-error" : undefined}
+                  data-dirty={!!text}
+                  value={text}
+                  onChange={(e) => {
+                    type(e.target.value);
+                    setFieldError("");
+                    error("");
+                  }}
+                  maxLength={trackLimit}
+                  placeholder="Например, Let It Snow"
+                />
+              </Line>
+              <ErrorText id="song-title-error" text={fieldError} />
+            </div>
           </div>
           <ErrorText text={err} />
           <Btn type="submit">Предложить песню</Btn>
