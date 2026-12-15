@@ -61,7 +61,7 @@ import {
   accountLogin, allowedEmail, linked, logoutAccount, mailStatus, publicPreview, RequestForm, saveAccountCity, sendAccountCode,
   usePortal, verifyAccountCode, event as trackEvent,
 } from "./editor/participant";
-import { documentUrl, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
+import { chatModerator, documentUrl, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
 import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./audioMap";
 import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
@@ -922,7 +922,7 @@ function Chat({ large = false }) {
     locked = phase !== 0 && phase <= 7;
   const input = s.chatDraft,
     type = (chatDraft) => patch({ chatDraft }),
-    paused = !!s.blocked || ["pause", "block"].includes(s.chatMode);
+    paused = !!s.blocked || !!s.chatBlocked || ["pause", "block"].includes(s.chatMode);
   const chatStatus = offline ? "Нет связи" : after ? "Только чтение" : null;
   const bottom = () => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
@@ -989,7 +989,7 @@ function Chat({ large = false }) {
       <div>
         <strong>
           {name}
-          {host ? " · Ведущие" : ""}
+          {host && name !== chatModerator ? " · Ведущие" : ""}
           <time>{time || "08:0" + i}</time>
         </strong>
         {text}

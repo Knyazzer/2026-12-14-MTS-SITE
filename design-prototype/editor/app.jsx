@@ -27,12 +27,13 @@ import {
 } from "lucide-react";
 import {
   regions, states, sections, queues, onAir, csv, keyFor, trackKey, topTracks, phaseAt,
-  siteDocuments, documentUrl, maxDocumentBytes,
+  siteDocuments, documentUrl, maxDocumentBytes, chatBlockKey, chatModerator,
 } from "./shared.mjs";
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 import { command, watch, rankStories } from "./stream";
 const sidebarSections = ["tracks", "stories", "chat", "stats", "settings"];
+const chatStates = { all: "Все", approved: "В чате", rejected: "Удаленные", pending: "Ожидают публикации" };
 const localTime = (ts) =>
   new Date(ts).toLocaleString("ru-RU", {
     day: "2-digit",
@@ -395,19 +396,18 @@ function Modal({ title, children, close }) {
   );
 }
 function Composer({ mutate, busy, enabled }) {
-  const [name, sign] = state("Ведущие"),
-    [text, type] = state("");
+  const [text, type] = state("");
   return (
     <form
       className="paper compose"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (await mutate("message", { name, text }, "Сообщение опубликовано в локальном чате")) type("");
+        if (await mutate("message", { text }, "Сообщение опубликовано в чате")) type("");
       }}
     >
       <label>
         Подпись
-        <input value={name} onChange={(e) => sign(e.target.value)} maxLength={60} />
+        <input value={chatModerator} readOnly />
       </label>
       <label>
         Сообщение
@@ -415,22 +415,28 @@ function Composer({ mutate, busy, enabled }) {
           value={text}
           onChange={(e) => type(e.target.value)}
           maxLength={300}
-          placeholder="Сообщение от ведущих"
+          placeholder="Сообщение от модератора"
         />
       </label>
-      <button className="primary" disabled={!enabled || busy || !name.trim() || !text.trim()}>
+      <button className="primary" disabled={!enabled || busy || !text.trim()}>
         {enabled ? "Написать в чат" : "Чат отключен"}
       </button>
     </form>
   );
 }
 function Card({ item: x, data, rows, mutate, busy, show }) {
-  const blocked = data.blocked.includes(x.author),
+  const chat = x.kind === "chat",
+    generalBlock = chat && data.blocked.includes(x.author),
+    blocked = data.blocked.includes(chat ? chatBlockKey(x.author) : x.author),
     media = "/admin/media/" + x.id,
     storyConsent = x.consent === true;
   const edit = (action, extra = {}) => mutate("edit", { id: x.id, rev: x.rev, action, ...extra });
+  const chatActions = { approved: x.status === "rejected" ? "Восстановить" : "Опубликовать", rejected: "Удалить из чата" };
+  const blockLabel = chat
+    ? (blocked ? "Разблокировать в чате" : "Заблокировать в чате")
+    : (blocked ? "Вернуть доступ автору" : "Закрыть доступ автору");
   const buttons =
-    x.kind === "chat"
+    chat
       ? x.status === "approved"
         ? ["rejected"]
         : ["approved", "rejected"]
@@ -447,7 +453,8 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
         {x.email && <span>{x.kind === "stories" && "Почта автора · "}{x.email}</span>}
         {x.kind === "answers" && !x.sample && <small>{x.verified ? "Почта подтверждена" : "Почта не подтверждена"}</small>}
         {x.sample === 1 && <small>Пример</small>}
-        <span className={"status " + x.status}>{states[x.status]}</span>
+        <span className={"status " + x.status}>{(chat ? chatStates : states)[x.status]}</span>
+        {chat && (blocked || generalBlock) && <small>Автор заблокирован</small>}
       </div>
       {x.category && (
         <div className="details">
@@ -557,7 +564,7 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
               onClick={() => edit("status", { status: k })}
             >
               {k === "approved" ? <Check /> : k === "rejected" ? <X /> : <Play />}
-              {x.kind === "chat" ? (k === "approved" ? "Показать" : "Скрыть") : buttonText[k]}
+              {(chat ? chatActions : buttonText)[k]}
             </button>
           ))}
         {x.kind === "tracks" && (
@@ -566,9 +573,9 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
             Уточнить трек
           </button>
         )}
-        {!x.host && (
-          <button className="block" onClick={() => show({ mode: "block", x, blocked })}>
-            {blocked ? "Вернуть доступ автору" : "Закрыть доступ автору"}
+        {!x.host && !generalBlock && (
+          <button className="block" disabled={busy} onClick={() => show({ mode: "block", x, blocked })}>
+            {blockLabel}
           </button>
         )}
       </div>
@@ -587,14 +594,16 @@ function ActionModal({ dialog, show, mutate, busy }) {
         <img className="enlarged" alt={x.text} src={"/admin/media/" + x.id} />
       </Modal>
     );
-  if (mode === "block")
+  if (mode === "block") {
+    const chat = x.kind === "chat";
+    const action = chat ? (blocked ? "Разблокировать" : "Заблокировать") : (blocked ? "Вернуть доступ" : "Закрыть доступ");
+    const consequence = chat
+      ? (blocked ? "снова сможет писать в чат." : "не сможет отправлять новые сообщения в чат.")
+      : (blocked ? "снова сможет отправлять заявки и писать в чат." : "не сможет отправлять новые заявки и писать в чате. Прежние записи останутся в кабинете.");
     return (
-      <Modal title={blocked ? "Вернуть доступ автору?" : "Закрыть доступ автору?"} close={close}>
+      <Modal title={action + (chat ? " автора в чате?" : " автору?")} close={close}>
         <p>
-          <b>{x.name}</b>{" "}
-          {blocked
-            ? "снова сможет отправлять заявки и писать в чат."
-            : "не сможет отправлять новые заявки и писать в чате. Прежние записи останутся в кабинете."}
+          <b>{x.name}</b> {consequence}
         </p>
         <div className="actions">
           <button
@@ -602,12 +611,13 @@ function ActionModal({ dialog, show, mutate, busy }) {
             className="primary"
             onClick={() => send({ action: "block", blocked: !blocked })}
           >
-            {blocked ? "Вернуть доступ" : "Закрыть доступ"}
+            {action}
           </button>
           <button onClick={close}>Отмена</button>
         </div>
       </Modal>
     );
+  }
   return (
     <Modal title="Уточнить трек" close={close}>
       <form
@@ -838,7 +848,9 @@ function Queue(props) {
     mode("list");
     window.scrollTo(0, 0);
   }
-  const statuses = ["all", "pending", "approved", ...(onAir.includes(tab) ? ["aired"] : []), "rejected"];
+  const statuses = tab === "chat"
+    ? ["all", "approved", "rejected", ...(rows.some((row) => row.kind === "chat" && row.status === "pending") ? ["pending"] : [])]
+    : ["all", "pending", "approved", ...(onAir.includes(tab) ? ["aired"] : []), "rejected"];
   return (
     <div className="stack">
       <div className="between heading">
@@ -866,7 +878,7 @@ function Queue(props) {
             <div className="pills" aria-label="Статус">
               {statuses.map((k) => (
                 <button key={k} aria-pressed={filter === k} onClick={() => change(status)(k)}>
-                  {states[k]}
+                  {(tab === "chat" ? chatStates : states)[k]}
                 </button>
               ))}
             </div>
@@ -1211,7 +1223,6 @@ function Settings({ data, mutate, busy, toast }) {
             "Прямая ссылка на MP4 или встраивание. Пустое поле оставляет демонстрационный ролик.",
           )}
           {checkbox("chat", "Чат включен")}
-          {checkbox("moderated", "Показывать сообщения только после проверки редактором")}
         </section>
         <section className="paper stack">
           <h2>Вход участников</h2>

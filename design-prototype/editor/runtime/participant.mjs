@@ -1,6 +1,6 @@
 import { randomInt, timingSafeEqual } from "node:crypto";
 import cityDirectory from "russia-cities-data/russia-cities.json" with { type: "json" };
-import { regions, queues, keyFor, phaseAt } from "../shared.mjs";
+import { chatBlockKey, regions, queues, keyFor, phaseAt } from "../shared.mjs";
 import { regionOf } from "../../map-geography.mjs";
 import { topics } from "../../content.js";
 import { storyTextError } from "../../story-text.mjs";
@@ -60,6 +60,9 @@ export async function participant(db, context) {
     return send(await db.status(visitorHash, b.job));
   }
   const blocked = !!(await get("SELECT 1 FROM blocks WHERE author=?", author));
+  const postingChat = post && path === "/local/entry" && b.kind === "chat";
+  const chatBlocked = (path === "/local/state" || postingChat) &&
+    !!(await get("SELECT 1 FROM blocks WHERE author=?", chatBlockKey(author)));
   if (post && path === "/local/account-code") {
     check(sendParticipantCode, "Подтверждение почты пока недоступно", 503);
     check(id === visitor, "Обновите страницу участника", 403);
@@ -137,8 +140,7 @@ export async function participant(db, context) {
     const canParticipate = !sendParticipantCode || Boolean(member);
     const chat = config.chat && canParticipate
       ? (await all(
-           "SELECT id,kind,author,status,data FROM entries WHERE kind='chat' AND (status='approved' OR (author=? AND ?=0)) ORDER BY id DESC LIMIT 100",
-           author, Number(Boolean(publicOrigin)),
+           "SELECT id,kind,author,status,data FROM entries WHERE kind='chat' AND status='approved' ORDER BY id DESC LIMIT 100",
         ))
           .reverse()
           .map(unpack)
@@ -183,7 +185,7 @@ export async function participant(db, context) {
       return [byline, story.text, Number(row.likes), story.id, story.category, !!row.liked];
     });
     const documents = (await all("SELECT kind FROM site_documents")).map((row) => row.kind);
-    return send({ config: visible, phase: phaseAt(config), chat, blocked, mine, stories, documents,
+    return send({ config: visible, phase: phaseAt(config), chat, blocked, chatBlocked, mine, stories, documents,
       member: member ? await withProfileCity(member) : null,
       stream: await context.stream(binding(id, member ? memberHash : "")) });
   }
@@ -202,6 +204,7 @@ export async function participant(db, context) {
   }
   if (sendParticipantCode) check(member, "Войдите с подтвержденной почтой", 401);
   check(!blocked, "Редактор ограничил доступ к отправке", 403);
+  if (postingChat) check(!chatBlocked, "Модератор ограничил отправку сообщений в чат", 403);
   if (db.pg && ["/local/entry", "/local/story-like", "/local/event"].includes(path)) {
     check(key, "Нужен идентификатор команды");
     const previous = await db.previous(path === "/local/story-like" ? storyReader : author, path, key, b);
@@ -278,7 +281,7 @@ export async function participant(db, context) {
     city: member ? currentProfile.cityName : string(b.city, 150, 1),
     created: Date.now(),
     text: string(b.text, kind === "answers" ? 40 : kind === "chat" ? 300 : 3000, kind === "greetings" ? 0 : 1),
-    status: kind === "chat" && !config.moderated ? "approved" : "pending",
+    status: kind === "chat" ? "approved" : "pending",
     ...mediaOf(kind, b.media),
   };
   const mine = ["chat", "air", "greetings"].includes(kind) ? [] : (await all(

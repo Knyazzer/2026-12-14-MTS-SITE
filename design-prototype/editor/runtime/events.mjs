@@ -22,7 +22,7 @@ export async function publishChanges(db, { path, b, config }, result) {
     if (path !== "/admin/api/edit" || b.action !== "block") changed = id;
     const item = unpack(await db.get("SELECT id,kind,status,author,data FROM entries WHERE id=?", id));
     if (b.action === "block" && path === "/admin/api/edit") {
-      await db.emit("user:" + item.author, { type: "blocked", blocked: b.blocked });
+      await db.emit("user:" + item.author, { type: item.kind === "chat" ? "chatBlocked" : "blocked", blocked: b.blocked });
     } else if (item.kind === "chat") {
       if (item.status === "approved" && !item.sample && config.chat) {
         await db.emit("participants", { type: "chat", id, _author: item.author,

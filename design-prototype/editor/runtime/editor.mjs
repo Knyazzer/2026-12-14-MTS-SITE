@@ -1,7 +1,7 @@
 import { randomInt, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { regions, keyFor, onAir, phaseAt } from "../shared.mjs";
+import { chatBlockKey, chatModerator, regions, keyFor, onAir, phaseAt } from "../shared.mjs";
 import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "../answer-draw.mjs";
 import { binding } from "./auth.mjs";
 import { check, string, credential, configOf, derive, token, digest, unpack } from "./common.mjs";
@@ -209,7 +209,7 @@ export async function editor(db, context) {
     check(config.chat, "Включите чат в настройках");
     const id = await insert({
       kind: "chat",
-      name: string(b.name, 60, 1),
+      name: chatModerator,
       text: string(b.text, 300, 1),
       host: true,
       author: "studio",
@@ -230,9 +230,10 @@ export async function editor(db, context) {
     const data = JSON.parse(x.data);
     if (b.action === "block") {
       check(!data.host && typeof b.blocked === "boolean");
-      if (b.blocked) await run("INSERT INTO blocks VALUES(?) ON CONFLICT DO NOTHING", x.author);
-      else await run("DELETE FROM blocks WHERE author=?", x.author);
-      await run("UPDATE entries SET rev=rev+1 WHERE author=?", x.author);
+      const block = x.kind === "chat" ? chatBlockKey(x.author) : x.author;
+      if (b.blocked) await run("INSERT INTO blocks VALUES(?) ON CONFLICT DO NOTHING", block);
+      else await run("DELETE FROM blocks WHERE author=?", block);
+      await run("UPDATE entries SET rev=rev+1 WHERE author=?" + (x.kind === "chat" ? " AND kind='chat'" : ""), x.author);
     } else {
       let status = x.status;
       if (b.action === "status") {

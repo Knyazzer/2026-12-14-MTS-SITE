@@ -37,6 +37,8 @@ export const states = {
   rejected: "Отклонено",
 };
 export const onAir = ["air", "greetings", "cards"];
+export const chatModerator = "Модератор";
+export const chatBlockKey = (author) => "chat/" + author;
 export const queues = Object.keys(sections).slice(0, 8);
 export const defaults = {
   start: "2026-12-16",
@@ -53,7 +55,6 @@ export const defaults = {
   ending: "",
   ai: false,
   chat: true,
-  moderated: true,
   domains: "mts.ru",
   allowed: "anna@example.org",
   companies: "МТС\nМТС Банк\nМТС Медиа\nМТС Диджитал\nМТС Линк\nМТС Юрент\nМТС Web Services",
