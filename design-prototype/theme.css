@@ -1371,10 +1371,10 @@ dialog::-webkit-scrollbar {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin: 0;
-  background: var(--winter);
+  background: var(--soft);
 }
 .songLocation dt {
-  color: var(--text-secondary);
+  color: var(--ink);
   font-size: 14px;
 }
 .songLocation dd {
