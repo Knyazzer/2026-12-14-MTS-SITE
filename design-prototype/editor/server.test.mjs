@@ -65,31 +65,42 @@ test("Публичный сайт и защищенный кабинет с па
   assert.deepEqual((await result.json()).rows, []);
   const db = new DatabaseSync(join(dir, "radio.sqlite"));
   const text = "Мы запустили новый проект вместе с коллегами.";
-  const { lastInsertRowid: story } = db.prepare(
+  const insertStory = db.prepare(
     "INSERT INTO entries(kind,author,status,data) VALUES('stories','participant','pending',?)",
-  ).run(JSON.stringify({
+  );
+  const { lastInsertRowid: story } = insertStory.run(JSON.stringify({
     name: "Анна Смирнова", city: "Москва", category: "Победа команды", text, email: "private@example.org",
   }));
+  const newerText = "Коллеги помогли подготовить еще один выпуск.";
+  const { lastInsertRowid: newerStory } = insertStory.run(JSON.stringify({
+    name: "Иван Орлов", city: "Казань", category: "Другое", text: newerText,
+  }));
   db.close();
-  const moderate = (status, rev) => request("/admin/api/edit", {
-    cookie: cookie.split(";")[0], data: { id: story, rev, action: "status", status },
+  const moderate = (id, status, rev) => request("/admin/api/edit", {
+    cookie: cookie.split(";")[0], data: { id, rev, action: "status", status },
   });
   assert.deepEqual((await stateForGuest()).stories, []);
   assert.equal((await likeStory(story, true)).status, 404);
-  assert.equal((await moderate("approved", 0)).status, 200);
+  assert.equal((await moderate(story, "approved", 0)).status, 200);
   const published = ["Анна · Москва", text, 0, story, "Победа команды", false];
   assert.deepEqual((await stateForGuest()).stories, [published]);
+  assert.equal((await moderate(newerStory, "approved", 0)).status, 200);
+  const newerPublished = ["Иван · Казань", newerText, 0, newerStory, "Другое", false];
+  assert.deepEqual((await stateForGuest()).stories, [newerPublished, published]);
   assert.equal((await likeStory(story, true, "")).status, 403);
   assert.equal((await likeStory(story, true)).status, 200);
   assert.equal((await likeStory(story, true)).status, 200);
-  assert.deepEqual((await stateForGuest()).stories, [[...published.slice(0, 2), 1, story, published[4], true]]);
+  assert.deepEqual((await stateForGuest()).stories, [
+    ["Анна · Москва", text, 1, story, "Победа команды", true],
+    newerPublished,
+  ]);
   const otherGuest = await request("/local/state");
   assert.equal(otherGuest.json().stories[0][2], 1);
   assert.equal(otherGuest.json().stories[0][5], false);
   assert.equal((await likeStory(story, false)).status, 200);
-  assert.deepEqual((await stateForGuest()).stories, [published]);
-  assert.equal((await moderate("rejected", 1)).status, 200);
-  assert.deepEqual((await stateForGuest()).stories, []);
+  assert.deepEqual((await stateForGuest()).stories, [newerPublished, published]);
+  assert.equal((await moderate(story, "rejected", 1)).status, 200);
+  assert.deepEqual((await stateForGuest()).stories, [newerPublished]);
   assert.equal((await likeStory(story, true)).status, 404);
   const replacement = editorPassword[0] === "A" ? "B" + editorPassword.slice(1) : "A" + editorPassword.slice(1);
   const rotation = await request("/admin/api/password", { cookie: cookie.split(";")[0],
