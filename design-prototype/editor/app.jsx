@@ -25,7 +25,10 @@ import {
   ArrowLeft,
   Ban,
 } from "lucide-react";
-import { regions, states, sections, queues, onAir, csv, keyFor, trackKey, topTracks, phaseAt } from "./shared.mjs";
+import {
+  regions, states, sections, queues, onAir, csv, keyFor, trackKey, topTracks, phaseAt,
+  siteDocuments, documentUrl, maxDocumentBytes,
+} from "./shared.mjs";
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 const localTime = (ts) =>
@@ -44,12 +47,20 @@ const buttonText = {
   pending: "На модерацию",
 };
 async function api(action, body) {
+  const document = body instanceof File;
   const res = await fetch(
     "/admin/api/" + action,
     body
-      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      ? {
+          method: "POST",
+          headers: document
+            ? { "Content-Type": "application/pdf", "X-Document-Name": encodeURIComponent(body.name) }
+            : { "Content-Type": "application/json" },
+          body: document ? body : JSON.stringify(body),
+        }
       : { cache: "no-store" },
   );
+  if (res.status === 413) throw new Error("Слишком большой файл");
   let value = await res.json();
   if (!res.ok)
     throw Object.assign(new Error(value.error || "Не удалось сохранить"), { status: res.status });
@@ -996,6 +1007,46 @@ function Stats({ rows, data, jump }) {
     </div>
   );
 }
+function DocumentUpload({ kind, published, mutate, busy }) {
+  const [file, choose] = state(null),
+    [error, fail] = state("");
+  async function publish(event) {
+    event.preventDefault();
+    if (!file) return;
+    if (!/\.pdf$/i.test(file.name)) return fail("Выберите PDF-файл");
+    if (file.size > maxDocumentBytes) return fail("Максимальный размер файла — 10 МБ");
+    const form = event.currentTarget;
+    if (await mutate("documents/" + kind, file, "Документ опубликован")) {
+      form.reset();
+      choose(null);
+    }
+  }
+  return (
+    <form className="documentUpload" onSubmit={publish}>
+      <label>
+        {siteDocuments[kind]}
+        <input
+          type="file"
+          accept=".pdf,application/pdf"
+          disabled={busy}
+          onChange={(e) => {
+            choose(e.target.files[0] || null);
+            fail("");
+          }}
+        />
+      </label>
+      {published ? (
+        <a className="publishedDocument" href={documentUrl(kind)} target="_blank" rel="noopener">
+          Открыть опубликованный файл «{published}»
+        </a>
+      ) : <small>Файл пока не опубликован</small>}
+      {error && <p role="alert">{error}</p>}
+      <div className="actions">
+        <button disabled={!file || busy}>{published ? "Заменить PDF" : "Опубликовать PDF"}</button>
+      </div>
+    </form>
+  );
+}
 function Settings({ data, mutate, busy, toast }) {
   const [c, change] = state(data.config),
     [version, rev] = state(data.version),
@@ -1109,6 +1160,13 @@ function Settings({ data, mutate, busy, toast }) {
           </button>
         </div>
       </form>
+      <section className="paper stack">
+        <h2>Документы акции</h2>
+        <p>Документы открываются из формы регистрации и футера. PDF до 10 МБ.</p>
+        {Object.keys(siteDocuments).map((kind) => (
+          <DocumentUpload key={kind} kind={kind} published={data.documents?.[kind]} mutate={mutate} busy={busy} />
+        ))}
+      </section>
       <section className="paper stack">
         <h2>Безопасность</h2>
         <form

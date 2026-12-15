@@ -9,7 +9,7 @@ import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { editorServer } from "./server.mjs";
 import { answerSnapshot, eligibleAnswers } from "./answer-draw.mjs";
-import { regions, defaults, phaseAt, topTracks, csv, queues } from "./shared.mjs";
+import { regions, defaults, phaseAt, topTracks, csv, queues, maxDocumentBytes } from "./shared.mjs";
 
 test("Публичный сайт и защищенный кабинет с паролем из шести знаков", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "radio-preview-"));
@@ -22,23 +22,28 @@ test("Публичный сайт и защищенный кабинет с па
     rmSync(dir, { recursive: true });
   });
   const local = "http://127.0.0.1:" + server.address().port;
-  function request(path, { data, cookie, host = "mts.test" } = {}) {
+  function request(path, { data, file, filename, cookie, host = "mts.test", from = origin } = {}) {
     const headers = { host };
     if (cookie) headers.cookie = cookie;
-    if (data) Object.assign(headers, { origin, "content-type": "application/json" });
+    const body = file ?? (data && JSON.stringify(data));
+    if (file) Object.assign(headers, {
+      origin: from, "content-type": "application/pdf", "content-length": file.length,
+      "x-document-name": encodeURIComponent(filename),
+    });
+    else if (data) Object.assign(headers, { origin: from, "content-type": "application/json" });
     return new Promise((resolve, reject) => {
-      const req = httpRequest(local + path, { headers, method: data ? "POST" : "GET" }, (response) => {
+      const req = httpRequest(local + path, { headers, method: body ? "POST" : "GET" }, (response) => {
         const buffers = [];
         response.on("data", (value) => buffers.push(value));
         response.once("error", reject);
-        response.once("end", () => resolve({
-          status: response.statusCode,
-          headers: response.headers,
-          json: () => JSON.parse(Buffer.concat(buffers).toString()),
-        }));
+        response.once("end", () => {
+          const bytes = Buffer.concat(buffers);
+          resolve({ status: response.statusCode, headers: response.headers, bytes,
+            json: () => JSON.parse(bytes.toString()) });
+        });
       });
       req.once("error", reject);
-      req.end(data && JSON.stringify(data));
+      req.end(body);
     });
   }
   assert.equal((await request("/healthz")).status, 200);
@@ -64,6 +69,31 @@ test("Публичный сайт и защищенный кабинет с па
   const result = await request("/admin/api/state", { cookie: cookie.split(";")[0] });
   assert.equal(result.status, 200);
   assert.deepEqual((await result.json()).rows, []);
+  const rulesUrl = "/documents/rules.pdf";
+  const consentUrl = "/documents/consent.pdf";
+  const pdf = (version) => Buffer.from(`%PDF-1.7\n% ${version}\n%%EOF\n`);
+  const upload = (kind, file, options = {}) => request("/admin/api/documents/" + kind, {
+    file, filename: "Правила акции.pdf", cookie: cookie.split(";")[0], ...options,
+  });
+  assert.deepEqual((await stateForGuest()).documents, []);
+  assert.equal((await request(rulesUrl)).status, 404);
+  assert.equal((await upload("rules", pdf("v1"), { cookie: guestCookie })).status, 401);
+  assert.equal((await upload("rules", pdf("v1"), { from: "https://outside.test" })).status, 403);
+  assert.equal((await upload("rules", Buffer.alloc(maxDocumentBytes + 1))).status, 413);
+  assert.equal((await upload("rules", Buffer.from("<html>"))).status, 422);
+  assert.equal((await upload("rules", pdf("v1"))).status, 200);
+  const publishedRules = await request(rulesUrl);
+  assert.equal(publishedRules.headers["content-type"], "application/pdf");
+  assert.equal(publishedRules.headers["content-disposition"], 'inline; filename="rules.pdf"');
+  assert.deepEqual(publishedRules.bytes, pdf("v1"));
+  assert.equal((await request(consentUrl)).status, 404);
+  assert.equal((await upload("consent", pdf("consent"), { filename: "Согласие.pdf" })).status, 200);
+  assert.equal((await upload("rules", pdf("v2"), { filename: "Новые правила.pdf" })).status, 200);
+  assert.deepEqual((await request(rulesUrl)).bytes, pdf("v2"));
+  assert.deepEqual((await request(consentUrl)).bytes, pdf("consent"));
+  assert.deepEqual((await stateForGuest()).documents.sort(), ["consent", "rules"]);
+  const documentState = await request("/admin/api/state", { cookie: cookie.split(";")[0] });
+  assert.deepEqual(documentState.json().documents, { rules: "Новые правила.pdf", consent: "Согласие.pdf" });
   const db = new DatabaseSync(join(dir, "radio.sqlite"));
   const text = "Мы запустили новый проект вместе с коллегами.";
   const insertStory = db.prepare(

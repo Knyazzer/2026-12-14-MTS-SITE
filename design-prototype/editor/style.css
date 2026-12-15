@@ -634,6 +634,15 @@ button.aired {
   padding: 24px;
   gap: 18px;
 }
+.settings .documentUpload {
+  display: grid;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.publishedDocument {
+  overflow-wrap: anywhere;
+}
 .fields {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

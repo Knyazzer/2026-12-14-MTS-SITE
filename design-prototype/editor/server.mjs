@@ -7,7 +7,9 @@ import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import nodemailer from "nodemailer";
 import cityDirectory from "russia-cities-data/russia-cities.json" with { type: "json" };
-import { regions, queues, defaults, keyFor, onAir, phaseAt } from "./shared.mjs";
+import {
+  regions, queues, defaults, keyFor, onAir, phaseAt, siteDocuments, documentUrl, maxDocumentBytes,
+} from "./shared.mjs";
 import { examples } from "./fixtures.mjs";
 import { topics } from "../content.js";
 import { regionOf } from "../map-geography.mjs";
@@ -98,21 +100,34 @@ function mediaOf(kind, url) {
   );
   return { file, mime };
 }
-async function body(req) {
+async function readBody(req, limit) {
+  const tooLarge = "Слишком большой файл";
+  check(Number(req.headers["content-length"] || 0) <= limit, tooLarge, 413);
   let size = 0;
   const buffers = [];
-  for await (const buf of req) {
+  for await (const buf of req.iterator({ destroyOnReturn: false })) {
     size += buf.length;
-    check(size <= (req.url === "/local/entry" ? 8500000 : 80000), "Слишком большой файл", 413);
+    check(size <= limit, tooLarge, 413);
     buffers.push(buf);
   }
+  return Buffer.concat(buffers, size);
+}
+async function body(req) {
+  const bytes = await readBody(req, req.url === "/local/entry" ? 8500000 : 80000);
   let v;
   try {
-    v = JSON.parse(Buffer.concat(buffers).toString());
+    v = JSON.parse(bytes.toString());
   } catch {}
   check(v && typeof v === "object" && !Array.isArray(v));
   return v;
 }
+const documentMime = "application/pdf";
+const documentRoutes = Object.fromEntries(
+  Object.keys(siteDocuments).map((kind) => [documentUrl(kind), kind]),
+);
+const documentUploadRoutes = Object.fromEntries(
+  Object.keys(siteDocuments).map((kind) => ["/admin/api/documents/" + kind, kind]),
+);
 const publicFiles = {
   "/admin": ["public/index.html", "text/html; charset=utf-8"],
   "/admin/": ["public/index.html", "text/html; charset=utf-8"],
@@ -144,6 +159,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
  CREATE TABLE IF NOT EXISTS blocks(author TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS events(author TEXT, name TEXT, value TEXT, created INTEGER);
  CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, data TEXT,rev INTEGER DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS site_documents(kind TEXT PRIMARY KEY, name TEXT NOT NULL, file BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS log(at INTEGER, action TEXT, target INTEGER);`);
   const run = (q, ...a) => db.prepare(q).run(...a),
     get = (q, ...a) => db.prepare(q).get(...a),
@@ -207,6 +223,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
     const path = req.url,
       post = req.method === "POST",
       origin = publicOrigin || "http://127.0.0.1:" + server.address().port;
+    const uploadDocument = post && Object.hasOwn(documentUploadRoutes, path) && documentUploadRoutes[path];
     const send = (content, type = "application/json; charset=utf-8", code = 200) => {
       res.writeHead(code, { "Content-Type": type });
       res.end(req.method === "HEAD" ? undefined : type.startsWith("application/json") ? JSON.stringify(content) : content);
@@ -239,6 +256,13 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         let [file, type] = publicFiles[path];
         return send(readFileSync(join(root, file)), type);
       }
+      if (!post && Object.hasOwn(documentRoutes, path)) {
+        const kind = documentRoutes[path];
+        const document = get("SELECT file FROM site_documents WHERE kind=?", kind);
+        check(document, "Документ пока не опубликован", 404);
+        res.setHeader("Content-Disposition", `inline; filename="${kind}.pdf"`);
+        return send(document.file, documentMime);
+      }
       if (!post && path === "/") {
         const site = readFileSync(join(root, "../../RadioMTS-design.html"), "utf8")
           .replace("<head>", `<head><meta name="radio-local" content="${publicOrigin ? "public-preview" : "1"}">`)
@@ -251,7 +275,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
       if (post)
         check(
           req.headers.origin === origin &&
-            req.headers["content-type"]?.split(";")[0] === "application/json",
+            req.headers["content-type"]?.split(";")[0] === (uploadDocument ? documentMime : "application/json"),
           "Запрос отклонен",
           403,
         );
@@ -265,7 +289,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
           "Set-Cookie",
           k + "=" + value + "; Path=" + dir + "; HttpOnly; SameSite=Strict; Max-Age=" + seconds + (publicOrigin ? "; Secure" : ""),
         );
-      const b = post ? await body(req) : {};
+      const b = post && !uploadDocument ? await body(req) : {};
       const settings = get("SELECT * FROM settings"),
         config = JSON.parse(settings.data);
       if (path.startsWith("/local/")) {
@@ -407,7 +431,8 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
             const byline = [story.name.split(" ")[0], story.city].filter(Boolean).join(" · ");
             return [byline, story.text, row.likes, story.id, story.category, !!row.liked];
           }) : [];
-          return send({ config: visible, phase: phaseAt(config), chat, blocked, mine, stories, member });
+          const documents = all("SELECT kind FROM site_documents").map((row) => row.kind);
+          return send({ config: visible, phase: phaseAt(config), chat, blocked, mine, stories, member, documents });
         }
         check(post && id === visitor, "Обновите страницу участника", 403);
         if (path === "/local/profile-city") {
@@ -590,6 +615,23 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         return send({ login: admin.login });
       }
       check(logged, "Войдите в кабинет", 401);
+      if (uploadDocument) {
+        let filename;
+        try {
+          filename = decodeURIComponent(req.headers["x-document-name"] || "");
+        } catch {
+          check(false, "Проверьте имя файла");
+        }
+        const name = string(filename, 255, 1);
+        check(/\.pdf$/i.test(name), "Выберите PDF-файл");
+        const file = await readBody(req, maxDocumentBytes);
+        check(file.subarray(0, 5).toString() === "%PDF-" &&
+          file.subarray(-1024).includes("%%EOF"), "Выберите действительный PDF-файл");
+        run(`INSERT INTO site_documents(kind,name,file) VALUES(?,?,?)
+          ON CONFLICT(kind) DO UPDATE SET name=excluded.name,file=excluded.file`, uploadDocument, name, file);
+        audit("document-" + uploadDocument);
+        return send({ ok: true });
+      }
       if (post && ["/admin/api/logout", "/admin/api/logout-all"].includes(path)) {
         if (path.endsWith("-all")) run("DELETE FROM sessions");
         else run("DELETE FROM sessions WHERE hash=?", sid);
@@ -621,6 +663,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
           rows,
           config,
           version: settings.rev,
+          documents: Object.fromEntries(all("SELECT kind,name FROM site_documents").map(({ kind, name }) => [kind, name])),
           events,
           metrics,
           blocked: all("SELECT author FROM blocks").map((r) => r.author),

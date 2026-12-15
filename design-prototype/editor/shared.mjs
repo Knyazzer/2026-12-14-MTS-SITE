@@ -1,5 +1,12 @@
 import { radioStream } from "../media-config.mjs";
 
+export const siteDocuments = {
+  rules: "Правила акции",
+  consent: "Согласие на обработку данных",
+};
+export const documentUrl = (kind) => "/documents/" + kind + ".pdf";
+export const maxDocumentBytes = 10 * 1024 * 1024;
+
 export const regions = [
   "Дальний Восток",
   "Северо-Запад",

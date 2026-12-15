@@ -37,6 +37,7 @@ export function event(name, value = "") {
 const status = { pending: "На проверке", approved: "Одобрено", rejected: "Отклонено", aired: "В эфире" };
 export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
   const [config, configure] = useState(defaults),
+    [documents, setDocuments] = useState([]),
     [memberReady, setMemberReady] = useState(!accountLogin),
     last = useRef(),
     generation = useRef(0),
@@ -45,6 +46,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
   function apply(data) {
     const c = data.config;
     configure(c);
+    setDocuments(data.documents || []);
     if (last.current !== data.phase) {
       mode(data.phase);
       last.current = data.phase;
@@ -161,7 +163,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
     await local("story-like", { story, liked, email: publicPreview ? undefined : user.email });
     await refresh().catch(() => notify("Оценка сохранена. Ожидаем обновления списка"));
   }
-  return { config, memberReady, submit, likeStory };
+  return { config, documents, memberReady, submit, likeStory };
 }
 export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
   const [sent, done] = useState(false),

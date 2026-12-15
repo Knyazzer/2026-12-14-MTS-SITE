@@ -61,7 +61,7 @@ import {
   accountLogin, allowedEmail, linked, logoutAccount, publicPreview, RequestForm, saveAccountCity, sendAccountCode,
   usePortal, verifyAccountCode, event as trackEvent,
 } from "./editor/participant";
-import { regions as trackRegions } from "./editor/shared.mjs";
+import { documentUrl, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
 import { AudioMap, TraditionForm, MapEditor } from "./audioMap";
 import { regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
@@ -112,8 +112,8 @@ const labels = {
   review: ["Дизайн-прототип", "Сценарии"],
   logout: ["Мой профиль", "Выйти из аккаунта?"],
   policy: ["Документы", "Политика конфиденциальности"],
-  rules: ["Документы", "Правила акции"],
-  consent: ["Документы", "Согласие на обработку данных"],
+  rules: ["Документы", siteDocuments.rules],
+  consent: ["Документы", siteDocuments.consent],
   reset: ["Дизайн-прототип", "Начать заново?"],
   gallery: ["Мой профиль", "Мои открытки"],
   connection: ["Подключение", "Нет связи"],
@@ -280,7 +280,7 @@ function App() {
   };
   const leave = () => {
     if (screen === "login") return;
-    if (["consent", "policy", "help", "reset", "logout", "gallery"].includes(screen) && before.current) {
+    if (["rules", "consent", "policy", "help", "reset", "logout", "gallery"].includes(screen) && before.current) {
       change(before.current);
       before.current = null;
       return;
@@ -501,6 +501,15 @@ function App() {
     </Ctx.Provider>
   );
 }
+function DocumentLink({ kind, children, className }) {
+  const { portal, go } = useDemo();
+  const text = children || siteDocuments[kind];
+  return portal.documents.includes(kind) ? (
+    <a className={className} href={documentUrl(kind)} target="_blank" rel="noopener">{text}</a>
+  ) : (
+    <button type="button" className={className} onClick={() => go(kind)}>{text}</button>
+  );
+}
 function HomePage() {
   const {
     portal: { config },
@@ -570,9 +579,9 @@ function HomePage() {
       </div>
       <footer>
         <Btn soft onClick={() => go("how")}>Как участвовать</Btn>Новогодний радиоэфир <span>·</span>
-        <button onClick={() => go("consent")}>Согласие на обработку данных</button>
+        <DocumentLink kind="consent" />
         <span>·</span>
-        <button onClick={() => go("rules")}>Правила акции</button>
+        <DocumentLink kind="rules" />
         <span>·</span>
         <button onClick={() => go("help")}>Техническая поддержка</button>
       </footer>
@@ -1337,10 +1346,10 @@ function Info({ id }) {
       <RequestForm portal={portal} air={id === "request"} Btn={Btn} Line={Line} Owner={Owner} home={home} />
     );
   if (id === "chat") return <Chat large />;
-  if (id === "rules")
+  if (id === "rules" || id === "consent")
     return (
       <div className="stack">
-        <p>Правила акции пока не опубликованы.</p>
+        <p>{id === "rules" ? "Правила акции пока не опубликованы." : "Согласие пока не опубликовано."}</p>
         <Btn onClick={leave}>Закрыть</Btn>
       </div>
     );
@@ -1777,10 +1786,12 @@ function Login() {
             />
             <span>
               Даю{" "}
-              <button type="button" className="link" onClick={() => go("consent")}>
+              <DocumentLink kind="consent" className="link">
                 согласие на обработку персональных данных
-              </button>{" "}
+              </DocumentLink>{" "}
               и принимаю{" "}
+              <DocumentLink kind="rules" className="link">правила акции</DocumentLink>{" "}
+              и{" "}
               <button type="button" className="link" onClick={() => go("policy")}>
                 политику конфиденциальности
               </button>

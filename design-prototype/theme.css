@@ -277,9 +277,6 @@ small,
   border-radius: 12px;
   padding: 10px 18px;
   font-weight: 500;
-}
-.date {
-  border-radius: 50px;
   box-shadow: 0 6px 18px #4637aa1f;
 }
 .date i {
@@ -295,7 +292,7 @@ small,
   display: flex;
   padding: 4px;
   gap: 10px;
-  border-radius: 14px;
+  border-radius: 16px;
   font-weight: 500;
   font-size: 14px;
 }
@@ -323,9 +320,11 @@ small,
 .account button:last-child {
   min-height: 36px;
   padding: 6px 12px;
+  border-radius: 12px;
 }
 .account button:first-child:hover,
-footer button:not(.button):hover {
+footer button:not(.button):hover,
+footer a:hover {
   color: var(--red);
 }
 main {
@@ -996,7 +995,9 @@ footer {
   font-size: 12px;
   color: #333453;
 }
-footer button:not(.button) {
+footer button:not(.button),
+footer a {
+  color: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
