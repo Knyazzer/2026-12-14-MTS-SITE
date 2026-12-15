@@ -421,9 +421,10 @@ h2,
   content: "";
   position: absolute;
   inset: 2%;
-  border: 1px solid #b5b3d3;
+  border: 1px solid color-mix(in srgb, var(--door-back), black 16%);
   border-radius: calc(var(--c) * 0.16);
-  background: linear-gradient(120deg, #f1effb, #b8b5d7);
+  background: var(--door-back);
+  background: linear-gradient(120deg, var(--door-back), color-mix(in srgb, var(--door-back), black 14%));
   transform: rotateY(180deg);
 }
 .tile.seen .leaf {
@@ -1622,12 +1623,13 @@ dialog::-webkit-scrollbar {
 }
 .receiver > b {
   display: block;
-  margin: 10px 0 6px;
+  margin-top: 8px;
   font: 500 13px/18px Wide, Text, sans-serif;
   letter-spacing: 0.1em;
   color: #e6e9ff;
 }
 .scale {
+  margin-top: 10px;
   display: flex;
   position: relative;
   background:
@@ -1636,14 +1638,19 @@ dialog::-webkit-scrollbar {
   justify-content: space-between;
 }
 .scale button {
-  width: 25%;
+  flex: 1;
   min-height: 48px;
-  font: 500 18px/24px Text, Arial, sans-serif;
+  font: 500 22px/24px Wide, Text, sans-serif;
   padding: 8px 0;
   z-index: 2;
 }
 .scale button:hover {
   color: #ffe7bd;
+}
+.scale small {
+  display: block;
+  color: #e6e9ff;
+  font: 400 12px/16px Text, Arial, sans-serif;
 }
 .scale i {
   height: 100%;
@@ -1658,25 +1665,7 @@ dialog::-webkit-scrollbar {
 .tuning .scale i {
   animation: scan 1s ease-in-out;
 }
-.forecastPresets {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-.forecastPresets button {
-  min-height: 60px;
-  background: #fff;
-  color: var(--ink);
-  text-align: center;
-  font: 700 13px/18px Text, Arial, sans-serif;
-}
-.forecastPresets button:hover:enabled:not([aria-pressed="true"]) {
-  border-color: #969fa8;
-}
 @media (max-width: 520px) {
-  .forecastPresets {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .receiver {
     padding: 14px;
   }
@@ -1703,6 +1692,9 @@ dialog::-webkit-scrollbar {
 }
 .reading p {
   font: 400 20px/1.45 Text, Arial, sans-serif;
+}
+.reading small {
+  color: var(--error-ink);
 }
 .duo {
   margin-top: 9px;
@@ -1777,12 +1769,10 @@ audio {
   border: 2px solid transparent;
 }
 .trio [aria-pressed="true"] img,
-.texts [aria-pressed="true"],
-.forecastPresets button[aria-pressed="true"] {
+.texts [aria-pressed="true"] {
   border-color: var(--red);
 }
-.texts button,
-.forecastPresets button {
+.texts button {
   text-transform: uppercase;
   border: 2px solid #e2e4f2;
   border-radius: 12px;

@@ -1,4 +1,4 @@
-import { quizNoteTitles, quizResults, backgrounds, captions, forecastCategories } from "./content";
+import { quizNoteTitles, quizResults, backgrounds, captions, forecastStations } from "./content";
 let current;
 export function stopSound() {
   const old = current;
@@ -209,7 +209,7 @@ async function forecastPostcard(frequency, prediction) {
 }
 export async function picture(day, o) {
   if (day === 1) return quizPostcard(quizResults[o.i]);
-  if (day === 3) return forecastPostcard(forecastCategories[o.i].frequency, o.text);
+  if (day === 3) return forecastPostcard(forecastStations[o.i].frequency, o.text);
   const c = document.createElement("canvas");
   c.width = 900;
   c.height = 1200;

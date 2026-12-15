@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { radioStream, comdi } from "./media-config.mjs";
 import { defaults } from "./editor/shared.mjs";
-import { days, forecastCategories, questions, quizResults } from "./content.js";
+import { days, forecastStations, predictions, questions, quizResults } from "./content.js";
 
 test("Тексты первого окошка набраны без буквы ё и висящих предлогов", () => {
   const copy = [
@@ -22,10 +22,11 @@ test("Тексты первого окошка набраны без буквы 
   }
 });
 
-test("Предсказания распределены по четырем категориям и набраны без нумерации и точек", () => {
-  assert.deepEqual(forecastCategories.map(({ predictions }) => predictions.length), [13, 10, 13, 9]);
-  const predictions = forecastCategories.flatMap((category) => category.predictions);
-  assert.equal(new Set(predictions).size, predictions.length);
+test("У BRAIN пять частот и общий набор из 45 предсказаний без нумерации и точек", () => {
+  assert.equal(forecastStations.map(({ letter }) => letter).join(""), "BRAIN");
+  assert.deepEqual(forecastStations.map(({ frequency }) => frequency), [88.1, 92.4, 96.7, 101.2, 105.8]);
+  assert.equal(predictions.length, 45);
+  assert.equal(new Set(predictions).size, 45);
   for (const text of predictions) {
     assert.doesNotMatch(text, /[\dёЁ]|\.$/u, text);
   }

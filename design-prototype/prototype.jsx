@@ -50,7 +50,8 @@ import {
   questions,
   quizNoteTitles,
   quizResults,
-  forecastCategories,
+  forecastStations,
+  predictions,
   topics,
   jingle,
   backgrounds,
@@ -77,6 +78,10 @@ const range = (n) => Array.from({ length: n }, (_, i) => i + 1),
     });
 const icons = [null, null, null, null, Picture, AudioLines, Gift, MapPin, Mic, Mic, Mic, Mic, Tv];
 const doorSymbols = { 1: "img/dv2/time.png", 2: "img/dv2/music.png", 3: "img/dv2/time-forecast.png" };
+const doorBackColors = [
+  "#b3b7f5", "#63a1fa", "#e31d20", "#3f65f2", "#d50712", "#cec9e3",
+  "#99a7fb", "#dad5f3", "#df0f24", "#c6cbfb", "#2f81ff", "#c1c4fc",
+];
 const labels = {
   how: ["Как участвовать", "Три шага"],
   air: ["", "Хочу в эфир!"],
@@ -629,7 +634,7 @@ function Calendar() {
           locked === n ? "shake" : "",
           hero ? (n === 6 || n === 12 ? "tall" : n === 7 ? "wide" : "") : "",
         ].join(" ")}
-        style={hero ? {} : { gridArea: "n" + n }}
+        style={{ "--door-back": doorBackColors[n - 1], gridArea: hero ? undefined : "n" + n }}
         onClick={() => {
           if (!hero || !swiped.current) open(n);
         }}
@@ -2063,12 +2068,12 @@ function Forecast() {
     trackEvent("receiver");
   }, []);
   const { s, complete, after, notify } = useDemo();
-  const [index, pick] = state(s.lastForecastCategory ?? -1);
-  const [needle, tune] = state(s.lastForecastCategory ?? 0);
+  const [index, pick] = state(s.lastForecastStation ?? -1);
+  const [needle, tune] = state(s.lastForecastStation ?? 0);
   const [busy, setBusy] = state(false);
   const viewFocus = ref();
   const tuningTimer = ref();
-  const category = forecastCategories[index];
+  const station = forecastStations[index];
   const prediction = s.forecasts[index];
   effect(() => {
     viewFocus.current?.focus({ preventScroll: true });
@@ -2081,10 +2086,11 @@ function Forecast() {
     tuningTimer.current = setTimeout(() => {
       tuningTimer.current = null;
       if (!after) {
-        const choices = forecastCategories[i].predictions.filter((text) => text !== s.forecasts[i]);
+        const previous = s.forecasts[s.lastForecastStation];
+        const choices = predictions.filter((text) => text !== s.forecasts[i] && text !== previous);
         const text = choices[Math.floor(Math.random() * choices.length)];
-        trackEvent("forecastCategory", i);
-        complete(3, { forecasts: { ...s.forecasts, [i]: text }, lastForecastCategory: i });
+        trackEvent("forecast", i);
+        complete(3, { forecasts: { ...s.forecasts, [i]: text }, lastForecastStation: i });
       }
       pick(i);
       setBusy(false);
@@ -2104,47 +2110,34 @@ function Forecast() {
         <div>
           <Wave />
           <strong>
-            {forecastCategories[needle].frequency} <small>FM</small>
+            {forecastStations[needle].frequency} <small>FM</small>
           </strong>
         </div>
-        <b>BRAIN</b>
         <div className="scale">
-          <i style={{ left: (100 * (needle + 0.5)) / forecastCategories.length + "%" }} />
-          {forecastCategories.map(({ name, frequency }, i) => (
+          <i style={{ left: (100 * (needle + 0.5)) / forecastStations.length + "%" }} />
+          {forecastStations.map(({ letter, frequency }, i) => (
             <button
               type="button"
-              key={name}
-              aria-label={`Частота ${frequency} FM — ${name}`}
+              key={letter}
+              ref={!prediction && i === needle ? viewFocus : undefined}
+              aria-label={`${letter} · ${frequency} FM`}
               aria-pressed={i === needle}
               disabled={busy || (after && !s.forecasts[i])}
               onClick={() => choose(i)}
             >
-              {frequency}
+              <small>{frequency}</small>
+              {letter}
             </button>
           ))}
         </div>
+        <b>На частоте BRAIN</b>
       </div>
-      {busy ? (
-        <Loader text="Ловим волну…" />
-      ) : !category || !prediction ? (
-        <div className="forecastPresets" role="group" aria-label="Категории предсказаний">
-          {forecastCategories.map(({ name }, i) => (
-            <button
-              type="button"
-              key={name}
-              ref={i === needle ? viewFocus : undefined}
-              aria-pressed={i === needle}
-              disabled={after && !s.forecasts[i]}
-              onClick={() => choose(i)}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-      ) : (
+      {busy && <Loader text="Ловим волну…" />}
+      {!busy && station && prediction && (
         <>
           <div className="reading">
-            <h3 ref={viewFocus} tabIndex={-1}>{category.name}</h3>
+            <small>На частоте BRAIN · {station.letter} · {station.frequency} FM</small>
+            <h3 ref={viewFocus} tabIndex={-1}>{station.name}</h3>
             <p>{prediction}</p>
           </div>
           <Btn onClick={saveForecast}>Сохранить карточку</Btn>
