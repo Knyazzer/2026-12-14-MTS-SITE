@@ -1643,19 +1643,18 @@ dialog::-webkit-scrollbar {
 .participant-gate .choices button:is(:hover, [aria-selected="true"]) {
   background: #f2f3f7;
 }
-.participant-gate .terms {
-  align-items: flex-start;
+.loginForm .terms {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 10px;
   min-height: auto;
 }
-.participant-gate .terms input {
-  flex: 0 0 20px;
+.loginForm .terms input {
   width: 20px;
   height: 20px;
-  margin: 0 2px;
+  margin: 0;
   accent-color: var(--red);
-}
-.participant-gate .terms .link {
-  display: inline;
 }
 .participant-gate .loginForm > .button {
   min-height: 53px;

@@ -167,9 +167,18 @@ for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 
       await page.getByRole("option", { name: /^Казань/ }).click();
       assert.equal(await city.inputValue(), "Казань");
       const terms = page.locator(".loginForm .terms");
-      assert.deepEqual(await terms.getByRole("button").allTextContents(), [
+      assert.deepEqual(await terms.getByRole("link").allTextContents(), [
         "согласие на\u00a0обработку персональных данных", "правила акции",
       ]);
+      const alignment = await terms.evaluate((element) => {
+        const label = element.querySelector("span");
+        const text = label.getBoundingClientRect();
+        const firstLinkLine = label.querySelector("a").getClientRects()[0];
+        const checkbox = element.querySelector("input").getBoundingClientRect();
+        return { checkboxTop: checkbox.top, textTop: text.top, textLeft: text.left, linkLeft: firstLinkLine.left };
+      });
+      assert.equal(alignment.checkboxTop, alignment.textTop);
+      assert.ok(alignment.linkLeft > alignment.textLeft);
       const consent = terms.getByRole("checkbox");
       const requestCode = page.getByRole("button", { name: "Получить код", exact: true });
       assert.equal(await requestCode.isEnabled(), false);
