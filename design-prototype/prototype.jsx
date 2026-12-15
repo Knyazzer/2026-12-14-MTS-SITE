@@ -640,7 +640,9 @@ function Calendar() {
         ) : (
           <Icon className="symbol" />
         )}
-        <img className="leaf" draggable="false" src={door(n)} alt="" />
+        <span className="leaf" aria-hidden="true">
+          <img draggable="false" src={door(n)} alt="" />
+        </span>
         {!available(n) && (
           <span className="lockedDate">
             <LockKeyhole />
@@ -2126,16 +2128,16 @@ function Forecast() {
         <Loader text="Ловим волну…" />
       ) : !category || !prediction ? (
         <div className="forecastPresets" role="group" aria-label="Категории предсказаний">
-          {forecastCategories.map(({ name, frequency }, i) => (
+          {forecastCategories.map(({ name }, i) => (
             <button
               type="button"
               key={name}
               ref={i === needle ? viewFocus : undefined}
+              aria-pressed={i === needle}
               disabled={after && !s.forecasts[i]}
               onClick={() => choose(i)}
             >
-              <span>{name}</span>
-              <small>{frequency} FM</small>
+              {name}
             </button>
           ))}
         </div>
