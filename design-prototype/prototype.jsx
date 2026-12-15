@@ -2119,7 +2119,6 @@ function Forecast() {
             <button
               type="button"
               key={letter}
-              ref={!prediction && i === needle ? viewFocus : undefined}
               aria-label={`${letter} · ${frequency} FM`}
               aria-pressed={i === needle}
               disabled={busy || (after && !s.forecasts[i])}
@@ -2132,8 +2131,9 @@ function Forecast() {
         </div>
         <b>На частоте BRAIN</b>
       </div>
-      {busy && <Loader text="Ловим волну…" />}
-      {!busy && station && prediction && (
+      {busy ? (
+        <Loader text="Ловим волну…" />
+      ) : station && prediction ? (
         <>
           <div className="reading">
             <small>На частоте BRAIN · {station.letter} · {station.frequency} FM</small>
@@ -2141,8 +2141,12 @@ function Forecast() {
             <p>{prediction}</p>
           </div>
           <Btn onClick={saveForecast}>Сохранить карточку</Btn>
-          <Btn soft onClick={() => pick(-1)}>Поймать другую частоту</Btn>
+          <Btn soft onClick={() => pick(-1)}>Настроиться на другую частоту</Btn>
         </>
+      ) : (
+        <Btn ref={viewFocus} disabled={after && !s.forecasts[needle]} onClick={() => choose(needle)}>
+          Поймать предсказание
+        </Btn>
       )}
     </div>
   );
