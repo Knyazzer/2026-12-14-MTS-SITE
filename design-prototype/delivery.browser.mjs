@@ -10,6 +10,69 @@ import { publicDelivery } from "./editor/delivery.mjs";
 const { critical } = JSON.parse(readFileSync(new URL("./dist/manifest.json", import.meta.url)));
 const allowed = new Set(["/", ...critical.map((file) => "/" + file)]);
 
+for (const width of [390, 1440]) {
+  test("Поддержка " + width + "px, гость, повтор и ответ без настоящей заявки", async (t) => {
+    const { origin, transfers } = await fixture(t, true);
+    const browser = await chromium.launch({
+      ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" }),
+      args: ["--mute-audio", "--disable-background-networking"],
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width, height: 844 } });
+    const errors = [], attempts = [];
+    let called = 0;
+    page.setDefaultTimeout(7500);
+    page.on("pageerror", e => errors.push(e.name));
+    const ticket = { id: 12, ticketId: "T-12", subject: "Технический вопрос", status: "NEW" };
+    await page.route("**/*", route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== origin) return route.abort();
+      if (!url.pathname.startsWith("/local/support-api/")) return route.continue();
+      called++;
+      const reply = (json, status = 200) => route.fulfill({ json, status });
+      const path = url.pathname.substring("/local/support-api/".length);
+      if (path === "session") return req.method() === "GET" ? reply({ code: "NO_SUPPORT_SESSION" }, 401)
+        : reply({ visitor: { kind: "guest", name: "Тест" } });
+      if (path === "tickets") {
+        attempts.push(req.postDataJSON());
+        return attempts.length === 1 ? reply({}, 503) : reply({ ticket }, 201);
+      }
+      if (path === "session/recovery-code") return reply({ recoveryCode: "A2CD" });
+      if (path === "tickets/12/messages") return req.method() === "POST"
+        ? reply({ message: { id: 4, body: req.postDataJSON().body, authorType: "visitor" } }, 201)
+        : reply({ ticket, messages: [{ id: 3, body: "Тестовый ответ", authorType: "agent" }] });
+      return reply({}, 404);
+    });
+    await page.goto(origin, { waitUntil: "domcontentloaded" });
+    await page.locator(".intro").waitFor({ state: "detached" });
+    assert.equal(called, 0);
+    assert.ok(transfers.every(x => allowed.has(x.path)));
+    await page.getByRole("button", { name: "Техническая поддержка", exact: true }).first().click();
+    const form = page.locator(".supportForm");
+    await form.locator('input[name="name"]').fill("Тест");
+    await form.locator('input[name="email"]').fill("test@example.invalid");
+    await form.locator("textarea").fill("Проверка");
+    const submit = form.getByRole("button", { name: "Отправить", exact: true });
+    await submit.click();
+    await form.getByRole("alert").waitFor();
+    assert.equal(await form.locator("textarea").inputValue(), "Проверка");
+    await submit.click();
+    await form.getByText("Тестовый ответ").waitFor();
+    await form.getByText("A2CD").waitFor();
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[0].clientRequestId, attempts[1].clientRequestId);
+    assert.equal(attempts[1].subject, ticket.subject);
+    await form.locator("textarea").fill("Спасибо");
+    await submit.click();
+    await form.getByText("Спасибо").waitFor();
+    assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    assert.deepEqual(errors, []);
+    if (process.env.MTS_TEST_SCREENSHOTS === "1") {
+      await page.screenshot({path: "../work/migration-vps/support-" + width + ".png"});
+    }
+  });
+}
+
 async function fixture(t, login) {
   const deliver = publicDelivery(login);
   const transfers = [];

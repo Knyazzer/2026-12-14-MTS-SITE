@@ -65,7 +65,11 @@ async function build() {
   const css = styles(urls).replaceAll("@font-face {", "@font-face { font-display: swap;");
   const style = asset("css", Buffer.from(es.transformSync(css, { loader: "css", minify: true }).code),
     "text/css; charset=utf-8", true);
-  const js = "const ART=" + JSON.stringify(urls) + ",CITIES=" + JSON.stringify(cities) + ";\n" + bundle()
+  // The dialog loads its client on demand. Share the page's React runtime via the component factory.
+  const support = es.buildSync({ entryPoints: ["support.jsx"], bundle: true, format: "esm",
+    jsxFactory: "h", minify: true, write: false }).outputFiles[0].contents;
+  const moduleUrl = asset("js", Buffer.from(support), "text/javascript; charset=utf-8", false);
+  const js = "const ART=" + JSON.stringify(urls) + ",CITIES=" + JSON.stringify(cities) + ";\n" + bundle(moduleUrl)
     + "\n/*! " + license.replaceAll("*/", "* /") + " */\n";
   const script = asset("js", Buffer.from(js), "text/javascript; charset=utf-8", true);
 
