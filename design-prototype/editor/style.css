@@ -492,6 +492,16 @@ button.aired {
   align-items: end;
   gap: 12px;
 }
+.answerPanel {
+  overflow-wrap: anywhere;
+}
+.answerPanel canvas {
+  width: 100%;
+  border-radius: 12px;
+}
+.answerProof {
+  font-family: monospace;
+}
 .media {
   gap: 18px;
 }

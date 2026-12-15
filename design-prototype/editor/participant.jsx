@@ -3,6 +3,7 @@ import { defaults } from "./shared.mjs";
 const mode = document.querySelector('meta[name="radio-local"]')?.content;
 export const linked = Boolean(mode);
 export const publicPreview = mode === "public-preview";
+export const accountLogin = document.querySelector('meta[name="radio-accounts"]')?.content === "email";
 async function local(path, data) {
   const r = await fetch(
     "/local/" + path,
@@ -18,11 +19,20 @@ let currentProfile;
 export async function allowedEmail(email) {
   return local("check-email", { email });
 }
+export function sendAccountCode(profile) {
+  return local("account-code", profile);
+}
+export async function verifyAccountCode(code) {
+  return (await local("account-verify", { code })).member;
+}
+export function logoutAccount() {
+  return local("account-logout", {});
+}
 export function event(name, value = "") {
   if (linked) local("event", { name, value: String(value), email: currentProfile }).catch(() => {});
 }
 const status = { pending: "На проверке", approved: "Одобрено", rejected: "Отклонено", aired: "В эфире" };
-export function usePortal(user, mode, patch, setMapData, notify) {
+export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
   const [config, configure] = useState(defaults),
     last = useRef(),
     generation = useRef(0),
@@ -34,6 +44,10 @@ export function usePortal(user, mode, patch, setMapData, notify) {
     if (last.current !== data.phase) {
       mode(data.phase);
       last.current = data.phase;
+    }
+    if (accountLogin && (data.member?.email !== (user?.verified ? user.email : undefined))) {
+      syncMember(data.member);
+      return;
     }
     if (!user) return;
     currentProfile = user.email;
@@ -117,7 +131,7 @@ export function usePortal(user, mode, patch, setMapData, notify) {
       window.removeEventListener("focus", poll);
       generation.current++;
     };
-  }, [user?.email]);
+  }, [user?.email, user?.verified]);
   async function submit(kind, data) {
     if (!linked) return {};
     const request = {

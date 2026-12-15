@@ -57,7 +57,10 @@ import {
 } from "./content";
 import { sound, stopSound, save, share, picture } from "./media";
 import { mix, source } from "./jingle";
-import { allowedEmail, linked, publicPreview, usePortal, RequestForm, event as trackEvent } from "./editor/participant";
+import {
+  accountLogin, allowedEmail, linked, logoutAccount, publicPreview, RequestForm, sendAccountCode,
+  usePortal, verifyAccountCode, event as trackEvent,
+} from "./editor/participant";
 import { AudioMap, TraditionForm, MapEditor, regions as zones } from "./audioMap";
 import { regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
@@ -108,6 +111,7 @@ const labels = {
   review: ["Дизайн-прототип", "Сценарии"],
   logout: ["Мой профиль", "Выйти из аккаунта?"],
   policy: ["Документы", "Политика конфиденциальности"],
+  rules: ["Документы", "Правила акции"],
   consent: ["Документы", "Согласие на обработку данных"],
   reset: ["Дизайн-прототип", "Начать заново?"],
   gallery: ["Мой профиль", "Мои открытки"],
@@ -239,7 +243,7 @@ function App() {
     note(m);
     timer.current = setTimeout(() => note(""), 3000);
   };
-  const portal = usePortal(s.user, mode, patch, setMapData, notify);
+  const portal = usePortal(s.user, mode, patch, setMapData, notify, (member) => identify(member || sample));
   function stop() {
     radio.stop();
     stopSound();
@@ -274,7 +278,8 @@ function App() {
     note("");
   };
   const leave = () => {
-    if (screen === "login") return;
+    if (screen === "login" && !accountLogin) return;
+    if (screen === "login") loginRound = null;
     if (["consent", "policy", "help", "reset", "logout", "gallery"].includes(screen) && before.current) {
       change(before.current);
       before.current = null;
@@ -511,7 +516,9 @@ function HomePage() {
           <i />
           {live ? "В эфире" : after ? "Эфир завершен" : config.header}
         </span>
-        {!publicPreview && <div className="account">
+        {accountLogin && !s.user.verified ? (
+          <Btn soft onClick={() => go("login")}>Войти</Btn>
+        ) : (!publicPreview || s.user.verified) && <div className="account">
           <button onClick={() => go("profile")} aria-label="Мой профиль">
             <UserRound />
             <span>
@@ -560,7 +567,7 @@ function HomePage() {
         <Btn soft onClick={() => go("how")}>Как участвовать</Btn>Новогодний радиоэфир <span>·</span>
         <button onClick={() => go("consent")}>Согласие на обработку данных</button>
         <span>·</span>
-        <button onClick={() => go("policy")}>Политика конфиденциальности</button>
+        <button onClick={() => go("rules")}>Правила акции</button>
         <span>·</span>
         <button onClick={() => go("help")}>Техническая поддержка</button>
       </footer>
@@ -1068,6 +1075,7 @@ function Modal({ id }) {
     [tag, label, sub] = isDoor ? days[id] : labels[id],
     title = id === 7 ? "Новогодняя карта" : label,
     gate = id === "login",
+    dismissible = !gate || accountLogin,
     air = id === "air";
   useLayoutEffect(() => {
     const el = d.current;
@@ -1083,7 +1091,7 @@ function Modal({ id }) {
     [playing],
   );
   function close(force = false) {
-    if (gate || closing) return;
+    if (!dismissible || closing) return;
     if (!force && d.current.querySelector('[data-dirty="true"]')) return ask(true);
     hide(true);
     setTimeout(leave, short() ? 1 : 190);
@@ -1129,7 +1137,7 @@ function Modal({ id }) {
       }}
     >
       <div className="inside" inert={confirm ? true : undefined}>
-        {!gate && (
+        {dismissible && (
           <div className="closeAnchor">
             <button className="x" aria-label="Закрыть" onClick={() => close()}>
               <X />
@@ -1313,13 +1321,20 @@ function Review() {
   );
 }
 function Info({ id }) {
-  const { portal, go, leave, home, after, patch, reset, stop } = useDemo(),
+  const { portal, go, leave, home, after, patch, reset, stop, notify, identify } = useDemo(),
     [call, show] = state(false);
   if (linked && ["request", "greetings"].includes(id))
     return (
       <RequestForm portal={portal} air={id === "request"} Btn={Btn} Line={Line} Owner={Owner} home={home} />
     );
   if (id === "chat") return <Chat large />;
+  if (id === "rules")
+    return (
+      <div className="stack">
+        <p>Правила акции пока не опубликованы.</p>
+        <Btn onClick={leave}>Закрыть</Btn>
+      </div>
+    );
   if (id === "how")
     return (
       <div className="stack">
@@ -1399,16 +1414,29 @@ function Info({ id }) {
               : "Все тестовые результаты и открытки исчезнут."
             : "После выхода можно войти снова по коду из письма."}
         </p>
-        <Btn
-          onClick={() => {
-            if (id === "reset") return reset();
-            stop();
-            draft = { ...sample };
-            loginStep = null;
-            patch({ user: null });
-            go("login");
-          }}
-        >
+          <Btn
+            onClick={async () => {
+              if (id === "reset") return reset();
+              if (accountLogin) {
+                try {
+                  await logoutAccount();
+                } catch (e) {
+                  return notify(e.message);
+                }
+                stop();
+                loginStep = null;
+                draft = { first: "", last: "", email: "", company: "", city: -1 };
+                identify(sample);
+                home();
+                return;
+              }
+              stop();
+              draft = { ...sample };
+              loginStep = null;
+              patch({ user: null });
+              go("login");
+            }}
+          >
           {id === "reset" ? "Сбросить и начать заново" : "Выйти"}
         </Btn>
         <Btn soft onClick={leave}>
@@ -1586,14 +1614,16 @@ const defaultCompanies = [
   "МТС Web Services",
   "Другая компания",
 ];
-let draft = { ...sample },
-  loginStep = null;
+let draft = accountLogin ? { first: "", last: "", email: "", company: "", city: -1 } : { ...sample },
+  loginStep = null,
+  loginRound = null;
 function Login() {
   const {
       go,
       identify,
       home,
       s,
+      visit,
       notify,
       portal: { config },
     } = useDemo(),
@@ -1609,6 +1639,7 @@ function Login() {
     [data, edit] = state(draft),
     [code, enter] = state(loginStep ? "" : null),
     [err, error] = state(""),
+    [busy, lock] = state(false),
     [wait, tick] = state(loginStep ? Math.max(0, Math.ceil((loginStep - Date.now()) / 1000)) : 0),
     [terms, agree] = state(!!loginStep);
   function update(o) {
@@ -1621,34 +1652,50 @@ function Login() {
     let t = setTimeout(() => tick(wait - 1), 1000);
     return () => clearTimeout(t);
   }, [wait]);
+  const company = data.company === companies.at(-1) ? data.other : data.company;
+  async function requestCode() {
+    lock(true);
+    try {
+      if (accountLogin) await sendAccountCode({ ...data, company });
+      else if (linked) await allowedEmail(data.email);
+      error("");
+      loginStep = Date.now() + 60000;
+      tick(60);
+      enter("");
+      document.querySelector("dialog").scrollTop = 0;
+    } catch (e) {
+      error(e.message);
+    } finally {
+      lock(false);
+    }
+  }
   async function next(e) {
     e.preventDefault();
+    if (busy) return;
     if (code === null) {
       if (!data.first.trim() || !data.last.trim() || !data.email.trim())
         return error("Заполни имя, фамилию и почту");
       if (!data.company || (data.company === companies.at(-1) && !data.other?.trim()))
         return error("Укажи компанию");
       if (data.city < 0) return error("Выбери город из списка");
-      if (!terms) return error("Подтверди согласие в макете");
-      if (linked)
-        try {
-          await allowedEmail(data.email);
-        } catch (e) {
-          return error(e.message);
-        }
-      error("");
-      loginStep = Date.now() + 60000;
-      tick(60);
-      enter("");
-      document.querySelector("dialog").scrollTop = 0;
-      return;
+      if (!terms) return error("Подтверди согласие");
+      return requestCode();
     }
-    if (code !== "123456") return error("Код не подошел. Введи 123456");
-    loginStep = null;
-    identify({ ...data, company: data.company === companies.at(-1) ? data.other : data.company });
-    home();
-    toTop();
-    setTimeout(() => notify("Готово, ты вошел в демоверсию"), 140);
+    lock(true);
+    try {
+      if (!accountLogin && code !== "123456") return error("Код не подошел. Введи 123456");
+      identify(accountLogin ? await verifyAccountCode(code) : { ...data, company });
+      loginStep = null;
+      if (loginRound) visit(loginRound);
+      else home();
+      loginRound = null;
+      toTop();
+      setTimeout(() => notify(accountLogin ? "Почта подтверждена" : "Готово, ты вошел в демоверсию"), 140);
+    } catch (e) {
+      error(e.message);
+    } finally {
+      lock(false);
+    }
   }
   return (
     <form className="stack loginForm" onSubmit={next} autoComplete="off">
@@ -1668,7 +1715,7 @@ function Login() {
           </div>
           <Line title="Рабочая почта">
             <input type="email" value={data.email} onChange={(e) => update({ email: e.target.value })} />
-            <small>В макете письмо не отправляется. Используй тестовый профиль.</small>
+            {!accountLogin && <small>В макете письмо не отправляется. Используй тестовый профиль.</small>}
           </Line>
           <Suggest
             label="Компания"
@@ -1712,11 +1759,12 @@ function Login() {
             </span>
           </div>
           <ErrorText text={err} />
-          <Btn type="submit">Получить код</Btn>
+          <Btn type="submit" disabled={busy}>Получить код</Btn>
         </>
       ) : (
         <>
-          <p>Письмо не&nbsp;отправляется. Для&nbsp;входа в&nbsp;демоверсию введи код&nbsp;123456.</p>
+          {accountLogin ? <p>Введи код, который пришел на&nbsp;рабочую почту.</p> :
+            <p>Письмо не&nbsp;отправляется. Для&nbsp;входа в&nbsp;демоверсию введи код&nbsp;123456.</p>}
           <Line title="Код входа">
             <input
               autoFocus
@@ -1732,7 +1780,7 @@ function Login() {
               }}
             />
           </Line>
-          <button
+          {!accountLogin && <button
             type="button"
             className="link"
             onClick={() => {
@@ -1741,22 +1789,23 @@ function Login() {
             }}
           >
             Подставить демо-код 123456
-          </button>
+          </button>}
           <ErrorText id="login-code-error" text={err} />
-          <Btn type="submit">Войти</Btn>
+          <Btn type="submit" disabled={busy}>Войти</Btn>
           <div className="row">
             <button
               type="button"
               className="link"
-              disabled={!!wait}
+              disabled={!!wait || busy}
               onClick={() => {
+                if (accountLogin) return requestCode();
                 loginStep = Date.now() + 60000;
                 tick(60);
                 enter("");
                 notify("Демо-код 123456");
               }}
             >
-              {wait ? "Подсказка через " + wait + " с" : "Показать демо-код"}
+              {wait ? "Повтор через " + wait + " с" : accountLogin ? "Отправить код еще раз" : "Показать демо-код"}
             </button>
             <button
               type="button"
@@ -2727,7 +2776,7 @@ function MapDesk() {
   return <MapEditor demo={useDemo()} Btn={Btn} Line={Line} />;
 }
 function Round({ id }) {
-  const { portal, s, complete, notify, closed, home, offline, down } = useDemo(),
+  const { portal, s, complete, notify, closed, home, offline, down, go } = useDemo(),
     [word, type] = state(""),
     [err, error] = state(""),
     all = s.guesses[id] || [];
@@ -2751,8 +2800,12 @@ function Round({ id }) {
     <div className="stack">
       {closed(id) || all.length >= 3 ? (
         <p>{closed(id) ? "Прием ответов завершен" : "Три ответа приняты"}</p>
+      ) : publicPreview && !accountLogin ? (
+        <p>Прием ответов пока закрыт</p>
+      ) : accountLogin && !s.user.verified ? (
+        <Btn onClick={() => { loginRound = id; go("login"); }}>Войти и ответить</Btn>
       ) : (
-        <form className="stack" onSubmit={answer}>
+        <form className="stack roundForm" onSubmit={answer}>
           <Line title="Твой ответ">
             <input
               data-dirty={!!word}

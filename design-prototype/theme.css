@@ -440,7 +440,7 @@ h2,
 .symbol {
   position: absolute;
   top: 50%;
-  left: 56%;
+  left: 50%;
   transform: translate(-50%, -50%);
   width: calc(var(--c) * 0.34);
   height: calc(var(--c) * 0.34);
@@ -1353,6 +1353,7 @@ dialog::-webkit-scrollbar {
 @media (forced-colors: none) {
   .songTitleField .line input:focus-visible,
   .storyForm .line :is(input, select, textarea):focus-visible,
+  .roundForm .line input:focus-visible,
   .location7 .suggest input:focus-visible {
     outline: none;
   }

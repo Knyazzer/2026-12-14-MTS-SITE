@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { editorServer } from "./server.mjs";
+import { answerSnapshot, eligibleAnswers } from "./answer-draw.mjs";
 import { regions, defaults, phaseAt, topTracks, csv, queues } from "./shared.mjs";
 
 test("Публичный сайт и защищенный кабинет с паролем из шести знаков", async (t) => {
@@ -109,6 +110,77 @@ test("Публичный сайт и защищенный кабинет с па
   assert.equal((await request("/admin/api/state", { cookie: cookie.split(";")[0] })).status, 401);
   assert.equal((await request("/admin/api/login", { data: { password: editorPassword } })).status, 401);
   assert.equal((await request("/admin/api/login", { data: { password: replacement } })).status, 200);
+});
+
+test("Подтвержденные ответы и неизменяемый протокол розыгрыша", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "radio-draw-"));
+  const password = randomBytes(8).toString("hex");
+  const codes = new Map();
+  const server = editorServer(dir, {
+    editorPassword: password,
+    sendParticipantCode: async (email, code) => codes.set(email, code),
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true });
+  });
+  const base = "http://127.0.0.1:" + server.address().port;
+  const cookies = new Map();
+  async function send(who, path, data, status = 200) {
+    const jar = cookies.get(who) || new Map();
+    cookies.set(who, jar);
+    const res = await fetch(base + path, {
+      method: data ? "POST" : "GET",
+      headers: { Origin: base, Cookie: [...jar.values()].join("; "), "Content-Type": "application/json" },
+      body: data ? JSON.stringify(data) : undefined,
+    });
+    const body = await res.json();
+    assert.equal(res.status, status, JSON.stringify(body));
+    for (const header of res.headers.getSetCookie()) {
+      const cookie = header.split(";")[0];
+      jar.set(cookie.split("=")[0], cookie);
+    }
+    return body;
+  }
+  const entry = { kind: "answers", round: 8, name: "Подмена Имени", email: "wrong@mts.ru", city: "Подмена", text: "Ёлка" };
+  await send("anna", "/local/state", {});
+  await send("anna", "/local/entry", entry, 401);
+  for (const [first, last, email, response] of [
+    ["Анна", "Смирнова", "anna@mts.ru", "Ёлка"],
+    ["Иван", "Орлов", "ivan@mts.ru", "елка"],
+    ["Сергей", "Громов", "sergei@mts.ru", "снег"],
+  ]) {
+    await send(first === "Анна" ? "anna" : email, "/local/state", {});
+    const who = first === "Анна" ? "anna" : email;
+    await send(who, "/local/account-code", { first, last, email, city: 0, company: "МТС" });
+    await send(who, "/local/account-verify", { code: "000000" }, 401);
+    await send(who, "/local/account-verify", { code: codes.get(email) });
+    await send(who, "/local/entry", { ...entry, text: response });
+    await send(who, "/local/entry", { ...entry, text: response }, 422);
+  }
+  const admin = (route, data, status) => send("admin", "/admin/api/" + route, data, status);
+  await admin("login", { password });
+  const rows = (await admin("state")).rows.filter((row) => row.verified);
+  assert.equal(rows.length, 3);
+  const candidates = eligibleAnswers(rows, 8, "елка");
+  assert.deepEqual(candidates.map(({ first, last, email }) => [first, last, email]), [
+    ["Анна", "Смирнова", "anna@mts.ru"], ["Иван", "Орлов", "ivan@mts.ru"],
+  ]);
+  assert.equal(eligibleAnswers([...rows, { ...rows[2], id: 9999 }], 8, "елка").length, 2);
+  await admin("answer-key", { round: 8, correct: "елка" });
+  const hash = createHash("sha256").update(answerSnapshot(8, "елка", candidates)).digest("hex");
+  await admin("answer-draw", { round: 8, correct: "елка", hash: "stale" }, 409);
+  const draw = await admin("answer-draw", { round: 8, correct: "елка", hash });
+  assert.equal(draw.count, 2);
+  assert.deepEqual(draw.winner, candidates[draw.winnerIndex]);
+  await send("guest", "/admin/api/answer-draw/8", undefined, 401);
+  assert.deepEqual((await admin("answer-draw/8")).candidates, candidates);
+  await admin("answer-draw", { round: 8, correct: "елка", hash }, 409);
+  await admin("answer-key", { round: 8, correct: "снег" }, 409);
+  await send("anna", "/local/entry", { ...entry, text: "другой ответ" }, 409);
+  await send("anna", "/local/account-logout", {});
+  await send("anna", "/local/entry", { ...entry, round: 9 }, 401);
 });
 
 test("Региональный топ, уникальность и выгрузка", () => {
