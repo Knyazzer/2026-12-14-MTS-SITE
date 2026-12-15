@@ -318,7 +318,8 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         const member = savedMember && allowedParticipantEmail(savedMember.email) ? withProfileCity(savedMember) : null;
         const profile = member?.email ?? string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
         const author = member ? digest("participant/" + profile) : digest("visitor/" + id + "/" + profile);
-        const storyReader = publicOrigin ? digest("story-reader/" + id) : author;
+        const visitorStoryReader = publicOrigin ? digest("story-reader/" + id) : author;
+        const storyReader = member ? digest("story-like/" + profile) : visitorStoryReader;
         function validEmail() {
           check(
             /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile) &&
@@ -425,18 +426,18 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
               round,
               created,
             }));
-          const stories = canParticipate ? all(
-            `SELECT e.id,e.data,COUNT(l.author) AS likes,MAX(l.author=?) AS liked
+          const stories = all(
+            `SELECT e.id,e.data,COUNT(l.author) AS likes,MAX(l.author IN (?,?)) AS liked
               FROM entries e LEFT JOIN story_likes l ON l.story=e.id
               WHERE e.kind='stories' AND e.status='approved'
                 AND COALESCE(json_extract(e.data,'$.sample'),0)=0
               GROUP BY e.id ORDER BY likes DESC,e.id DESC`,
-            storyReader,
+            storyReader, visitorStoryReader,
           ).map((row) => {
             const story = unpack(row);
-            const byline = [story.name.split(" ")[0], story.city].filter(Boolean).join(" · ");
+            const byline = [story.name, story.city].filter(Boolean).join(" · ");
             return [byline, story.text, row.likes, story.id, story.category, !!row.liked];
-          }) : [];
+          });
           const documents = all("SELECT kind FROM site_documents").map((row) => row.kind);
           return send({ config: visible, phase: phaseAt(config), chat, blocked, mine, stories, member, documents });
         }
@@ -461,8 +462,20 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
             "История недоступна для оценки",
             404,
           );
-          if (b.liked) run("INSERT OR IGNORE INTO story_likes(story,author) VALUES(?,?)", b.story, storyReader);
-          else run("DELETE FROM story_likes WHERE story=? AND author=?", b.story, storyReader);
+          if (b.liked) {
+            db.exec("BEGIN IMMEDIATE");
+            try {
+              if (storyReader !== visitorStoryReader)
+                run("DELETE FROM story_likes WHERE story=? AND author=?", b.story, visitorStoryReader);
+              run("INSERT OR IGNORE INTO story_likes(story,author) VALUES(?,?)", b.story, storyReader);
+              db.exec("COMMIT");
+            } catch (e) {
+              db.exec("ROLLBACK");
+              throw e;
+            }
+          } else {
+            run("DELETE FROM story_likes WHERE story=? AND author IN (?,?)", b.story, storyReader, visitorStoryReader);
+          }
           return send({ ok: true });
         }
         rate("participant", 200, 60000);
@@ -539,6 +552,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
           Object.assign(row, { to: string(b.to, 140, 1), consent: b.consent === true });
         }
         if (kind === "stories") {
+          if (member) row.verified = true;
           row.category = string(b.category, 120, 1);
           check(topics.includes(row.category), "Выберите категорию из списка");
           const problem = storyTextError(b.text);
@@ -658,6 +672,19 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         const rows = all("SELECT id,kind,author,status,data,rev,mime FROM entries ORDER BY id DESC").map(
           unpack,
         );
+        const storyRows = new Map(rows.filter((row) => row.kind === "stories").map((row) => [row.id, row]));
+        for (const story of storyRows.values()) story.likes = 0;
+        const categoryRanks = new Map();
+        const likeTotals = all("SELECT story,COUNT(*) AS likes FROM story_likes GROUP BY story ORDER BY likes DESC,story DESC");
+        for (const { story: id, likes } of likeTotals) {
+          const story = storyRows.get(id);
+          if (!story) continue;
+          story.likes = likes;
+          if (story.status !== "approved" || story.sample) continue;
+          const rank = (categoryRanks.get(story.category) || 0) + 1;
+          categoryRanks.set(story.category, rank);
+          if (rank <= 3) story.storyRank = rank;
+        }
         const events = all(
           "SELECT name,value,COUNT(*) n,COUNT(DISTINCT author) people FROM events GROUP BY name,value",
         );

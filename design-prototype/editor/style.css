@@ -401,6 +401,21 @@ dialog {
   gap: 10px;
   overflow-wrap: anywhere;
 }
+.entry.storyLeader {
+  border-color: #9da9ea;
+}
+.storyRating {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.storyRating strong {
+  border-radius: 12px;
+  padding: 4px 8px;
+  background: #eef0ff;
+  color: var(--blue);
+}
 .meta {
   color: var(--muted);
   font-size: 13px;

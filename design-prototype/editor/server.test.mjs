@@ -121,26 +121,55 @@ test("Публичный сайт и защищенный кабинет с па
   assert.deepEqual((await stateForGuest()).stories, []);
   assert.equal((await likeStory(story, true)).status, 404);
   assert.equal((await moderate(story, "approved", 0)).status, 200);
-  const published = ["Анна · Москва", text, 0, story, "Победа команды", false];
+  const published = ["Анна Смирнова · Москва", text, 0, story, "Победа команды", false];
   assert.deepEqual((await stateForGuest()).stories, [published]);
   assert.equal((await moderate(newerStory, "approved", 0)).status, 200);
-  const newerPublished = ["Иван · Казань", newerText, 0, newerStory, "Другое", false];
+  const newerPublished = ["Иван Орлов · Казань", newerText, 0, newerStory, "Другое", false];
   assert.deepEqual((await stateForGuest()).stories, [newerPublished, published]);
   assert.equal((await likeStory(story, true, "")).status, 403);
   assert.equal((await likeStory(story, true)).status, 200);
   assert.equal((await likeStory(story, true)).status, 200);
   assert.deepEqual((await stateForGuest()).stories, [
-    ["Анна · Москва", text, 1, story, "Победа команды", true],
+    ["Анна Смирнова · Москва", text, 1, story, "Победа команды", true],
     newerPublished,
   ]);
   const otherGuest = await request("/local/state");
   assert.equal(otherGuest.json().stories[0][2], 1);
   assert.equal(otherGuest.json().stories[0][5], false);
+  assert.ok(!JSON.stringify(otherGuest.json().stories).includes("private@example.org"));
   assert.equal((await likeStory(story, false)).status, 200);
   assert.deepEqual((await stateForGuest()).stories, [newerPublished, published]);
   assert.equal((await moderate(story, "rejected", 1)).status, 200);
   assert.deepEqual((await stateForGuest()).stories, [newerPublished]);
   assert.equal((await likeStory(story, true)).status, 404);
+  const rankedDb = new DatabaseSync(join(dir, "radio.sqlite"));
+  const addRankedStory = rankedDb.prepare(
+    "INSERT INTO entries(kind,author,status,data) VALUES('stories','fixture-author',?,?)",
+  );
+  const addLike = rankedDb.prepare("INSERT INTO story_likes(story,author) VALUES(?,?)");
+  function rankedStory(category, likes, status = "approved", sample = 0) {
+    const { lastInsertRowid: id } = addRankedStory.run(status, JSON.stringify({
+      name: "Автор Тестовый", email: "private@example.org", category, text, sample,
+    }));
+    for (let i = 0; i < likes; i++) addLike.run(id, "fixture-voter-" + i);
+    return id;
+  }
+  const firstPlace = rankedStory("Победа команды", 5);
+  const thirdPlace = rankedStory("Победа команды", 3);
+  const secondPlace = rankedStory("Победа команды", 3);
+  const fourthPlace = rankedStory("Победа команды", 2);
+  const otherCategory = rankedStory("Другое", 1);
+  rankedStory("Победа команды", 10, "rejected");
+  rankedStory("Победа команды", 12, "approved", 1);
+  rankedDb.close();
+  const ranked = (await request("/admin/api/state", { cookie: cookie.split(";")[0] })).json().rows;
+  assert.deepEqual(
+    ranked.filter((x) => x.storyRank).map((x) => [x.id, x.likes, x.storyRank]),
+    [[otherCategory, 1, 1], [secondPlace, 3, 2], [thirdPlace, 3, 3], [firstPlace, 5, 1]],
+  );
+  assert.equal(ranked.find((x) => x.id === fourthPlace).likes, 2);
+  assert.equal(ranked.find((x) => x.id === firstPlace).email, "private@example.org");
+  assert.ok(!JSON.stringify(ranked).includes("fixture-voter-"));
   const replacement = editorPassword[0] === "A" ? "B" + editorPassword.slice(1) : "A" + editorPassword.slice(1);
   const rotation = await request("/admin/api/password", { cookie: cookie.split(";")[0],
     data: { old: editorPassword, password: replacement } });
@@ -241,6 +270,20 @@ test("Подтвержденные ответы и неизменяемый пр
   await admin("answer-draw", { round: 8, correct: "елка", hash }, 409);
   await admin("answer-key", { round: 8, correct: "снег" }, 409);
   await send("anna", "/local/entry", { ...entry, text: "другой ответ" }, 409);
+  const submittedStory = await send("anna", "/local/entry", {
+    ...entry, kind: "stories", category: "Победа команды", text: "Коллеги вместе подготовили замечательный проект к празднику.",
+  });
+  const adminStory = (await admin("state")).rows.find((x) => x.id === submittedStory.id);
+  assert.equal(adminStory.name, "Анна Смирнова");
+  assert.equal(adminStory.email, "anna@mts.ru");
+  assert.equal(adminStory.city, "Санкт-Петербург");
+  await admin("edit", { id: submittedStory.id, rev: 0, action: "status", status: "approved" });
+  await send("ivan@mts.ru", "/local/story-like", { story: submittedStory.id, liked: true });
+  await send("ivan@mts.ru", "/local/story-like", { story: submittedStory.id, liked: true });
+  const publishedStory = (await send("guest", "/local/state", {})).stories[0];
+  assert.deepEqual(publishedStory, [
+    "Анна Смирнова · Санкт-Петербург", adminStory.text, 1, submittedStory.id, "Победа команды", false,
+  ]);
   await send("anna", "/local/account-logout", {});
   await send("anna", "/local/entry", { ...entry, round: 9 }, 401);
 });

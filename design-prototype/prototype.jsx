@@ -2446,7 +2446,7 @@ function Stories() {
             />
             <small>{text.length} из {storyMaxLength}</small>
           </Line>
-          <Owner />
+          <Owner surname />
           <ErrorText text={err} />
           <Btn type="submit" disabled={sending}>{editing >= 0 ? "Сохранить изменения" : "Поделиться историей"}</Btn>
           {editing >= 0 && (
@@ -2529,7 +2529,7 @@ function Stories() {
     </div>
   );
 }
-function Owner() {
+function Owner({ surname = false }) {
   let { s } = useDemo();
   const city = CITIES[s.user.city]?.[0];
   return (
@@ -2537,6 +2537,7 @@ function Owner() {
       <Line title="Имя">
         <input readOnly value={s.user.first} />
       </Line>
+      {surname && <Line title="Фамилия"><input readOnly value={s.user.last} /></Line>}
       {city && <Line title="Город"><input readOnly value={city} /></Line>}
     </div>
   );

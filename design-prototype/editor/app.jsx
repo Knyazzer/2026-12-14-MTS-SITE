@@ -395,7 +395,7 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
         : ["approved", "rejected"]
       : ["approved", ...(onAir.includes(x.kind) ? ["aired"] : []), "rejected"];
   return (
-    <article className="paper entry">
+    <article className={`paper entry${x.storyRank ? " storyLeader" : ""}`}>
       <div className="meta">
         <span>№{x.id}</span>
         <time>{localTime(x.created)}</time>
@@ -403,7 +403,7 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
           {x.name}
           {x.city ? ", " + x.city : ""}
         </strong>
-        {x.email && <span>{x.email}</span>}
+        {x.email && <span>{x.kind === "stories" && "Почта автора · "}{x.email}</span>}
         {x.kind === "answers" && !x.sample && <small>{x.verified ? "Почта подтверждена" : "Почта не подтверждена"}</small>}
         {x.sample === 1 && <small>Пример</small>}
         <span className={"status " + x.status}>{states[x.status]}</span>
@@ -412,6 +412,12 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
         <div className="details">
           {x.category}
           {x.ready ? " · Готов к эфиру" : ""}
+        </div>
+      )}
+      {x.kind === "stories" && (
+        <div className="details storyRating">
+          <span>Лайки · <b>{x.likes ?? 0}</b></span>
+          {x.storyRank && <strong>Место {x.storyRank} в категории</strong>}
         </div>
       )}
       {x.to && (
@@ -601,6 +607,8 @@ function exportQueue(tab, rows) {
     team: "Отдел",
     ready: "Готов к эфиру",
     interesting: "Интересная",
+    likes: "Лайки",
+    storyRank: "Место в категории",
     selected: "Подборка",
     to: "Кому",
     consent: "Согласие на эфир",
@@ -681,6 +689,26 @@ function Leaders({ rows, region, chooseRegion, drill, country = false }) {
           </section>
         ))}
       </div>
+    </div>
+  );
+}
+function StoryLeaders({ show, rows, ...props }) {
+  return (
+    <div className="stack">
+      <p className="hint">
+        В топ входят опубликованные истории с лайками. При равном счете выше история, отправленная позже.
+      </p>
+      {topics.map((topic) => {
+        const leaders = rows.filter((x) => x.category === topic && x.storyRank)
+          .sort((a, b) => a.storyRank - b.storyRank);
+        return (
+          <section className="stack" key={topic}>
+            <h2>{topic}</h2>
+            {leaders.length ? leaders.map((x) => <Card key={x.id} item={x} rows={rows} show={show} {...props} />)
+              : <p className="paper empty">Пока нет историй с лайками</p>}
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -769,11 +797,11 @@ function Queue(props) {
     <div className="stack">
       <div className="between heading">
         <h1>{sections[tab]}</h1>
-        {tracks && (
+        {(tracks || tab === "stories") && (
           <div className="pills modes">
             {[
               ["list", "Заявки"],
-              ["top", "Топ-10 по регионам"],
+              tracks ? ["top", "Топ-10 по регионам"] : ["storyLeaders", "Топ-3 по категориям"],
             ].map(([key, title]) => (
               <button key={key} aria-pressed={view === key} onClick={() => mode(key)}>
                 {title}
@@ -782,7 +810,9 @@ function Queue(props) {
           </div>
         )}
       </div>
-      {view === "top" ? (
+      {view === "storyLeaders" ? (
+        <StoryLeaders show={show} {...props} />
+      ) : view === "top" ? (
         <Leaders region={region} chooseRegion={change(select)} rows={rows} drill={drill} />
       ) : (
         <>
