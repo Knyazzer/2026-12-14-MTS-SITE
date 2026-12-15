@@ -12,7 +12,7 @@ const allowed = new Set(["/", ...critical.map((file) => "/" + file)]);
 
 for (const width of [390, 1440]) {
   test("Поддержка " + width + "px, гость, повтор и ответ без настоящей заявки", async (t) => {
-    const { origin, transfers } = await fixture(t, true);
+    const { origin, transfers } = await fixture(t, width === 390);
     const browser = await chromium.launch({
       ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" }),
       args: ["--mute-audio", "--disable-background-networking"],
@@ -23,7 +23,8 @@ for (const width of [390, 1440]) {
     let called = 0;
     page.setDefaultTimeout(7500);
     page.on("pageerror", e => errors.push(e.name));
-    const ticket = { id: 12, ticketId: "T-12", subject: "Технический вопрос", status: "NEW" };
+    const subject = width === 390 ? "Технический вопрос" : "Общий вопрос";
+    const ticket = { id: 12, ticketId: "T-12", subject, status: "NEW" };
     await page.route("**/*", route => {
       const req = route.request(), url = new URL(req.url());
       if (url.origin !== origin) return route.abort();
@@ -49,6 +50,15 @@ for (const width of [390, 1440]) {
     assert.ok(transfers.every(x => allowed.has(x.path)));
     await page.getByRole("button", { name: "Техническая поддержка", exact: true }).first().click();
     const form = page.locator(".supportForm");
+    const topic = form.locator('select[name="topic"]');
+    await topic.waitFor();
+    assert.deepEqual(await topic.locator("option").allTextContents(), ["Общий вопрос", "Технический вопрос"]);
+    for (const selector of ['input[name="name"]', 'input[name="email"]', "textarea"]) {
+      const field = form.locator(selector);
+      assert.equal(await field.inputValue(), "");
+      assert.ok(await field.getAttribute("placeholder"));
+    }
+    await topic.selectOption(subject);
     await form.locator('input[name="name"]').fill("Тест");
     await form.locator('input[name="email"]').fill("test@example.invalid");
     await form.locator("textarea").fill("Проверка");
@@ -62,6 +72,7 @@ for (const width of [390, 1440]) {
     assert.equal(attempts.length, 2);
     assert.equal(attempts[0].clientRequestId, attempts[1].clientRequestId);
     assert.equal(attempts[1].subject, ticket.subject);
+    assert.equal(attempts[1].body, "Проверка");
     await form.locator("textarea").fill("Спасибо");
     await submit.click();
     await form.getByText("Спасибо").waitFor();
