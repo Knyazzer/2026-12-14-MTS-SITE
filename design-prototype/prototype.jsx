@@ -287,8 +287,8 @@ function App() {
     home();
   };
   effect(() => {
-    if (accountLogin && portal.memberReady && !s.user.verified && screen === null) change("login");
-  }, [portal.memberReady, s.user.verified, screen]);
+    if (accountLogin && portal.memberReady && !s.user?.verified && screen === null) change("login");
+  }, [portal.memberReady, s.user?.verified, screen]);
   effect(() => {
     let onBack = () => {
       if (!historyOpen.current || !requestClose.current) return;
@@ -1430,17 +1430,17 @@ function Info({ id }) {
                 } catch (e) {
                   return notify(e.message);
                 }
-                stop();
-                loginStep = null;
-                draft = { first: "", last: "", email: "", company: "", city: -1 };
-                identify(sample);
-                home();
-                return;
               }
               stop();
-              draft = { ...sample };
               loginStep = null;
-              patch({ user: null });
+              loginRound = null;
+              if (accountLogin) {
+                draft = { first: "", last: "", email: "", company: "" };
+                identify(sample);
+              } else {
+                draft = { ...sample };
+                patch({ user: null });
+              }
               go("login");
             }}
           >
