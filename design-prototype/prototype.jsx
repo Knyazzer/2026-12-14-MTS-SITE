@@ -2446,7 +2446,23 @@ function Stories() {
             />
             <small>{text.length} из {storyMaxLength}</small>
           </Line>
-          <Owner surname />
+          <div className="storyOwner">
+            <p className="muted">Данные из профиля</p>
+            <dl>
+              <div className="box">
+                <dt>Имя</dt>
+                <dd>{s.user.first}</dd>
+              </div>
+              <div className="box">
+                <dt>Фамилия</dt>
+                <dd>{s.user.last}</dd>
+              </div>
+              <div className="box">
+                <dt>Город</dt>
+                <dd>{CITIES[s.user.city]?.[0] || "Не указан"}</dd>
+              </div>
+            </dl>
+          </div>
           <ErrorText text={err} />
           <Btn type="submit" disabled={sending}>{editing >= 0 ? "Сохранить изменения" : "Поделиться историей"}</Btn>
           {editing >= 0 && (
@@ -2529,7 +2545,7 @@ function Stories() {
     </div>
   );
 }
-function Owner({ surname = false }) {
+function Owner() {
   let { s } = useDemo();
   const city = CITIES[s.user.city]?.[0];
   return (
@@ -2537,7 +2553,6 @@ function Owner({ surname = false }) {
       <Line title="Имя">
         <input readOnly value={s.user.first} />
       </Line>
-      {surname && <Line title="Фамилия"><input readOnly value={s.user.last} /></Line>}
       {city && <Line title="Город"><input readOnly value={city} /></Line>}
     </div>
   );

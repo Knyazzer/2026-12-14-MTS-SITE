@@ -1682,6 +1682,20 @@ dialog::-webkit-scrollbar {
 .like:hover:enabled {
   background: var(--soft);
 }
+.storyOwner dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+  gap: 8px;
+  margin: 8px 0 0;
+}
+.storyOwner dt {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.storyOwner dd {
+  margin: 4px 0 0;
+  font-weight: 500;
+}
 .storyFilters {
   display: flex;
   gap: 6px;
