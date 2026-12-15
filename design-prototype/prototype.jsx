@@ -59,7 +59,7 @@ import {
 import { sound, stopSound, save, share, picture } from "./media";
 import { mix, source } from "./jingle";
 import {
-  accountLogin, allowedEmail, linked, logoutAccount, mailStatus, publicPreview, RequestForm, saveAccountCity, sendAccountCode,
+  accountLogin, allowedEmail, linked, logoutAccount, mailStatus, publicPreview, RequestForm, sendAccountCode,
   usePortal, verifyAccountCode, event as trackEvent,
 } from "./editor/participant";
 import { chatModerator, documentUrl, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
@@ -1930,26 +1930,10 @@ function Login() {
   );
 }
 function Profile() {
-  const { s, go, identify } = useDemo(),
-    { first, last, company, city, email } = s.user,
-    [editCity, setEditCity] = state(false),
-    [nextCity, setNextCity] = state(city),
-    [savingCity, setSavingCity] = state(false),
-    [cityError, setCityError] = state("");
-  const place = CITIES[editCity ? nextCity : city];
+  const { s, go } = useDemo();
+  const { first, last, company, city, email } = s.user;
+  const place = CITIES[city];
   const region = mapRegions[mapRegionOf(place)]?.[0];
-  async function saveCity() {
-    setSavingCity(true);
-    setCityError("");
-    try {
-      identify(accountLogin ? await saveAccountCity(nextCity) : { ...s.user, city: nextCity });
-      setEditCity(false);
-    } catch (e) {
-      setCityError(e.message);
-    } finally {
-      setSavingCity(false);
-    }
-  }
   return (
     <div className="stack">
       <div className="box">
@@ -1962,42 +1946,13 @@ function Profile() {
       <dl className="box profileLocation">
         <div>
           <dt>Город</dt>
-          <dd>
-            {place?.[0] || "Не указан"}
-            {!editCity && (
-              <div className="profileCityAction">
-                <Btn soft onClick={() => {
-                  setNextCity(city);
-                  setCityError("");
-                  setEditCity(true);
-                }}>
-                  {place ? "Изменить город" : "Указать город"}
-                </Btn>
-              </div>
-            )}
-          </dd>
+          <dd>{place?.[0] || "Не указан"}</dd>
         </div>
         <div>
           <dt>Регион</dt>
           <dd>{region || "Не определен"}</dd>
         </div>
       </dl>
-      {editCity && (
-        <div className="stack">
-          <Suggest
-            label="Твой город"
-            items={CITIES}
-            initial={CITIES[city]?.[0]}
-            placeholder="Начни вводить название города"
-            choose={setNextCity}
-          />
-          <ErrorText text={cityError} />
-          <div className="row">
-            <Btn onClick={saveCity} disabled={savingCity || !CITIES[nextCity]}>Сохранить город</Btn>
-            <Btn soft onClick={() => setEditCity(false)} disabled={savingCity}>Отмена</Btn>
-          </div>
-        </div>
-      )}
       {s.cards.length > 0 && (
         <Btn onClick={() => go("gallery")}>
           <Picture />
