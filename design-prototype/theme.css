@@ -770,18 +770,68 @@ aside {
 .volume {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-shrink: 0;
+  gap: 12px;
+  min-height: 42px;
   border-radius: 40px;
-  padding: 7px 12px;
+  padding: 4px 15px;
   background: white;
+  color: #000;
 }
 .volume button {
-  display: flex;
+  display: grid;
+  width: 22px;
+  height: 28px;
+  place-items: center;
+}
+.volume button svg {
+  width: 22px;
+  height: 22px;
 }
 .volume input {
-  width: 72px;
+  width: 109px;
+  height: 28px;
   margin: 0;
   cursor: pointer;
+  accent-color: var(--red);
+}
+@media (forced-colors: none) {
+  .volume input {
+    --thumb-size: 16px;
+    --fill: calc(var(--thumb-size) / 2 + (100% - var(--thumb-size)) * var(--volume-level));
+    --track:
+      linear-gradient(var(--red), var(--red)) left / var(--fill) 100% no-repeat,
+      linear-gradient(#ededed, #ededed) center / calc(100% - 2px) 4px no-repeat,
+      #999;
+    appearance: none;
+    border-radius: 8px;
+    background: transparent;
+  }
+  .volume input::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 8px;
+    background: var(--track);
+  }
+  .volume input::-moz-range-track {
+    height: 6px;
+    border-radius: 8px;
+    background: var(--track);
+  }
+  .volume input::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--thumb-size);
+    height: var(--thumb-size);
+    margin-top: calc((6px - var(--thumb-size)) / 2);
+    border-radius: 50%;
+    background: var(--red);
+  }
+  .volume input::-moz-range-thumb {
+    width: var(--thumb-size);
+    height: var(--thumb-size);
+    border: 0;
+    border-radius: 50%;
+    background: var(--red);
+  }
 }
 .radio.on {
   box-shadow: 0 0 0 2px #ff003253;
@@ -2136,7 +2186,7 @@ dialog .toast {
     margin-top: 3px;
   }
   .volume input {
-    width: 54px;
+    width: 76px;
   }
   .videoBox {
     gap: 12px;
@@ -2153,10 +2203,11 @@ dialog .toast {
 }
 @media (max-width: 1140px) and (min-width: 1001px) {
   .volume {
-    padding: 8px;
+    gap: 6px;
+    padding-inline: 8px;
   }
   .volume input {
-    display: none;
+    width: 52px;
   }
   .layout.live aside {
     gap: 10px;
@@ -2333,10 +2384,11 @@ dialog .toast {
     justify-content: center;
   }
   .volume {
-    padding: 8px;
+    gap: 8px;
+    padding-inline: 10px;
   }
   .volume input {
-    width: 45px;
+    width: 72px;
   }
   .radio {
     padding: 12px;
@@ -2532,7 +2584,7 @@ dialog .toast {
     height: 30px;
   }
   .volume input {
-    display: none;
+    width: 58px;
   }
   .feature {
     padding-top: 8px;

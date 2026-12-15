@@ -886,6 +886,7 @@ function RadioBar() {
           min="0"
           max="100"
           aria-label="Громкость"
+          style={{ "--volume-level": level / 100 }}
           value={level}
           onChange={(e) => volume(+e.target.value)}
         />
