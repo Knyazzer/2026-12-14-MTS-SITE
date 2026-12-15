@@ -1962,14 +1962,27 @@ function Profile() {
       <dl className="box profileLocation">
         <div>
           <dt>Город</dt>
-          <dd>{place?.[0] || "Не указан"}</dd>
+          <dd>
+            {place?.[0] || "Не указан"}
+            {!editCity && (
+              <div className="profileCityAction">
+                <Btn soft onClick={() => {
+                  setNextCity(city);
+                  setCityError("");
+                  setEditCity(true);
+                }}>
+                  {place ? "Изменить город" : "Указать город"}
+                </Btn>
+              </div>
+            )}
+          </dd>
         </div>
         <div>
           <dt>Регион</dt>
           <dd>{region || "Не определен"}</dd>
         </div>
       </dl>
-      {editCity ? (
+      {editCity && (
         <div className="stack">
           <Suggest
             label="Твой город"
@@ -1984,16 +1997,6 @@ function Profile() {
             <Btn soft onClick={() => setEditCity(false)} disabled={savingCity}>Отмена</Btn>
           </div>
         </div>
-      ) : (
-        <div>
-          <Btn soft onClick={() => {
-            setNextCity(city);
-            setCityError("");
-            setEditCity(true);
-          }}>
-            {CITIES[city] ? "Изменить город" : "Указать город"}
-          </Btn>
-        </div>
       )}
       {s.cards.length > 0 && (
         <Btn onClick={() => go("gallery")}>
@@ -2002,10 +2005,10 @@ function Profile() {
         </Btn>
       )}
       <div className="row">
-        <Btn soft onClick={() => go("help")}>
+        <Btn onClick={() => go("help")}>
           Поддержка
         </Btn>
-        <Btn soft onClick={() => go("logout")}>
+        <Btn variant="alternate" onClick={() => go("logout")}>
           Выйти
         </Btn>
       </div>
