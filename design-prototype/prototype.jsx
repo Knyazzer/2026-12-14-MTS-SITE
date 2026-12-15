@@ -1183,7 +1183,7 @@ function Modal({ id }) {
           <div>
             {tag && <small>{tag}</small>}
             <h2 id="modalTitle">{title}</h2>
-            {participantGate ? <p>Войди по рабочей почте: окошки, эфир и чат откроются сразу после входа</p> :
+            {participantGate ? <p>Войди по&nbsp;рабочей почте: окошки, эфир и&nbsp;чат откроются сразу после&nbsp;входа</p> :
               sub && <p>{sub}</p>}
           </div>
           {(isDoor || gate || air) && (
