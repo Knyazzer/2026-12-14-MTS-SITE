@@ -2215,14 +2215,17 @@ function Forecast() {
   const tuningTimer = ref();
   const station = forecastStations[index];
   const prediction = s.forecasts[index];
-  const availableStations = forecastStations.flatMap((_, i) => after && !s.forecasts[i] ? [] : [i]);
   effect(() => {
     viewFocus.current?.focus({ preventScroll: true });
   }, [index, busy]);
   effect(() => () => clearTimeout(tuningTimer.current), []);
-  function choose(i) {
-    if (tuningTimer.current || (after && !s.forecasts[i])) return;
+  function selectFrequency(i) {
     tune(i);
+    if (i !== index) pick(-1);
+  }
+  function catchForecast() {
+    const i = needle;
+    if (tuningTimer.current || (after && !s.forecasts[i])) return;
     setBusy(true);
     tuningTimer.current = setTimeout(() => {
       tuningTimer.current = null;
@@ -2236,12 +2239,6 @@ function Forecast() {
       pick(i);
       setBusy(false);
     }, short() ? 100 : 1150);
-  }
-  function catchForecast() {
-    const previous = after ? needle : s.lastForecastStation;
-    const alternatives = availableStations.filter((i) => i !== previous);
-    const choices = alternatives.length ? alternatives : availableStations;
-    if (choices.length) choose(choices[Math.floor(Math.random() * choices.length)]);
   }
   async function saveForecast() {
     try {
@@ -2269,7 +2266,7 @@ function Forecast() {
               aria-label={`${letter} · ${frequency} FM`}
               aria-pressed={i === needle}
               disabled={busy || (after && !s.forecasts[i])}
-              onClick={() => choose(i)}
+              onClick={() => selectFrequency(i)}
             >
               <small>{frequency}</small>
               {letter}
@@ -2291,7 +2288,7 @@ function Forecast() {
           <Btn soft onClick={() => pick(-1)}>Настроиться на другую частоту</Btn>
         </>
       ) : (
-        <Btn ref={viewFocus} disabled={!availableStations.length} onClick={catchForecast}>
+        <Btn ref={viewFocus} disabled={after && !s.forecasts[needle]} onClick={catchForecast}>
           Поймать предсказание
         </Btn>
       )}
