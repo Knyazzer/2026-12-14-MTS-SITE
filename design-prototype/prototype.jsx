@@ -75,7 +75,6 @@ const range = (n) => Array.from({ length: n }, (_, i) => i + 1),
       minute: "2-digit",
       timeZone: "Europe/Moscow",
     });
-const icons = [null, null, null, null, null, null, null, null, Mic, Mic, Mic, Mic, Tv];
 const doorSymbols = {
   1: "img/dv2/time.png",
   2: "img/dv2/music.png",
@@ -84,6 +83,11 @@ const doorSymbols = {
   5: "img/dv2/music.png",
   6: "img/dv2/growth.png",
   7: "img/dv2/location.svg",
+  8: "img/dv2/podcast.png",
+  9: "img/dv2/podcast.png",
+  10: "img/dv2/podcast.png",
+  11: "img/dv2/podcast.png",
+  12: "img/dv2/present.png",
 };
 const doorBackColors = [
   "#b3b7f5", "#63a1fa", "#e31d20", "#3f65f2", "#d50712", "#cec9e3",
@@ -619,7 +623,6 @@ function Calendar() {
     );
   }
   function tile(n, hero = false) {
-    const Icon = icons[n];
     const done = s.done.includes(n) && available(n);
     const seen = done || (s.visited.includes(n) && available(n));
     return (
@@ -647,11 +650,7 @@ function Calendar() {
         }}
       >
         <img src={door(n, "o")} alt="" />
-        {doorSymbols[n] ? (
-          <img className="symbol" src={ART[doorSymbols[n]]} alt="" />
-        ) : (
-          <Icon className="symbol" />
-        )}
+        <img className="symbol" src={ART[doorSymbols[n]]} alt="" />
         <span className="leaf" aria-hidden="true">
           <img draggable="false" src={door(n)} alt="" />
         </span>
