@@ -1907,13 +1907,19 @@ function Login() {
     </form>
   );
 }
+const profileSubjectNames = {
+  "Республика Саха /Якутия/": "Республика Саха",
+  "Ханты-Мансийский Автономный округ - Югра": "Ханты-Мансийский автономный округ — Югра",
+};
 function Profile() {
-  const { s, go, visit, identify } = useDemo(),
+  const { s, go, identify } = useDemo(),
     { first, last, company, city, email } = s.user,
     [editCity, setEditCity] = state(false),
     [nextCity, setNextCity] = state(city),
     [savingCity, setSavingCity] = state(false),
     [cityError, setCityError] = state("");
+  const [cityName, subject] = CITIES[editCity ? nextCity : city] ?? [];
+  const region = profileSubjectNames[subject] ?? subject;
   async function saveCity() {
     setSavingCity(true);
     setCityError("");
@@ -1932,11 +1938,19 @@ function Profile() {
         <h3>
           {first} {last}
         </h3>
-        <p>
-          {[company, CITIES[city]?.[0]].filter(Boolean).join(" · ")}
-        </p>
+        {company && <p>{company}</p>}
         <p>{email}</p>
       </div>
+      <dl className="box profileLocation">
+        <div>
+          <dt>Город</dt>
+          <dd>{cityName || "Не указан"}</dd>
+        </div>
+        <div>
+          <dt>Регион</dt>
+          <dd>{region || "Не определен"}</dd>
+        </div>
+      </dl>
       {editCity ? (
         <div className="stack">
           <Suggest
@@ -1967,18 +1981,6 @@ function Profile() {
         <Picture />
         Мои открытки · {s.cards.length}
       </Btn>
-      <SongList songs={s.songs} />
-      <h4>Мои результаты · {s.done.length} из 12</h4>
-      {s.done.length === 0 ? (
-        <p className="muted">Здесь появятся результаты заданий.</p>
-      ) : (
-        s.done.map((n) => (
-          <button className="listBtn" key={n} onClick={() => visit(n)}>
-            {n}. {n === 1 ? quizResults[s.quiz].name : days[n][1]}
-            <ChevronRight />
-          </button>
-        ))
-      )}
       <div className="row">
         <Btn soft onClick={() => go("help")}>
           Поддержка
@@ -2192,7 +2194,7 @@ function Songs() {
     );
   return (
     <div className="stack">
-      <dl className="box songLocation">
+      <dl className="box profileLocation">
         <div>
           <dt>Твой город</dt>
           <dd>{city?.[0] || "Не указан"}</dd>
