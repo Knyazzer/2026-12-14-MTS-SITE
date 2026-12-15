@@ -37,6 +37,11 @@ export async function participant(db, context) {
   }
   const savedMember = account ? JSON.parse(account.profile) : null;
   const member = savedMember && allowedParticipantEmail(savedMember.email) ? savedMember : null;
+  if (!post && path === "/local/support-profile") {
+    return send({ account: member?.verified ? {
+      id: digest("participant/" + member.email), name: [member.first, member.last].join(" ").trim(), email: member.email,
+    } : null });
+  }
   const profile = member?.email ?? string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
   const author = member ? digest("participant/" + profile) : digest("visitor/" + id + "/" + profile);
   const visitorStoryReader = publicOrigin ? digest("story-reader/" + id) : author;

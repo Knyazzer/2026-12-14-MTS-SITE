@@ -157,6 +157,36 @@ small,
 .stack:empty {
   display: none;
 }
+.supportForm, .supportForm .line, .supportForm select {
+  min-width: 0;
+  max-width: 100%;
+}
+.supportForm .link {
+  min-height: 44px;
+}
+.supportMessages {
+  display: grid;
+  gap: 10px;
+  max-height: min(36dvh, 360px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.supportMessages article {
+  width: fit-content;
+  max-width: 92%;
+  padding: 10px 14px;
+  border-radius: 16px 16px 16px 4px;
+  background: var(--soft);
+}
+.supportMessages .fromMe {
+  justify-self: end;
+  border-radius: 16px 16px 4px 16px;
+  background: #e9ebff;
+}
+.supportMessages p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .button,
 .date,
 .round,

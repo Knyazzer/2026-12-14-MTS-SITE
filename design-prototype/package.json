@@ -4,7 +4,7 @@
     "build:demo": "node build.cjs",
     "build:public": "node build-public.cjs",
     "export:cdn": "node export-cdn.mjs",
-    "test": "node --test editor/server.test.mjs media.test.mjs delivery.test.mjs",
+    "test": "node --test editor/server.test.mjs editor/runtime/support.test.mjs media.test.mjs delivery.test.mjs",
     "test:browser": "node --test delivery.browser.mjs",
     "start": "node editor/server.mjs",
     "runtime": "node editor/runtime/main.mjs",

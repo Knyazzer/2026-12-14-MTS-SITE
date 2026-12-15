@@ -1,0 +1,44 @@
+# Optional production bridge. Only an already built and approved application image is used.
+name: mts-support
+services:
+  bridge:
+    image: ${MTS_IMAGE:?Select the approved production image}
+    pull_policy: never
+    command: ["node", "editor/runtime/support.mjs"]
+    init: true
+    user: node
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 256m
+    networks: [runtime, egress]
+    ports: ["127.0.0.1:18294:8080"]
+    volumes:
+      - type: bind
+        source: /etc/mts-support/support-api-key
+        target: /run/secrets/support-api-key
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          require('node:http').get({hostname:'127.0.0.1',port:8080,
+          path:'/.well-known/support-bridge.json?challenge=local_probe',headers:{host:'radiomts.ru'}},
+          r=>{r.resume();process.exitCode=r.statusCode===200?0:1}).on('error',()=>{process.exitCode=1})
+      interval: 20s
+      timeout: 4s
+      retries: 3
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "3"}
+networks:
+  runtime:
+    external: true
+    name: mts-prod_private
+  egress: {}

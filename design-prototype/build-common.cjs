@@ -44,7 +44,7 @@ const cities = require("russia-cities-data/russia-cities.json")
     x.coords.lat,
     x.coords.lon,
   ]);
-const bundle = () => es.buildSync({
+const bundle = (supportModule = "") => es.buildSync({
   entryPoints: ["prototype.jsx"],
   bundle: true,
   format: "iife",
@@ -54,6 +54,7 @@ const bundle = () => es.buildSync({
   legalComments: "inline",
   define: {
     "process.env.NODE_ENV": '"production"',
+    "process.env.RADIO_SUPPORT_MODULE": JSON.stringify(supportModule),
     "process.env.COMDI_WATCH_KEY": JSON.stringify(watchId),
     "process.env.COMDI_WIDGET_KEY": JSON.stringify(widgetId),
     "process.env.STUDIO_PHONE": JSON.stringify(studioPhone),

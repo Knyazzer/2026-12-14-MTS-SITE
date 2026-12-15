@@ -212,6 +212,7 @@ test("Подтвержденные ответы и неизменяемый пр
   }
   const entry = { kind: "answers", round: 8, name: "Подмена Имени", email: "wrong@mts.ru", city: "Подмена", text: "Ёлка" };
   await send("anna", "/local/state", {});
+  assert.deepEqual(await send("anna", "/local/support-profile"), { account: null });
   await send("anna", "/local/entry", entry, 401);
   await send("anna", "/local/story-like", { story: 1, liked: true }, 401);
   await send("anna", "/local/account-code", { email: "anna@unlisted.mts.ru" }, 403);
@@ -227,6 +228,9 @@ test("Подтвержденные ответы и неизменяемый пр
     await send(who, "/local/account-code", { first, last, email, company: "МТС", city });
     await send(who, "/local/account-verify", { code: "000000" }, 401);
     const { member } = await send(who, "/local/account-verify", { code: codes.get(email) });
+    const { account } = await send(who, "/local/support-profile");
+    assert.deepEqual(account, { id: createHash("sha256").update("participant/" + email).digest("hex"),
+      name: first + " " + last, email });
     assert.equal(member.city, city ?? null);
     assert.equal((await send(who, "/local/state", {})).member.city, city ?? null);
     await send(who, "/local/entry", { ...entry, text: response });
@@ -287,6 +291,7 @@ test("Подтвержденные ответы и неизменяемый пр
     "Анна Смирнова · Санкт-Петербург", adminStory.text, 1, submittedStory.id, "Победа команды", false,
   ]);
   await send("anna", "/local/account-logout", {});
+  assert.deepEqual(await send("anna", "/local/support-profile"), { account: null });
   await send("anna", "/local/entry", { ...entry, round: 9 }, 401);
 });
 
