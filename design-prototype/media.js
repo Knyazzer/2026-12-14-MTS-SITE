@@ -204,7 +204,7 @@ async function forecastPostcard(frequency, prediction) {
 
   g.fillStyle = "#fffd";
   g.font = "500 38px Text";
-  g.fillText("Новогодний радиоадвент МТС · 2027", 90, 1226);
+  g.fillText("Новогодняя распаковка 2027", 90, 1226);
   return c.toDataURL("image/png");
 }
 export async function picture(day, o) {

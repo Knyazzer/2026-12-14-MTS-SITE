@@ -1281,7 +1281,7 @@ dialog::-webkit-scrollbar {
     outline: none;
   }
 }
-.line .songRegion {
+.line .activitySelect {
   font-size: 17px;
 }
 @media (max-width: 520px) {
@@ -1290,7 +1290,7 @@ dialog::-webkit-scrollbar {
   }
 }
 @media (forced-colors: none) {
-  .line .songRegion {
+  .line .activitySelect {
     appearance: none;
     padding-inline-end: 39px;
     background-image: url(asset:img/ui/select-chevron.svg);
@@ -1300,18 +1300,18 @@ dialog::-webkit-scrollbar {
     cursor: pointer;
   }
   @supports (appearance: base-select) and selector(select::picker(select)) {
-    .line .songRegion,
-    .songRegion::picker(select) {
+    .line .activitySelect,
+    .activitySelect::picker(select) {
       appearance: base-select;
     }
-    .line .songRegion:open {
+    .line .activitySelect:open {
       border-color: var(--control-focus);
     }
-    .songRegion::picker-icon,
-    .songRegion option::checkmark {
+    .activitySelect::picker-icon,
+    .activitySelect option::checkmark {
       display: none;
     }
-    .songRegion::picker(select) {
+    .activitySelect::picker(select) {
       min-inline-size: anchor-size(width);
       max-block-size: min(281px, 50dvh);
       margin-block: 4px;
@@ -1323,16 +1323,16 @@ dialog::-webkit-scrollbar {
       box-shadow: 0 4px 12px #0000001f, 0 12px 10px #00000024;
       scrollbar-width: thin;
     }
-    .songRegion option {
+    .activitySelect option {
       min-height: 44px;
       padding: 10px 6px;
       border-radius: 12px;
       font: 400 17px/24px Text, Arial, sans-serif;
     }
-    .songRegion option + option {
+    .activitySelect option + option {
       margin-block-start: 1px;
     }
-    .songRegion option:is(:hover, :focus, :checked) {
+    .activitySelect option:is(:hover, :focus, :checked) {
       background: #bcc3d040;
     }
   }
@@ -1651,24 +1651,6 @@ dialog::-webkit-scrollbar {
   .scale button {
     font-size: 16px;
   }
-}
-.forecastCategories {
-  display: grid;
-  gap: 8px;
-}
-.forecastCategories .option {
-  justify-content: space-between;
-  min-height: 44px;
-  border-radius: 16px;
-  border-color: var(--stroke);
-  background: var(--soft);
-  font-weight: 400;
-}
-.forecastCategories .option:hover:enabled {
-  background: #e4e6eb;
-}
-.forecastCategories .option svg {
-  color: var(--text-secondary);
 }
 .reading {
   display: grid;

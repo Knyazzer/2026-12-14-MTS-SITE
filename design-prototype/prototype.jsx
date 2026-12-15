@@ -2002,7 +2002,7 @@ function Songs() {
           <p className="muted">Выбери регион и напиши песню, которую хочешь услышать в новогоднем эфире</p>
           <div className="row songFields">
             <Line title="Регион">
-              <select className="songRegion" value={region} onChange={(e) => pick(e.target.value)}>
+              <select className="activitySelect" value={region} onChange={(e) => pick(e.target.value)}>
                 {zones.map(([name]) => (
                   <option key={name}>{name}</option>
                 ))}
@@ -2064,12 +2064,12 @@ function Forecast() {
   const [index, pick] = state(s.lastForecastCategory ?? -1);
   const [needle, tune] = state(s.lastForecastCategory ?? 0);
   const [busy, setBusy] = state(false);
-  const heading = ref();
+  const viewFocus = ref();
   const tuningTimer = ref();
   const category = forecastCategories[index];
   const prediction = s.forecasts[index];
   effect(() => {
-    heading.current?.focus({ preventScroll: true });
+    viewFocus.current?.focus({ preventScroll: true });
   }, [index, busy]);
   effect(() => () => clearTimeout(tuningTimer.current), []);
   function choose(i) {
@@ -2125,31 +2125,27 @@ function Forecast() {
       {busy ? (
         <Loader text="Ловим волну…" />
       ) : !category || !prediction ? (
-        <>
-          <h3 ref={heading} tabIndex={-1}>Выбери категорию</h3>
-          <div className="forecastCategories">
+        <Line title="Категория">
+          <select
+            ref={viewFocus}
+            className="activitySelect"
+            defaultValue=""
+            onChange={(e) => choose(Number(e.target.value))}
+          >
+            <option value="" disabled>Выбери категорию</option>
             {forecastCategories.map(({ name }, i) => (
-              <button
-                type="button"
-                className="option"
-                key={name}
-                disabled={after && !s.forecasts[i]}
-                onClick={() => choose(i)}
-              >
-                <span>{name}</span>
-                <ChevronRight aria-hidden="true" />
-              </button>
+              <option value={i} key={name} disabled={after && !s.forecasts[i]}>{name}</option>
             ))}
-          </div>
-        </>
+          </select>
+        </Line>
       ) : (
         <>
           <div className="reading">
-            <h3 ref={heading} tabIndex={-1}>{category.name}</h3>
+            <h3 ref={viewFocus} tabIndex={-1}>{category.name}</h3>
             <p>{prediction}</p>
           </div>
           <Btn onClick={saveForecast}>Сохранить карточку</Btn>
-          <Btn soft onClick={() => pick(-1)}>Выбрать категорию</Btn>
+          <Btn soft onClick={() => pick(-1)}>Поймать другую частоту</Btn>
         </>
       )}
     </div>
