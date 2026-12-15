@@ -1490,6 +1490,96 @@ dialog::-webkit-scrollbar {
   font-size: 24px;
   letter-spacing: 10px;
 }
+.participant-gate {
+  margin: auto auto min(58px, 6.3dvh);
+}
+.participant-gate::backdrop {
+  animation: none;
+}
+.participant-gate .snow.entry {
+  min-height: 215px;
+}
+.participant-gate .banner.entry p {
+  max-width: 290px;
+  margin-top: 4px;
+}
+.participant-gate .content {
+  padding-top: 37px;
+  padding-bottom: 20px;
+}
+.participant-gate .line :is(input, select) {
+  min-height: 53px;
+  padding: 13px 14px;
+  border: 2px solid #f2f3f7;
+  border-radius: 14px;
+}
+.participant-gate .line :is(input, select):focus {
+  border-color: var(--control-focus);
+}
+.participant-gate .line input::placeholder {
+  font: 400 16px/22px Text, Arial, sans-serif;
+}
+.participant-gate .line > small {
+  margin-top: 4px;
+}
+.participant-gate .choices {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto;
+  max-height: min(185px, 30dvh);
+  overscroll-behavior: contain;
+}
+.participant-gate .choices button:is(:hover, [aria-selected="true"]) {
+  background: #f2f3f7;
+}
+.participant-gate .terms {
+  align-items: flex-start;
+  min-height: auto;
+}
+.participant-gate .terms input {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  margin: 0 2px;
+  accent-color: var(--red);
+}
+.participant-gate .terms .link {
+  display: inline;
+}
+.participant-gate .loginForm > .button {
+  min-height: 53px;
+  border-radius: 14px;
+  font: 700 16px/22px Text, Arial, sans-serif;
+  letter-spacing: normal;
+}
+.participant-gate .loginHelp {
+  margin-top: 12px;
+  font-size: 14px;
+}
+.participant-gate .loginHelp .link {
+  color: var(--ink);
+  font-weight: 600;
+}
+@media (max-width: 560px) {
+  .participant-guest header {
+    justify-content: flex-end;
+  }
+  .participant-gate {
+    width: 100%;
+    margin-bottom: 0;
+  }
+  .participant-gate .snow.entry {
+    min-height: 206px;
+    padding-inline: 18px;
+  }
+  .participant-gate .content {
+    padding: 33px 18px 22px;
+  }
+  .participant-gate .loginNames {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 18px;
+  }
+}
 .error {
   color: var(--error-ink);
   font-size: 14px;
