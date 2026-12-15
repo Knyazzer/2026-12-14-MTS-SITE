@@ -1,4 +1,4 @@
-import { quizNoteTitles, quizResults, backgrounds, captions, bands, fm } from "./content";
+import { quizNoteTitles, quizResults, backgrounds, captions, forecastCategories } from "./content";
 let current;
 export function stopSound() {
   const old = current;
@@ -168,7 +168,7 @@ export async function picture(day, o) {
   g.textBaseline = "top";
   function wrap(t, x, y, width, size, color = "#fff", wide = true) {
     g.fillStyle = color;
-    g.font = "500 " + size + "px " + (wide ? "Wide" : "Text");
+    g.font = (wide ? "500 " : "400 ") + size + "px " + (wide ? "Wide" : "Text");
     let line = "";
     for (let s of t.split(" ")) {
       if (line && g.measureText(line + " " + s).width > width) {
@@ -200,18 +200,13 @@ export async function picture(day, o) {
     g.shadowBlur = 14;
     wrap(captions[o.tx].toUpperCase(), 44, 1010, 812, 48);
   } else {
-    g.fillStyle = "#283fcf";
-    g.beginPath();
-    g.roundRect(65, 298, 950, 470, 40);
-    g.fill();
-    wrap(fm[o.i] + " FM", 115, 410, 850, 102);
-    wrap("НА ЧАСТОТЕ BRAIN", 115, 578, 850, 46);
     g.fillStyle = "#fff";
     g.beginPath();
-    g.roundRect(48, 924, 984, h - 980, 38);
+    g.roundRect(48, 720, 984, h - 776, 38);
     g.fill();
-    const y = wrap(bands[o.i].toUpperCase(), 94, 976, 900, 49, "#212347");
-    wrap(o.text, 94, y + 24, 880, 34, "#1d2023", false);
+    const caption = wrap("Твое предсказание", 96, 786, 888, 32, "#626c77", false);
+    const title = wrap(forecastCategories[o.i].name, 96, caption + 24, 888, 52, "#1d2023");
+    wrap(o.text, 96, title + 32, 888, 52, "#1d2023", false);
   }
   return c.toDataURL(day === 6 ? "image/jpeg" : "image/png", 0.93);
 }

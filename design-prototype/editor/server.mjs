@@ -319,6 +319,7 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
               "visit",
               "quiz",
               "forecast",
+              "forecastCategory",
               "forecastSave",
               "receiver",
               "jingle",
@@ -331,6 +332,7 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
             visit: /^$/,
             quiz: /^[0-3]$/,
             forecast: /^[0-4]$/,
+            forecastCategory: /^[0-3]$/,
             forecastSave: /^$/,
             receiver: /^$/,
             jingle: /^[0-8],[0-6],[0-7]$/,
@@ -477,7 +479,7 @@ export function editorServer(folder, { publicOrigin, editorPassword } = {}) {
           "SELECT name,value,COUNT(*) n,COUNT(DISTINCT author) people FROM events GROUP BY name,value",
         );
         const metrics = get(
-          "SELECT COUNT(DISTINCT author) total, COUNT(DISTINCT CASE WHEN created>? THEN author END) today,COUNT(DISTINCT CASE WHEN name='jingle' THEN author END) makers,COUNT(DISTINCT CASE WHEN name='forecast' THEN author END) listeners FROM events",
+          "SELECT COUNT(DISTINCT author) total, COUNT(DISTINCT CASE WHEN created>? THEN author END) today,COUNT(DISTINCT CASE WHEN name='jingle' THEN author END) makers,COUNT(DISTINCT CASE WHEN name IN ('forecast','forecastCategory') THEN author END) listeners FROM events",
           Date.now() - 86400000,
         );
         return send({

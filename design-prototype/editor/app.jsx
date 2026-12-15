@@ -26,7 +26,7 @@ import {
   Ban,
 } from "lucide-react";
 import { regions, states, sections, queues, onAir, csv, keyFor, topTracks, phaseAt } from "./shared.mjs";
-import { topics, quizResults, bands, jingle } from "../content.js";
+import { topics, quizResults, forecastCategories, legacyForecastBands, jingle } from "../content.js";
 const localTime = (ts) =>
   new Date(ts).toLocaleString("ru-RU", {
     day: "2-digit",
@@ -890,9 +890,9 @@ function Stats({ rows, data, jump }) {
   const panels = [
     ["Типажи теста", "quiz", quizResults.map((result) => result.name), 0, "Прошли тест — " + total("quiz")],
     [
-      "Частоты BRAIN",
-      "forecast",
-      bands.map((s, i) => "BRAIN"[i] + " · " + s),
+      "Категории предсказаний",
+      "forecastCategory",
+      forecastCategories.map(({ name }) => name),
       0,
       "Открыли — " +
         total("receiver") +
@@ -901,6 +901,9 @@ function Stats({ rows, data, jump }) {
         " · Скачали — " +
         total("forecastSave"),
     ],
+    ...(total("forecast")
+      ? [["Частоты BRAIN · архив", "forecast", legacyForecastBands.map((name, i) => "BRAIN"[i] + " · " + name), 0]]
+      : []),
     ...["Стиль", "Эффект", "Фраза"].map((n, i) => [
       "Джингл · " + n,
       "jingle",
@@ -927,7 +930,7 @@ function Stats({ rows, data, jump }) {
         {[
           [metrics.total, "Вошли на сайт"],
           [metrics.today, "Были за сутки"],
-          [total("forecast"), "Предсказания"],
+          [total("forecast") + total("forecastCategory"), "Предсказания"],
           ...queues.map((k) => [rows.filter((x) => x.kind === k).length, sections[k], k]),
         ].map(([n, label, key]) => (
           <button key={label} disabled={!key} onClick={() => jump(key)} className="paper">

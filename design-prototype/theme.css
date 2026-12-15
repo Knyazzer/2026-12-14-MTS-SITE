@@ -1500,8 +1500,7 @@ dialog::-webkit-scrollbar {
   box-shadow: 0 10px 24px #24204b19;
   animation: pop 0.55s both;
 }
-.content .quizResult h3,
-.content .reading h3 {
+.content .quizResult h3 {
   font: 500 clamp(20px, 2.4vw, 28px)/1.02 Wide;
   text-transform: uppercase;
   margin: 5px 0 12px;
@@ -1587,13 +1586,20 @@ dialog::-webkit-scrollbar {
 .receiver .wave {
   height: 48px;
   flex: 1;
+  min-width: 0;
   opacity: 0.34;
   gap: 4%;
 }
+.receiver:not(.tuning) .wave {
+  background: repeating-linear-gradient(90deg, white 0 3px, transparent 3px 8px);
+  border-radius: 8px;
+  opacity: 0.24;
+}
 .receiver:not(.tuning) .wave i {
-  animation: none;
-  height: 95%;
-  width: 2%;
+  display: none;
+}
+.receiver.tuning .wave i {
+  width: 3%;
 }
 .receiver > b {
   font: 500 10px Wide;
@@ -1611,8 +1617,8 @@ dialog::-webkit-scrollbar {
   justify-content: space-between;
 }
 .scale button {
-  width: 16%;
-  font: 500 22px Wide;
+  width: 25%;
+  font: 500 14px/20px Text, Arial, sans-serif;
   padding: 8px 0;
   z-index: 2;
 }
@@ -1629,23 +1635,59 @@ dialog::-webkit-scrollbar {
   position: absolute;
   background: #ff354b;
   width: 3px;
+  transform: translateX(-50%);
+  pointer-events: none;
   box-shadow: 0 0 13px #ff002d;
   transition: left 0.85s ease;
 }
 .tuning .scale i {
   animation: scan 1s ease-in-out;
 }
+@media (max-width: 520px) {
+  .receiver {
+    padding: 14px;
+  }
+  .receiver strong {
+    min-width: 95px;
+    font-size: 21px;
+    padding: 9px 10px;
+  }
+  .scale button {
+    font-size: 12px;
+  }
+}
+.forecastCategories {
+  display: grid;
+  gap: 8px;
+}
+.forecastCategories .option {
+  justify-content: space-between;
+  min-height: 44px;
+  border-radius: 16px;
+  border-color: var(--stroke);
+  background: var(--soft);
+  font-weight: 400;
+}
+.forecastCategories .option:hover:enabled {
+  background: #e4e6eb;
+}
+.forecastCategories .option svg {
+  color: var(--text-secondary);
+}
 .reading {
-  padding: 18px 16px;
-  border: 1.5px solid var(--red);
+  display: grid;
+  gap: 12px;
+  padding: 20px 18px;
+  border: 2px solid var(--red);
   border-radius: 18px;
-  animation: pop 0.38s both;
+  background: #fff;
 }
-.reading small {
-  color: var(--red);
+.content .reading h3 {
+  font: 500 clamp(20px, 2.4vw, 28px)/1.12 Wide, Text, sans-serif;
+  text-transform: uppercase;
 }
-.reading b {
-  font-size: 19px;
+.reading p {
+  font: 400 20px/1.45 Text, Arial, sans-serif;
 }
 .duo {
   margin-top: 9px;
@@ -2312,17 +2354,6 @@ dialog .toast {
     width: 26px;
     height: 30px;
   }
-  .receiver {
-    padding: 14px;
-  }
-  .receiver strong {
-    min-width: 95px;
-    font-size: 21px;
-    padding: 9px 10px;
-  }
-  .scale button {
-    font-size: 18px;
-  }
   .volume input {
     display: none;
   }
@@ -2535,20 +2566,6 @@ dialog {
   top: 2px;
   border-radius: 20px;
   box-shadow: 0 0 0 2px white;
-}
-.receiver:not(.tuning) .wave {
-  background: repeating-linear-gradient(90deg, white 0 3px, transparent 3px 8px);
-  border-radius: 8px;
-  opacity: 0.24;
-}
-.receiver:not(.tuning) .wave i {
-  display: none;
-}
-.receiver .wave {
-  min-width: 0;
-}
-.receiver.tuning .wave i {
-  width: 3%;
 }
 .expandedVid {
   animation: enter 0.35s ease both;
