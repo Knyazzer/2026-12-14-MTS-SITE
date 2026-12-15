@@ -1494,63 +1494,19 @@ function Help() {
   const [attempt, retry] = state(0);
   const url = process.env.RADIO_SUPPORT_MODULE;
   effect(() => {
-    if (!accountLogin || !url) return;
+    if (!url) return;
     let active = true;
     import(url).then(({ createSupport }) => {
       const View = createSupport({ h: createElement, state, ref, effect, Line, Btn, ErrorText });
       if (active) ready(() => View);
     }).catch(() => { if (active) ready(false); });
     return () => { active = false; };
-  }, [attempt]);
-  if (!accountLogin) return <DemoHelp />;
+  }, [url, attempt]);
   if (!url || Support === false) return <div className="stack">
-    <ErrorText text="Не удалось загрузить форму поддержки." />
+    <ErrorText text="Поддержка сейчас недоступна." />
     {url && <Btn onClick={() => { ready(null); retry(attempt + 1); }}>Попробовать ещё раз</Btn>}
   </div>;
   return Support ? <Support key={s.user?.verified ? s.user.email : "guest"} /> : <p role="status">Загружаем поддержку…</p>;
-}
-function DemoHelp() {
-  const [sent, send] = state(false),
-    { leave } = useDemo();
-  return sent ? (
-    <Success
-      title="Обращение принято"
-      text="Пример заявки № 1042. В демонстрации письмо не отправляется."
-      back={leave}
-      icon={<CheckCircle2 />}
-    />
-  ) : (
-    <form
-      className="stack"
-      onSubmit={(e) => {
-        e.preventDefault();
-        send(true);
-      }}
-    >
-      <Line title="Рабочая почта">
-        <input type="email" required defaultValue="anna@example.org" />
-      </Line>
-      <Line title="Тема">
-        <select>
-          <option>Не приходит код</option>
-          <option>Не работает эфир</option>
-          <option>Ошибка задания</option>
-          <option>Проблема с профилем</option>
-          <option>Другое</option>
-        </select>
-      </Line>
-      <Line title="Что случилось?">
-        <textarea
-          required
-          maxLength={1000}
-          onChange={(e) => (e.target.dataset.dirty = String(!!e.target.value))}
-          placeholder="Опиши проблему"
-        />
-      </Line>
-      <p className="muted">Демонстрационное обращение</p>
-      <Btn type="submit">Отправить</Btn>
-    </form>
-  );
 }
 function Success({ title, text, back, icon, children }) {
   const { home } = useDemo();
