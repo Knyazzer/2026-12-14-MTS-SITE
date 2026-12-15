@@ -76,7 +76,7 @@ async function build() {
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">
 <meta name="theme-color" content="#c5bdf4"><meta name="radio-local" content="public-preview">
 ${file === "email.html" ? '<meta name="radio-accounts" content="email">' : ""}
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' https: data: blob:; connect-src 'self' data: blob:; frame-src https:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' https: data: blob:; connect-src 'self' data: blob:; frame-src https:; form-action 'none'; base-uri 'none';">
 <title>Новогодняя распаковка — Радио МТС</title>
 <link rel="icon" href="${urls["img/kv/mts-logo.webp"]}"><link rel="stylesheet" href="${style}">
 <script defer src="${script}"></script></head><body>

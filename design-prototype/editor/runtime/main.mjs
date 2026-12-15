@@ -1,0 +1,61 @@
+import { once } from "node:events";
+import { editorServer } from "../server.mjs";
+import { postgresStore } from "./postgres.mjs";
+import { startRelay } from "./relay.mjs";
+import { startGateway } from "./gateway.mjs";
+import { createMailSender, startWorker, maintain } from "./mail.mjs";
+import { connect, diagnostics } from "./services.mjs";
+
+async function serve(server, port) {
+  server.listen(port, "0.0.0.0");
+  await once(server, "listening");
+}
+
+async function start() {
+  const env = process.env;
+  const role = env.MTS_ROLE;
+  if (!["api", "gateway", "relay", "worker"].includes(role)) throw Error("Проверьте MTS_ROLE");
+  const origin = env.MTS_PUBLIC_ORIGIN;
+  if (!origin || new URL(origin).protocol !== "https:" || new URL(origin).origin !== origin) throw Error("Нужен HTTPS origin");
+  const accounts = env.MTS_ACCOUNTS === "email";
+  const key = env.MTS_MAIL_KEY;
+  if (accounts && ["api", "worker"].includes(role) && !/^[0-9a-f]{64}$/i.test(key ?? "")) throw Error("Проверьте ключ очереди");
+  const deps = await connect(role, env.MTS_DATABASE_URL, env.MTS_REDIS_URL);
+  let service;
+  if (role === "api") {
+    const server = editorServer(null, {
+      store: postgresStore({ ...deps, key }), metrics: deps.metrics,
+      publicOrigin: origin, sendParticipantCode: accounts,
+    });
+    service = { server, close: () => new Promise(resolve => server.close(resolve)) };
+  } else if (role === "gateway") service = await startGateway({ ...deps, origin, accounts });
+  else if (role === "relay") service = await startRelay(deps);
+  else if (accounts) {
+    const send = createMailSender(env.MTS_PARTICIPANT_SMTP_URL, env.MTS_PARTICIPANT_MAIL_FROM);
+    service = await startWorker({ ...deps, key, send });
+  } else {
+    const job = setInterval(() => maintain(deps.pool, deps.metrics, Date.now())
+      .catch(() => deps.metrics.inc("maintenance_errors")), 30000);
+    service = { close: () => clearInterval(job) };
+  }
+  if (service.server) await serve(service.server, Number(env.PORT ?? 8080));
+  const internal = diagnostics(deps, role);
+  await serve(internal, 9091);
+  console.log("MTS ready", role);
+  let closing = false;
+  async function stop() {
+    if (closing) return;
+    closing = true;
+    internal.close();
+    await service.close();
+    await deps.close();
+  }
+  for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => {
+    stop().catch(() => { process.exitCode = 1; });
+  });
+}
+
+start().catch((e) => {
+  console.error("Runtime startup failed", process.env.MTS_ROLE, e.code ?? e.name);
+  process.exit(1);
+});

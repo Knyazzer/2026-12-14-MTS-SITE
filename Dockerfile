@@ -5,6 +5,9 @@ RUN npm ci
 COPY design-prototype ./
 RUN npm run build:public && node editor/build.cjs
 
+FROM build AS dependencies
+RUN npm prune --omit=dev --ignore-scripts --no-audit --no-fund
+
 FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 WORKDIR /app/design-prototype
 RUN install -d -o node -g node -m 0700 /data
@@ -17,8 +20,7 @@ COPY --from=build --chown=node:node /app/design-prototype/assets/img/p13/radio.w
 COPY --from=build --chown=node:node /app/design-prototype/media-config.mjs ./media-config.mjs
 COPY --from=build --chown=node:node /app/design-prototype/content.js ./content.js
 COPY --from=build --chown=node:node /app/design-prototype/story-text.mjs ./story-text.mjs
-COPY --from=build --chown=node:node /app/design-prototype/node_modules/nodemailer ./node_modules/nodemailer
-COPY --from=build --chown=node:node /app/design-prototype/node_modules/russia-cities-data ./node_modules/russia-cities-data
+COPY --from=dependencies --chown=node:node /app/design-prototype/node_modules ./node_modules
 ENV NODE_ENV=production PORT=8080 RADIO_LOCAL_DIR=/data
 USER node
 EXPOSE 8080

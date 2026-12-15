@@ -58,7 +58,7 @@ import {
 import { sound, stopSound, save, share, picture } from "./media";
 import { mix, source } from "./jingle";
 import {
-  accountLogin, allowedEmail, linked, logoutAccount, publicPreview, RequestForm, sendAccountCode,
+  accountLogin, allowedEmail, linked, logoutAccount, mailStatus, publicPreview, RequestForm, sendAccountCode,
   usePortal, verifyAccountCode, event as trackEvent,
 } from "./editor/participant";
 import { AudioMap, TraditionForm, MapEditor, regions as zones } from "./audioMap";
@@ -1659,6 +1659,7 @@ function Login() {
       : defaultCompanies,
     [data, edit] = state(draft),
     [code, enter] = state(loginStep ? "" : null),
+    [mail, setMail] = state(null),
     [err, error] = state(""),
     [busy, lock] = state(false),
     [wait, tick] = state(loginStep ? Math.max(0, Math.ceil((loginStep - Date.now()) / 1000)) : 0);
@@ -1673,10 +1674,25 @@ function Login() {
     return () => clearTimeout(t);
   }, [wait]);
   const company = data.company === companies.at(-1) ? data.other : data.company;
+  effect(() => {
+    if (code === null || !mail?.job || mail.status !== "queued") return;
+    let timer, stopped = false, tries = 0;
+    function schedule() {
+      timer = setTimeout(async () => {
+        const reply = await mailStatus(mail.job).catch(() => null);
+        if (stopped) return;
+        if (reply && reply.status !== "queued") setMail(reply);
+        else if (++tries < 9) schedule();
+        else setMail({ status: "unknown" });
+      }, Math.min(12000, 1500 * 2 ** tries) + Math.random() * 500);
+    }
+    schedule();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [mail, code === null]);
   async function requestCode() {
     lock(true);
     try {
-      if (accountLogin) await sendAccountCode({ first: data.first, last: data.last, email: data.email, company });
+      if (accountLogin) setMail(await sendAccountCode({ first: data.first, last: data.last, email: data.email, company }));
       else if (linked) await allowedEmail(data.email);
       error("");
       loginStep = Date.now() + 60000;
@@ -1801,7 +1817,10 @@ function Login() {
         </>
       ) : (
         <>
-          {accountLogin ? <p>Введи код, который пришел на&nbsp;рабочую почту.</p> :
+          {accountLogin ? <p role="status">{mail?.status === "queued" ? "Готовим письмо с кодом входа." :
+            ["failed", "expired"].includes(mail?.status) ? "Не удалось отправить письмо. Запроси код еще раз." :
+            mail?.status === "unknown" ? "Проверь рабочую почту. Если письма нет, запроси код еще раз." :
+            "Введи код из письма на рабочей почте."}</p> :
             <p>Письмо не&nbsp;отправляется. Для&nbsp;входа в&nbsp;демоверсию введи код&nbsp;123456.</p>}
           <Line title="Код входа">
             <input
