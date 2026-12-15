@@ -1112,7 +1112,7 @@ function DocumentUpload({ kind, published, mutate, busy }) {
   return (
     <form className="documentUpload" onSubmit={publish}>
       <label>
-        {kind === "consent" ? "Согласие на обработку персональных данных" : siteDocuments[kind]}
+        {kind === "consent" ? "Согласие на\u00a0обработку персональных данных" : siteDocuments[kind]}
         <input
           type="file"
           accept=".pdf,application/pdf"
