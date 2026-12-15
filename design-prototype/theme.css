@@ -1277,39 +1277,6 @@ dialog::-webkit-scrollbar {
     text-overflow: ellipsis;
     cursor: pointer;
   }
-  @supports (appearance: base-select) and selector(select::picker(select)) {
-    .line .songRegion,
-    .songRegion::picker(select) {
-      appearance: base-select;
-    }
-    .songRegion::picker-icon {
-      display: none;
-    }
-    .songRegion::picker(select) {
-      min-inline-size: anchor-size(width);
-      max-block-size: min(276px, 50dvh);
-      margin-block: 4px;
-      padding-block: 6px;
-      border: 0;
-      border-radius: 6px;
-      background: #fff;
-      color: var(--ink);
-      box-shadow: 0 4px 12px #0000001f, 0 12px 10px #00000024;
-    }
-    .songRegion option {
-      min-height: 44px;
-      gap: 8px;
-      padding: 10px 12px;
-      font: 400 17px/24px Text, Arial, sans-serif;
-    }
-    .songRegion option:is(:hover, :focus, :checked) {
-      background: var(--soft);
-    }
-    .songRegion option::checkmark {
-      margin-inline-start: auto;
-      order: 1;
-    }
-  }
 }
 .suggest {
   position: relative;
