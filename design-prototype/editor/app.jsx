@@ -32,6 +32,7 @@ import {
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 import { command, watch, rankStories } from "./stream";
+const sidebarSections = ["tracks", ...Object.keys(sections).filter((key) => key !== "tracks")];
 const localTime = (ts) =>
   new Date(ts).toLocaleString("ru-RU", {
     day: "2-digit",
@@ -322,11 +323,11 @@ function Panel() {
       <div className="shell">
         <aside className={drawer ? "open" : ""}>
           <nav aria-label="Разделы">
-            {Object.entries(sections).map(([key, title]) => {
+            {sidebarSections.map((key) => {
               const n = rows.filter((x) => x.kind === key && x.status === "pending").length;
               return (
                 <button key={key} aria-current={tab === key ? "page" : undefined} onClick={() => jump(key)}>
-                  {title}
+                  {sections[key]}
                   {n > 0 && <b>{n}</b>}
                 </button>
               );
