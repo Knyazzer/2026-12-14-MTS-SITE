@@ -58,7 +58,7 @@ export const effects = [
   ["Скрип снежных качелей или санок"],
   ["Волшебство", 5],
   ["Хруст бенгальского огня"],
-  ["Новогодний обратный отсчет"],
+  ["Новогодний обратный отсчёт"],
   ["Хоровое «С Новым годом!»"],
 ];
 const effectURL = (i) => ART[(effects[i][1] ? "snd/e" + effects[i][1] : "map-demo/fx" + (i + 1)) + ".mp3"];
@@ -139,7 +139,7 @@ function usePlayback({ stop, notify, mapData }) {
     } catch {
       if (token !== generation.current) return false;
       silence();
-      notify("Не удалось включить звук. Попробуй еще раз");
+      notify("Не удалось включить звук. Попробуй ещё раз");
     }
   }
   return {
@@ -304,7 +304,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
                 <div className="voted7" role="status">
                   <div>
                     <strong>
-                      Голос учтен · {place[0]}
+                      Голос учтён · {place[0]}
                       {area}
                     </strong>
                     <p>
@@ -338,7 +338,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
             <section className="mapCard">
               <div className="atlas">
                 {paths === null && <span role="status">Загружаем карту…</span>}
-                {paths === false && <Btn onClick={() => retry((n) => n + 1)}>Загрузить карту еще раз</Btn>}
+                {paths === false && <Btn onClick={() => retry((n) => n + 1)}>Загрузить карту ещё раз</Btn>}
                 {paths && <svg
                   viewBox="32 0 1210 739"
                   role="img"
@@ -517,7 +517,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
             </div>
             <button
               className="disc7"
-              aria-label={active ? "Остановить звук" : "Послушать еще раз"}
+              aria-label={active ? "Остановить звук" : "Послушать ещё раз"}
               onClick={() => sample(fx)}
             >
               {active ? <Square /> : <Play />}
@@ -569,7 +569,7 @@ export function TraditionForm({ demo, Btn, Owner, Line }) {
   async function submit(e) {
     e.preventDefault();
     if (text.trim().length < 5) return error("Опиши традицию чуть подробнее");
-    if (offline) return error("Нет связи. Текст сохранен в форме");
+    if (offline) return error("Нет связи. Текст сохранён в форме");
     if (linked) {
       try {
         await demo.portal.submit("traditions", { text, edit: mine?.id });

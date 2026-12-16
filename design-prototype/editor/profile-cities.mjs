@@ -5,5 +5,3 @@ export const profileCities = [
   ...russianCities.toSorted((a, b) => b.population - a.population),
   { name: "Минск", region: { fullname: "Республика Беларусь", district: "" } },
 ];
-
-export const cityLabel = (label) => label.replaceAll("ё", "е").replaceAll("Ё", "Е");

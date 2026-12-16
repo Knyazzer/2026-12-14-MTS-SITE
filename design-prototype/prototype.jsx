@@ -571,7 +571,7 @@ function HomePage() {
         </Btn>
         <span className="date">
           <i />
-          {live ? "В эфире" : after ? "Эфир завершен" : config.header}
+          {live ? "В эфире" : after ? "Эфир завершён" : config.header}
         </span>
         {(!publicPreview || s.user.verified) && <div className="account">
           <button onClick={() => go("profile")} aria-label="Мой профиль">
@@ -972,7 +972,7 @@ function Chat({ large = false }) {
     let text = input.trim();
     if ((!id && !text) || paused) return;
     if (linked) {
-      if (offline) return notify("Нет связи. Текст сохранен");
+      if (offline) return notify("Нет связи. Текст сохранён");
       type("");
       portal.submit("chat", { text }).catch((e) => {
         patch((old) => ({ chatDraft: old.chatDraft || text }));
@@ -1245,8 +1245,8 @@ function Modal({ id }) {
             </div>
           ) : after && [1, 3, 5, 6].includes(id) && !s.done.includes(id) ? (
             <div className="stack">
-              <h3>Прием завершен</h3>
-              <p>Эфир закончился. Сохраненные результаты доступны в профиле.</p>
+              <h3>Приём завершён</h3>
+              <p>Эфир закончился. Сохранённые результаты доступны в профиле.</p>
               <Btn onClick={home}>К календарю</Btn>
             </div>
           ) : (
@@ -1260,10 +1260,10 @@ function Modal({ id }) {
         </div>
       )}
       {confirm && (
-        <div className="confirm" role="alertdialog" aria-label="Несохраненные изменения">
+        <div className="confirm" role="alertdialog" aria-label="Несохранённые изменения">
           <div className="stack">
             <h3>Закрыть без сохранения?</h3>
-            <p>Введенный текст потеряется.</p>
+            <p>Введённый текст потеряется.</p>
             <Btn autoFocus onClick={() => ask(false)}>
               Продолжить
             </Btn>
@@ -1405,7 +1405,7 @@ function Info({ id }) {
     return (
       <div className="stack">
         {[
-          ["Войди по рабочей почте", "Код придет на почту, пароль не нужен"],
+          ["Войди по рабочей почте", "Код придёт на почту, пароль не нужен"],
           ["Открывай окошко каждый день", "7 дней до эфира, в каждом новое задание на пару минут"],
           [
             "Слушай эфир и пиши в чат",
@@ -1519,7 +1519,7 @@ function Info({ id }) {
           : "Поля форм и фотографии обрабатываются в памяти этой страницы и очищаются при перезагрузке."}
       </p>
       <div className="box">
-        Здесь откроется утвержденный документ МТС. В макете юридическое согласие не оформляется.
+        Здесь откроется утверждённый документ МТС. В макете юридическое согласие не оформляется.
       </div>
       <Btn onClick={leave}>Вернуться</Btn>
     </div>
@@ -1696,7 +1696,7 @@ function RegistrationFields({ data, update, demo = false }) {
         <input type="email" maxLength={160} value={data.email} placeholder={demo ? undefined : "name@mts.ru"}
           autoComplete="email" onChange={(e) => update({ email: e.target.value })} />
         <small>{demo ? "В макете письмо не отправляется. Используй тестовый профиль."
-          : "На этот адрес придет письмо со ссылкой для подтверждения."}</small>
+          : "На этот адрес придёт письмо со ссылкой для подтверждения."}</small>
       </Line>
       <Suggest label="Компания" placeholder="Начни вводить или выбери" initial={data.company}
         items={companies.map((x) => [x])} optionLimit={demo ? undefined : companies.length}
@@ -1763,14 +1763,14 @@ function DemoLogin() {
       finally { lock(false); }
       return;
     }
-    if (code !== "123456") return error("Код не подошел — введи 123456");
+    if (code !== "123456") return error("Код не подошёл — введи 123456");
     identify({ ...data, company });
     loginStep = null;
     if (loginRound) visit(loginRound);
     else home();
     loginRound = null;
     toTop();
-    setTimeout(() => notify("Готово, ты вошел в демоверсию"), 140);
+    setTimeout(() => notify("Готово, ты вошёл в демоверсию"), 140);
   }
   return (
     <form className="stack loginForm" onSubmit={submit} autoComplete="off">
@@ -1812,7 +1812,7 @@ function PasswordChange() {
   return <PasswordChangeForm Btn={Btn} ErrorText={ErrorText} onSuccess={() => {
     portal.refresh().catch(() => {});
     leave();
-    setTimeout(() => notify("Пароль изменен"), 140);
+    setTimeout(() => notify("Пароль изменён"), 140);
   }} />;
 }
 
@@ -1837,7 +1837,7 @@ function Profile() {
         </div>
         <div>
           <dt>Регион</dt>
-          <dd>{region || "Не определен"}</dd>
+          <dd>{region || "Не определён"}</dd>
         </div>
       </dl>
       {s.cards.length > 0 && (
@@ -1903,7 +1903,7 @@ function Quiz() {
       try {
         save(await picture(1, { i }), `${result.name}.png`);
       } catch {
-        notify("Не удалось сохранить открытку. Попробуй еще раз.");
+        notify("Не удалось сохранить открытку. Попробуй ещё раз.");
       }
     }
     return (
@@ -1939,7 +1939,7 @@ function Quiz() {
                 show(0);
               }}
             >
-              Пройти еще раз
+              Пройти ещё раз
             </Btn>
           )}
         </div>
@@ -1974,7 +1974,7 @@ function Quiz() {
         </div>
       </div>
       {completeQuiz ? (
-        <Loader text="Узнаем твоего персонажа…" />
+        <Loader text="Узнаём твоего персонажа…" />
       ) : (
         <div key={step} className="stack swap">
           <h3>{questions[step][0]}</h3>
@@ -2050,11 +2050,11 @@ function Songs() {
     return (
       <Success
         title="Твой трек в игре!"
-        text="Спасибо, что создаешь музыкальное настроение праздника. Подключайся 23 декабря — возможно, прозвучит именно твоя песня."
+        text="Спасибо, что создаёшь музыкальное настроение праздника. Подключайся 23 декабря — возможно, прозвучит именно твоя песня."
       >
         {counter}
         <Btn soft onClick={() => show(false)}>
-          {canSuggest ? "Предложить еще" : "Твои песни"}
+          {canSuggest ? "Предложить ещё" : "Твои песни"}
         </Btn>
       </Success>
     );
@@ -2067,12 +2067,12 @@ function Songs() {
         </div>
         <div>
           <dt>Твой регион</dt>
-          <dd>{region || "Не определен"}</dd>
+          <dd>{region || "Не определён"}</dd>
         </div>
       </dl>
       {counter}
       {after ? (
-        <div className="box">Прием завершен</div>
+        <div className="box">Приём завершён</div>
       ) : canSuggest && (region ? (
         <form className="stack" onSubmit={submit}>
           <p className="muted">Напиши название песни, которую хочешь услышать в&nbsp;новогоднем эфире</p>
@@ -2156,7 +2156,7 @@ function Forecast() {
       save(await picture(3, { i: index, text: prediction }), "Прогноз.png");
       trackEvent("forecastSave");
     } catch {
-      notify("Не удалось сохранить карточку. Попробуй еще раз.");
+      notify("Не удалось сохранить карточку. Попробуй ещё раз.");
     }
   }
   return (
@@ -2379,7 +2379,7 @@ function Stories() {
           )}
         </form>
       ) : after ? (
-        <p>Сбор историй завершен</p>
+        <p>Сбор историй завершён</p>
       ) : canSubmit && (
         <p>Ты уже отправил три истории.</p>
       )}
@@ -2518,7 +2518,7 @@ function Jingle() {
       if (report) trackEvent("jingle", picks);
       complete(5, { mix: picks });
     } catch {
-      if (mounted.current) notify("Не удалось собрать джингл. Попробуй еще раз");
+      if (mounted.current) notify("Не удалось собрать джингл. Попробуй ещё раз");
     } finally {
       if (mounted.current) lock(false);
     }
@@ -2526,7 +2526,7 @@ function Jingle() {
   return (
     <div className="stack">
       <p className="muted">
-        Миксуй музыку, звуки и&nbsp;фразы, пока не&nbsp;найдешь идеальное сочетание
+        Миксуй музыку, звуки и&nbsp;фразы, пока не&nbsp;найдёшь идеальное сочетание
       </p>
       {jingle.map((group, k) => (
         <div key={k}>
@@ -2722,7 +2722,7 @@ function Cards() {
             agree(false);
           }}
         >
-          {s.cards.length < 5 ? "Сделать еще" : "Мои открытки"}
+          {s.cards.length < 5 ? "Сделать ещё" : "Мои открытки"}
         </Btn>
       </div>
     );
@@ -2822,7 +2822,7 @@ function Cards() {
           <small>
             {linked
               ? "Демо без ИИ. Готовая открытка сохранится в локальном кабинете. Используй демофото."
-              : "Демо без ИИ. Снимок остается на устройстве до перезагрузки."}
+              : "Демо без ИИ. Снимок остаётся на устройстве до перезагрузки."}
           </small>
           <ErrorText text={err} />
           <Btn disabled={!photo || !yes} onClick={() => make()}>
@@ -2850,7 +2850,7 @@ function Round({ id }) {
     all = s.guesses[id] || [];
   async function answer(e) {
     e.preventDefault();
-    if (offline) return error("Нет связи. Ответ не принят. Текст сохранен в форме.");
+    if (offline) return error("Нет связи. Ответ не принят. Текст сохранён в форме.");
     if (!word.trim()) return error("Напиши ответ");
     if (all.some((w) => norm(w.text) === norm(word))) return error("Такой ответ уже принят");
     if (linked) {
@@ -2862,14 +2862,14 @@ function Round({ id }) {
     } else
       complete(id, { guesses: { ...s.guesses, [id]: [{ text: word.trim(), time: stamp() }, ...all] } });
     type("");
-    notify("Ответ отправлен");
+    notify("Ответ отправлён");
   }
   return (
     <div className="stack">
       {closed(id) || all.length >= 3 ? (
-        <p>{closed(id) ? "Прием ответов завершен" : "Три ответа приняты"}</p>
+        <p>{closed(id) ? "Приём ответов завершён" : "Три ответа приняты"}</p>
       ) : publicPreview && !accountLogin ? (
-        <p>Прием ответов пока закрыт</p>
+        <p>Приём ответов пока закрыт</p>
       ) : accountLogin && !s.user.verified ? (
         <Btn onClick={() => { loginRound = id; go("login"); }}>Войти и ответить</Btn>
       ) : (

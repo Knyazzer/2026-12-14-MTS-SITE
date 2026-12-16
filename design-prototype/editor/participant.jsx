@@ -148,7 +148,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
         if (disposed || warned || !first.current) return;
         warned = true;
         setMemberReady(true);
-        notify(publicPreview ? "Не удалось обновить данные. Попробуем еще раз" : "Нет связи с кабинетом редактора");
+        notify(publicPreview ? "Не удалось обновить данные. Попробуем ещё раз" : "Нет связи с кабинетом редактора");
       });
     return () => {
       disposed = true;
@@ -256,7 +256,7 @@ export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
           <input required name="to" maxLength={140} />
         </Line>
       )}
-      <Line title={air ? "О чем хочешь рассказать?" : "Текст привета"}>
+      <Line title={air ? "О чём хочешь рассказать?" : "Текст привета"}>
         <textarea name="text" maxLength={500} required={air} />
       </Line>
       {!air && (

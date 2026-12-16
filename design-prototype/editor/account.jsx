@@ -79,11 +79,11 @@ function PasswordInput({ title = "Пароль", value, change, existing = false
 const waitText = {
   queued: "Готовим письмо со ссылкой.",
   sent: "Письмо отправлено. Открой рабочую почту и нажми «Подтвердить почту». Если письма нет, проверь папку «Спам».",
-  failed: "Не удалось отправить письмо. Попробуй еще раз.",
+  failed: "Не удалось отправить письмо. Попробуй ещё раз.",
   unknown: "Пока не удалось подтвердить отправку. Проверь рабочую почту. Если письма нет, запроси новое письмо.",
-  expired: "Срок отправки истек. Запроси новое письмо.",
+  expired: "Срок отправки истёк. Запроси новое письмо.",
   cancelled: "Это письмо больше не актуально. Используй ссылку из последнего письма или запроси новое.",
-  accepted: "Если регистрация еще не завершена, мы отправим письмо со ссылкой.",
+  accepted: "Если регистрация ещё не завершена, мы отправим письмо со ссылкой.",
 };
 const neutral = "Если для этого адреса доступно восстановление, мы отправим письмо со ссылками для входа и смены пароля.";
 
@@ -96,7 +96,7 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [deadline, setDeadline] = useState(() => pending?.until || 0);
   const [busy, setBusy] = useState(Boolean(link?.token));
-  const [error, setError] = useState(link && !link.token ? "Ссылка неполная. Открой ее еще раз из письма." : "");
+  const [error, setError] = useState(link && !link.token ? "Ссылка неполная. Открой её ещё раз из письма." : "");
   const [action, setAction] = useState(null);
   const [registrationConflict, setRegistrationConflict] = useState(false);
   const [inspection, recheck] = useState(0);
@@ -235,7 +235,7 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
 
   const backToLogin = () => link ? dismissLink() : navigate("login");
   const title = { login: "Вход", register: "Регистрация", recover: "Восстановление доступа",
-    resend: "Новое письмо", waiting: "Проверь рабочую почту", updated: "Пароль изменен",
+    resend: "Новое письмо", waiting: "Проверь рабочую почту", updated: "Пароль изменён",
     link: action?.purpose === "register" ? "Заверши регистрацию"
       : action?.purpose === "reset" ? "Новый пароль" : action?.purpose === "quick" ? "Быстрый вход" : "Подтверждение по почте",
   }[view];
@@ -279,11 +279,11 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
             const operation = pending.kind === "recover" ? "recover" : "resend";
             if (email) request(operation, { email });
             else navigate(operation, false);
-          }}>{seconds > 0 ? `Повтор через ${seconds} с` : "Отправить письмо еще раз"}</Btn>
+          }}>{seconds > 0 ? `Повтор через ${seconds} с` : "Отправить письмо ещё раз"}</Btn>
           <Btn soft disabled={busy} onClick={() => navigate(pending.kind === "recover" ? "recover" : "register")}>Другая почта</Btn>
         </div>
       </>}
-      {view === "updated" && <><p role="status">Пароль изменен. Прежние сеансы завершены. Войди с новым паролем.</p>
+      {view === "updated" && <><p role="status">Пароль изменён. Прежние сеансы завершены. Войди с новым паролем.</p>
         <Btn onClick={backToLogin}>Войти</Btn></>}
       <ErrorText id="account-error" text={error} />
       {["login", "recover", "resend", "register"].includes(view) && <Btn type="submit"

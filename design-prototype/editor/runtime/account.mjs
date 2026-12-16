@@ -1,6 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { accountPasswordPattern, accountTokenPattern } from "../account-contract.mjs";
-import { cityLabel } from "../profile-cities.mjs";
 import { allowed } from "./auth.mjs";
 import { check, deriveAsync, digest, string, token } from "./common.mjs";
 
@@ -120,7 +119,7 @@ export async function accountAction(db, context, identity) {
   }
 
   if (["/local/account-register", "/local/account-resend", "/local/account-recover"].includes(path)) {
-    check(hasVisitor, "Обнови страницу и попробуй еще раз", 403);
+    check(hasVisitor, "Обнови страницу и попробуй ещё раз", 403);
     const email = emailInput(b.email);
     if (db.pg) check(key, "Нужен идентификатор команды");
     const replay = await db.previous?.(visitorHash, path, key, b);
@@ -153,7 +152,7 @@ export async function accountAction(db, context, identity) {
       return mailAccepted();
     }
 
-    check(mayUse(email), "Этот адрес не входит в список разрешенных. Проверь рабочую почту.", 403);
+    check(mayUse(email), "Этот адрес не входит в список разрешённых. Проверь рабочую почту.", 403);
     if (account) accountError(409, "EMAIL_ALREADY_REGISTERED", "Эта почта уже зарегистрирована. Войди или восстанови доступ.");
     await throttle(email);
     let data;
@@ -167,7 +166,7 @@ export async function accountAction(db, context, identity) {
       await lock("registration-terms", true);
       data = JSON.stringify({
         profile: { email, first: string(b.first, 40, 1), last: string(b.last, 40, 1),
-          company: string(b.company, 120, 1), city: b.city, cityName: cityLabel(city.name), verified: true },
+          company: string(b.company, 120, 1), city: b.city, cityName: city.name, verified: true },
         consent: await consentVersion(), at: Date.now(),
       });
     }
@@ -179,12 +178,12 @@ export async function accountAction(db, context, identity) {
       return job ? mailAccepted(job) : send({ status: "sent", retryAfterSeconds: resendSeconds }, undefined, 202);
     } catch (error) {
       if (db.pg) throw error;
-      accountError(503, "MAIL_UNAVAILABLE", "Не удалось отправить письмо. Попробуй еще раз.");
+      accountError(503, "MAIL_UNAVAILABLE", "Не удалось отправить письмо. Попробуй ещё раз.");
     }
   }
 
   if (path === "/local/account-login") {
-    check(hasVisitor, "Обнови страницу и попробуй еще раз", 403);
+    check(hasVisitor, "Обнови страницу и попробуй ещё раз", 403);
     const email = emailInput(b.email);
     const password = passwordInput(b.password);
     await rate("password-email/" + digest(email), 12, 900000);

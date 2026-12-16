@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chatBlockKey, chatModerator, regions, keyFor, onAir, phaseAt } from "../shared.mjs";
 import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "../answer-draw.mjs";
-import { cityLabel, profileCities } from "../profile-cities.mjs";
+import { profileCities } from "../profile-cities.mjs";
 import { binding } from "./auth.mjs";
 import { check, string, credential, configOf, derive, token, digest, unpack } from "./common.mjs";
 
@@ -165,17 +165,17 @@ export async function editor(db, context) {
   }
   if (post && path === "/admin/api/answer-draw") {
     check(answerRounds.includes(b.round));
-    check(config.preview || phaseAt(config) > b.round, "Дождитесь окончания приема ответов", 409);
+    check(config.preview || phaseAt(config) > b.round, "Дождитесь окончания приёма ответов", 409);
     await db.lock("round/" + b.round);
     const item = await get("SELECT correct,draw FROM answer_rounds WHERE round=?", b.round);
     check(item?.correct, "Сначала сохраните правильный ответ");
-    check(!item.draw, "Розыгрыш по этому окошку уже проведен", 409);
+    check(!item.draw, "Розыгрыш по этому окошку уже проведён", 409);
     check(b.correct === item.correct, "Правильный ответ изменился. Обновите список", 409);
     const entries = (await all(`SELECT id,kind,status,data FROM entries
       WHERE kind='answers' AND ${db.roundExpr}=? AND author NOT IN (SELECT author FROM blocks)
       ORDER BY id`, b.round)).map(unpack);
     const candidates = eligibleAnswers(entries, b.round, item.correct);
-    check(candidates.length, "Нет верных ответов от подтвержденных участников");
+    check(candidates.length, "Нет верных ответов от подтверждённых участников");
     const hash = digest(answerSnapshot(b.round, item.correct, candidates));
     check(b.hash === hash, "Список участников изменился. Обновите список", 409);
     const draw = { round: b.round, correct: item.correct, candidates, hash, at: Date.now(),
@@ -186,7 +186,7 @@ export async function editor(db, context) {
   }
   if (!post && /^\/admin\/api\/answer-draw\/(8|9|10|11)$/.test(path)) {
     const row = await get("SELECT draw FROM answer_rounds WHERE round=?", Number(path.split("/").at(-1)));
-    check(row?.draw, "Розыгрыш еще не проведен", 404);
+    check(row?.draw, "Розыгрыш ещё не проведён", 404);
     return send(JSON.parse(row.draw));
   }
   if (!post && /^\/admin\/media\/\d+$/.test(path)) {
@@ -205,8 +205,8 @@ export async function editor(db, context) {
     const foreignCities = config.foreignCities ?? [];
     let next;
     if (path === "/admin/api/foreign-city") {
-      const name = cityLabel(string(b.name, 80, 1).replace(/\s+/gu, " "));
-      const country = cityLabel(string(b.country, 80, 1).replace(/\s+/gu, " "));
+      const name = string(b.name, 80, 1).replace(/\s+/gu, " ");
+      const country = string(b.country, 80, 1).replace(/\s+/gu, " ");
       check([name, country].every((label) => /\p{L}/u.test(label) && !/\p{C}/u.test(label)),
         "Проверьте название города и страны");
       const matches = (city, place) => keyFor(city) === keyFor(name) && keyFor(place) === keyFor(country);

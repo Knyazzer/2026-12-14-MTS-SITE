@@ -106,7 +106,7 @@ export function AnswerPanel({ round, rows, data, mutate, busy, toast }) {
       link.download = filename;
       link.click();
     } catch {
-      if (!active.signal.aborted) toast("Результат сохранен. Запись MP4 можно повторить.");
+      if (!active.signal.aborted) toast("Результат сохранён. Запись MP4 можно повторить.");
     } finally {
       controller.current = null;
       if (!active.signal.aborted) setRecording(false);
@@ -118,7 +118,7 @@ export function AnswerPanel({ round, rows, data, mutate, busy, toast }) {
       const snapshot = new TextEncoder().encode(answerSnapshot(round, correct, candidates));
       const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", snapshot))]
         .map((byte) => byte.toString(16).padStart(2, "0")).join("");
-      const result = await mutate("answer-draw", { round, correct, hash }, "Результат розыгрыша сохранен");
+      const result = await mutate("answer-draw", { round, correct, hash }, "Результат розыгрыша сохранён");
       if (result?.winner) await saveVideo(result);
     } catch {
       toast("Не удалось запустить розыгрыш. Обновите кабинет.");
@@ -130,7 +130,7 @@ export function AnswerPanel({ round, rows, data, mutate, busy, toast }) {
       <h2>Окошко №{round} · правильный ответ и розыгрыш</h2>
       <form className="line" onSubmit={async (event) => {
         event.preventDefault();
-        if (await mutate("answer-key", { round, correct: draft ?? correct }, "Правильный ответ сохранен")) edit(null);
+        if (await mutate("answer-key", { round, correct: draft ?? correct }, "Правильный ответ сохранён")) edit(null);
       }}>
         <label>
           Правильный ответ
@@ -155,8 +155,8 @@ export function AnswerPanel({ round, rows, data, mutate, busy, toast }) {
         </div>
       ) : (
         <div className="stack">
-          <span>Участников с верным ответом и подтвержденной почтой: {candidates.length}</span>
-          {!drawOpen && <small>Розыгрыш откроется после завершения приема ответов.</small>}
+          <span>Участников с верным ответом и подтверждённой почтой: {candidates.length}</span>
+          {!drawOpen && <small>Розыгрыш откроется после завершения приёма ответов.</small>}
           <button type="button" className="primary" disabled={busy || recording || !drawOpen || !type || !candidates.length || (draft !== null && draft !== correct)} onClick={runDraw}>
             Провести розыгрыш
           </button>

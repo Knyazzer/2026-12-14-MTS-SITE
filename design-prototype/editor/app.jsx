@@ -34,7 +34,7 @@ import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 import { command, watch, rankStories } from "./stream";
 const sidebarSections = ["tracks", "stories", "chat", "stats", "settings"];
-const chatStates = { all: "Все", approved: "В чате", rejected: "Удаленные", pending: "Ожидают публикации" };
+const chatStates = { all: "Все", approved: "В чате", rejected: "Удалённые", pending: "Ожидают публикации" };
 const localTime = (ts) =>
   new Date(ts).toLocaleString("ru-RU", {
     day: "2-digit",
@@ -420,7 +420,7 @@ function Composer({ mutate, busy, enabled }) {
         />
       </label>
       <button className="primary" disabled={!enabled || busy || !text.trim()}>
-        {enabled ? "Написать в чат" : "Чат отключен"}
+        {enabled ? "Написать в чат" : "Чат отключён"}
       </button>
     </form>
   );
@@ -719,7 +719,7 @@ function Leaders({ rows, region, chooseRegion, drill, country = false }) {
       <p className="hint">
         {rows.some((x) => x.sample) && <b>Включены примеры. </b>}Регион определяется по городу из профиля.
         Запросы объединяются по названию трека. На каждый трек учитывается один запрос от участника.
-        Отклоненные заявки исключены. {drill ? "Нажмите на трек, чтобы увидеть заявки." : ""}
+        Отклонённые заявки исключены. {drill ? "Нажмите на трек, чтобы увидеть заявки." : ""}
       </p>
       <div className={"chartsGrid " + (region ? "single" : "")}>
         {charts.map(([r, items]) => (
@@ -757,7 +757,7 @@ function StoryLeaders({ show, rows, ...props }) {
   return (
     <div className="stack">
       <p className="hint">
-        В топ входят опубликованные истории с лайками. При равном счете выше история, отправленная позже.
+        В топ входят опубликованные истории с лайками. При равном счёте выше история, отправленная позже.
       </p>
       {topics.map((topic) => {
         const leaders = rows.filter((x) => x.category === topic && x.storyRank)
@@ -1228,7 +1228,7 @@ function Settings({ data, mutate, busy, toast }) {
               : phase < 0
                 ? "До старта"
                 : phase === 13
-                  ? "Эфир завершен"
+                  ? "Эфир завершён"
                   : "Сейчас открыто окошко №" + phase}
           </small>
         </section>
@@ -1262,13 +1262,13 @@ function Settings({ data, mutate, busy, toast }) {
             "url",
             "Прямая ссылка на MP4 или встраивание. Пустое поле оставляет демонстрационный ролик.",
           )}
-          {checkbox("chat", "Чат включен")}
+          {checkbox("chat", "Чат включён")}
         </section>
         <section className="paper stack">
           <h2>Вход участников</h2>
           {input(
             "domains",
-            "Разрешенные домены почты",
+            "Разрешённые домены почты",
             "area",
             "По одному в строке. Проверяется полное совпадение домена.",
           )}
@@ -1305,7 +1305,7 @@ function Settings({ data, mutate, busy, toast }) {
               await mutate(
                 "password",
                 Object.fromEntries(new FormData(form)),
-                "Пароль изменен. Остальные сеансы завершены",
+                "Пароль изменён. Остальные сеансы завершены",
               )
             )
               form.reset();
