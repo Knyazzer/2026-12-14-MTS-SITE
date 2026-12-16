@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream, readFileSync } from "node:fs";
 import { pipeline } from "node:stream";
+import { accountLinkPath } from "./account-contract.mjs";
 
 const output = new URL("../dist/", import.meta.url);
 
@@ -33,7 +34,8 @@ export function publicDelivery(emailLogin) {
   const revision = createHash("sha256").update(cache.get(shell)).digest("hex");
 
   return (req, res, path) => {
-    const home = path === "/";
+    const linkPage = emailLogin && path === accountLinkPath;
+    const home = path === "/" || linkPage;
     const key = home ? shell : path.slice(1);
     // Serve only the manifest's hashed resources. Never map arbitrary request paths onto disk.
     if (!home && (!path.startsWith("/assets/") || !Object.hasOwn(files, key))) {
@@ -48,7 +50,7 @@ export function publicDelivery(emailLogin) {
     res.setHeader("ETag", etag);
     if (gzip) res.setHeader("Vary", "Accept-Encoding");
     if (compressed) res.setHeader("Content-Encoding", "gzip");
-    res.setHeader("Cache-Control", home
+    res.setHeader("Cache-Control", linkPage ? "no-store" : home
       ? "public, max-age=0, s-maxage=60, must-revalidate"
       : "public, max-age=31536000, immutable");
     const tags = req.headers["if-none-match"]?.split(",").map((v) => v.trim().replace(/^W\//, ""));

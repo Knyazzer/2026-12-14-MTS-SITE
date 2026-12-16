@@ -54,13 +54,15 @@ export async function editor(db, context) {
     check(/\.pdf$/i.test(name), "Выберите PDF-файл");
     check(b.file.subarray(0, 5).toString() === "%PDF-" &&
       b.file.subarray(-1024).includes("%%EOF"), "Выберите действительный PDF-файл");
+    const revision = digest(b.file);
     if (db.pg) {
       check(key, "Нужен идентификатор команды");
-      const replay = await db.previous(sid, path, key, { name, hash: digest(b.file) });
+      const replay = await db.previous(sid, path, key, { name, hash: revision });
       if (replay) return replay;
     }
-    await run(`INSERT INTO site_documents(kind,name,file) VALUES(?,?,?)
-      ON CONFLICT(kind) DO UPDATE SET name=excluded.name,file=excluded.file`, kind, name, b.file);
+    await db.lock("registration-terms");
+    await run(`INSERT INTO site_documents(kind,name,file,revision) VALUES(?,?,?,?)
+      ON CONFLICT(kind) DO UPDATE SET name=excluded.name,file=excluded.file,revision=excluded.revision`, kind, name, b.file, revision);
     await audit("document-" + kind);
     return send({ ok: true });
   }

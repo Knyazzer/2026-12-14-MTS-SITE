@@ -1,5 +1,5 @@
 import { check, digest } from "./common.mjs";
-import { enqueueMail, mailStatus } from "./mail.mjs";
+import { assertMailCapacity, enqueueMail, mailStatus } from "./mail.mjs";
 
 function queries(client) {
   // Common parameter syntax for the two stores. Only static statements use this adapter.
@@ -22,10 +22,11 @@ function queries(client) {
     sampleExpr: (column) => "COALESCE((" + column + "::jsonb->>'sample')::boolean,false)=false",
     roundExpr: "(data::jsonb->>'round')::integer",
     forUpdate: " FOR UPDATE",
+    sessionEmail: "lower(profile::jsonb->>'email')",
   };
 }
 
-export function postgresStore({ pool, key, rate, forget, redis, metrics }) {
+export function postgresStore({ pool, key, rate, mailRate, forget, redis, metrics }) {
   return {
     ready: () => pool.query("SELECT cursor FROM runtime_state WHERE id=1"),
     async transaction(read, fn) {
@@ -38,7 +39,7 @@ export function postgresStore({ pool, key, rate, forget, redis, metrics }) {
         const ops = queries(client);
         let receipt;
         const result = await fn({
-          ...ops, pg: true, rate, forget,
+          ...ops, pg: true, rate, mailRate, forget,
           async statistics(load) {
             // Only aggregate counts can be shared. Sessions and participant snapshots always read PG.
             if (redis.status !== "ready") return load();
@@ -49,6 +50,11 @@ export function postgresStore({ pool, key, rate, forget, redis, metrics }) {
             return value;
           },
           enqueue: (job) => enqueueMail(client, job, key),
+          assertMailCapacity: () => assertMailCapacity(client),
+          discardMail: (email, purposes) => client.query(`UPDATE mail_jobs SET state='expired',reason='replaced',payload=NULL
+            WHERE state='queued' AND template IN ('register','recovery') AND code_hash IN (
+              SELECT hash FROM participant_auth_actions WHERE email=$1 AND purpose=ANY($2::text[])
+            )`, [email, purposes]),
           status: (visitor, id) => mailStatus(client, visitor, id),
           async previous(principal, path, id, body) {
             if (!id) return;

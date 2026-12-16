@@ -6,9 +6,56 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { publicDelivery } from "./editor/delivery.mjs";
+import { defaults } from "./editor/shared.mjs";
 
 const { critical } = JSON.parse(readFileSync(new URL("./dist/manifest.json", import.meta.url)));
 const allowed = new Set(["/", ...critical.map((file) => "/" + file)]);
+
+test("Ссылка из письма открывает форму нового пароля без ввода кода", async (t) => {
+  const { origin } = await fixture(t, true);
+  const browser = await chromium.launch({
+    ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" }),
+    args: ["--disable-background-networking"],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+  const token = "A".repeat(43);
+  const member = { email: "fixture@mts.ru", first: "Мария", last: "Орлова", city: 0, company: "МТС", verified: true };
+  let active = null;
+  const mutations = [];
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    switch (url.pathname) {
+      case "/local/state":
+        return route.fulfill({ json: { config: defaults, phase: 0, member: active, chat: [],
+          mine: [], stories: [], documents: [], stream: { cursor: 0, binding: "test" } } });
+      case "/local/account-link":
+        assert.deepEqual(route.request().postDataJSON(), { token });
+        return route.fulfill({ json: { purpose: "register", consentVersion: "v1", consentChanged: false } });
+      case "/local/account-complete":
+        mutations.push(route.request().postDataJSON());
+        active = member;
+        return route.fulfill({ json: { member } });
+      case "/local/event":
+        return route.fulfill({ json: { ok: true } });
+      default:
+        return url.pathname.startsWith("/local/") ? route.abort() : route.continue();
+    }
+  });
+  const response = await page.goto(origin + "/auth/link#token=" + token);
+  assert.equal(response.status(), 200);
+  assert.match(response.headers()["cache-control"], /no-store/);
+  const password = page.getByLabel("Новый пароль из 6 цифр");
+  await password.waitFor();
+  assert.equal(page.url(), origin + "/");
+  assert.deepEqual(mutations, []);
+  assert.equal(await page.getByLabel("Код входа").count(), 0);
+  await password.fill("012345");
+  await page.getByRole("button", { name: "Создать аккаунт", exact: true }).click();
+  await page.locator("dialog").waitFor({ state: "detached" });
+  assert.deepEqual(mutations, [{ token, password: "012345" }]);
+});
 
 for (const width of [390, 1440]) {
   test("Поддержка " + width + "px, гость, повтор и ответ без настоящей заявки", async (t) => {
@@ -159,6 +206,7 @@ for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 
       }
     }
     if (login) {
+      await page.getByRole("button", { name: "Зарегистрироваться", exact: true }).click();
       const field = page.locator('.loginForm input[type="email"]');
       await field.fill("test@example.invalid");
       assert.equal(await field.inputValue(), "test@example.invalid");
@@ -183,12 +231,13 @@ for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 
       assert.equal(alignment.checkboxTop, alignment.textTop);
       assert.ok(alignment.linkLeft > alignment.textLeft);
       const consent = terms.getByRole("checkbox");
-      const requestCode = page.getByRole("button", { name: "Получить код", exact: true });
-      assert.equal(await requestCode.isEnabled(), false);
+      const requestLink = page.getByRole("button", { name: "Подтвердить почту", exact: true });
+      assert.equal(await requestLink.isEnabled(), false);
       await consent.check();
-      assert.equal(await requestCode.isEnabled(), true);
+      assert.equal(await requestLink.isEnabled(), true);
       await consent.uncheck();
-      assert.equal(await requestCode.isEnabled(), false);
+      assert.equal(await requestLink.isEnabled(), false);
+      assert.equal(await page.getByRole("textbox", { name: "Код входа" }).count(), 0);
     } else {
       await page.getByRole("button", { name: "Слушать эфир" }).click();
       await page.waitForFunction(() => window.blocked.includes("media-src"));

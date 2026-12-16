@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
-import { participantCodeMail } from "../participant-code-mail.mjs";
+import { participantMail, participantMailBanner } from "../participant-code-mail.mjs";
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import nodemailer from "nodemailer";
+import parseAddresses from "nodemailer/lib/addressparser/index.js";
+import { createUniSenderTransport } from "./unisender.mjs";
 
 const limit = (name, fallback, max) => {
   const value = Number(process.env[name] ?? fallback);
@@ -18,12 +20,12 @@ function secret(key) {
 }
 
 // Bind encrypted contents to a single job, including its original recipient session and deadline.
-const aad = (job) => Buffer.from([job.id, job.visitor, job.code_hash, job.expires].join("/"));
-function encrypt(key, job, email, code) {
+const aad = (job) => Buffer.from([job.id, job.visitor, job.code_hash, job.expires, job.template].join("/"));
+function encrypt(key, job, email, message) {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", secret(key), iv);
   cipher.setAAD(aad(job));
-  return Buffer.concat([iv, cipher.update(JSON.stringify([email, code])), cipher.final(), cipher.getAuthTag()]);
+  return Buffer.concat([iv, cipher.update(JSON.stringify([email, message])), cipher.final(), cipher.getAuthTag()]);
 }
 function decrypt(key, job) {
   const data = job.payload;
@@ -33,30 +35,38 @@ function decrypt(key, job) {
   return JSON.parse(Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString());
 }
 
-// Called inside the same READ COMMITTED transaction as the participant_codes upsert.
-// Serialize capacity admission only. Workers never hold this lock while delivering.
-export async function enqueueMail(client, { visitor, codeHash, email, code, expires }, key) {
-  const created = Date.now();
-  if (Number(expires) <= created) throw httpError(409, "Запросите новый код");
-  const job = { id: randomUUID(), visitor, code_hash: codeHash, expires };
-  const payload = encrypt(key, job, email, code);
+// Serialize admission only. Workers never hold this lock while delivering.
+export async function assertMailCapacity(client) {
   await client.query("SELECT pg_advisory_xact_lock(hashtext('mts:mail:admission'))");
-  await client.query(`UPDATE mail_jobs SET state='expired', payload=NULL, reason='replaced'
-    WHERE visitor=$1 AND state='queued'`, [visitor]);
   const depth = await client.query("SELECT count(*) n FROM mail_jobs WHERE state IN ('queued','sending')");
   if (Number(depth.rows[0].n) >= queueLimit()) throw httpError(503, "Очередь писем заполнена. Попробуйте позже");
-  await client.query(`INSERT INTO mail_jobs (id, visitor, code_hash, payload, state, created, expires, due)
-    VALUES ($1,$2,$3,$4,'queued',$5,$6,$5)`, [job.id, visitor, codeHash, payload, created, expires]);
+}
+
+// Called in the same transaction that issues the links or commits the new password.
+export async function enqueueMail(client, { visitor, proof, email, message, expires }, key) {
+  const created = Date.now();
+  if (expires <= created) throw httpError(409, "Запросите новое письмо");
+  const job = { id: randomUUID(), visitor, code_hash: proof, expires, template: message.template };
+  const payload = encrypt(key, job, email, message);
+  await assertMailCapacity(client);
+  await client.query(`INSERT INTO mail_jobs (id,visitor,code_hash,payload,state,created,expires,due,template)
+    VALUES ($1,$2,$3,$4,'queued',$5,$6,$5,$7)`, [job.id, visitor, proof, payload, created, expires, job.template]);
   return job.id;
 }
 
 export async function mailStatus(client, visitor, id) {
-  const unknown = () => httpError(404, "Заявка на отправку кода не найдена");
+  const unknown = () => httpError(404, "Заявка на отправку письма не найдена");
   if (typeof id !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) throw unknown();
-  const { rows } = await client.query("SELECT state,expires FROM mail_jobs WHERE id=$1 AND visitor=$2", [id, visitor]);
+  const { rows } = await client.query(
+    "SELECT state,reason,expires FROM mail_jobs WHERE id=$1 AND visitor=$2 AND template='register'", [id, visitor],
+  );
   if (!rows[0]) throw unknown();
-  const { state, expires } = rows[0];
-  return { status: Number(expires) <= Date.now() ? "expired" : state === "sending" ? "queued" : state };
+  const { state, reason, expires } = rows[0];
+  if (reason === "replaced") return { status: "cancelled" };
+  if (state === "failed" && reason === "unconfirmed") return { status: "unknown" };
+  if (state === "sending" || state === "queued")
+    return { status: Number(expires) <= Date.now() ? "expired" : "queued", nextCheckAfterSeconds: 2 };
+  return { status: state };
 }
 
 export function createMailSender(smtpUrl, from, origin) {
@@ -65,39 +75,43 @@ export function createMailSender(smtpUrl, from, origin) {
   if (!["smtp:", "smtps:"].includes(url.protocol) || !from) throw Error("Проверьте настройки SMTP");
   // URL options must never enable SMTP debug logging, disable TLS or requeue outside the worker.
   url.search = "";
-  const transport = nodemailer.createTransport({
+  const backendId = process.env.MTS_PARTICIPANT_UNISENDER_BACKEND_ID;
+  const transport = backendId ? createUniSenderTransport(url, backendId, parseAddresses(from)) : nodemailer.createTransport({
     url: url.href, pool: true, maxConnections: concurrency(), maxRequeues: 0,
     requireTLS: true, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
     disableFileAccess: true, disableUrlAccess: true,
   });
   const domain = String(from).match(/@([a-z0-9.-]+)>?$/i)?.[1] || "radio.invalid";
-  const banner = readFileSync(new URL("../public/participant-code.jpg", import.meta.url));
-  const send = async (email, code, jobId, signal) => {
-    const letter = participantCodeMail(code, origin);
+  const headers = url.hostname === "smtp.go2.unisender.ru"
+    ? { "X-UNISENDER-GO": JSON.stringify({ track_links: 0, track_read: 0 }) } : undefined;
+  const banner = readFileSync(participantMailBanner);
+  const send = async (email, message, jobId, signal) => {
+    const letter = participantMail(message, origin);
     // Keep file and URL access disabled in the SMTP transport.
     letter.attachments = letter.attachments.map(({ path, ...item }) => ({ ...item, content: banner }));
     const result = await transport.sendMail({
-      from, to: { address: email, name: "" }, messageId: "<" + jobId + "@" + domain + ">", signal,
+      from, to: { address: email, name: "" }, messageId: "<" + jobId + "@" + domain + ">", signal, headers,
       ...letter,
     });
     if (!result.accepted?.length) throw Error("Письмо не принято");
   };
-  send.close = () => transport.close();
+  send.close = () => transport.close?.();
   return send;
 }
 
-// Only explicit transient rejections or failures before SMTP submission are safe to retry.
+// Retry only explicit temporary rejections or failures before submission.
 function failure(error) {
+  if (error.mailFailure) return error.mailFailure;
   const code = Number(error.responseCode);
   if (code >= 400 && code < 500) return "transient";
   if (code >= 500 && code < 600) return "rejected";
-  if (error.command === "CONN" || ["ECONNREFUSED", "EDNS", "EAI_AGAIN"].includes(error.code)) return "transient";
+  if (error.command === "CONN" || ["ECONNREFUSED", "EDNS", "EAI_AGAIN", "ENOTFOUND"].includes(error.code ?? error.cause?.code)) return "transient";
   return "unconfirmed";
 }
 
 export async function maintain(pool, metrics, now) {
   // A crash between SMTP acceptance and final UPDATE has an uncertain outcome.
-  // Leave the job ID for reconciliation instead of blindly resending the code.
+  // Leave the job ID for reconciliation instead of blindly resending the email.
   await pool.query(`UPDATE mail_jobs SET state='failed', reason='unconfirmed', payload=NULL
     WHERE state='sending' AND due<=$1`, [now]);
   await pool.query(`UPDATE mail_jobs SET state='expired', reason='timeout', payload=NULL
@@ -108,7 +122,7 @@ export async function maintain(pool, metrics, now) {
   metrics.set("mail_oldest_seconds", rows[0].oldest ? Math.max(0, now - Number(rows[0].oldest)) / 1000 : 0);
   const cutoff = now - 86400000;
   for (const [table, condition, before] of [
-    ["participant_codes", "expires", now], ["participant_sessions", "expires", now],
+    ["participant_codes", "expires", now], ["participant_sessions", "expires", now], ["participant_auth_actions", "expires", now],
     ["sessions", "expires", now], ["receipts", "created", cutoff], ["mail_jobs", "payload IS NULL AND created", cutoff],
   ]) {
     await pool.query(`DELETE FROM ${table} WHERE ctid IN
@@ -131,12 +145,16 @@ export async function startWorker({ pool, key, send, rate, metrics }) {
       [job.id, state, reason, Date.now() + delay, Number(reason === "throttled"), job.attempts]);
       metrics.inc("mail_" + (state === "queued" ? reason : state));
     }
-    const current = await pool.query(`SELECT 1 FROM participant_codes
-      WHERE visitor=$1 AND code=$2 AND expires>$3 AND attempts<5`, [job.visitor, job.code_hash, Date.now()]);
-    if (!current.rowCount) return finish("expired", "replaced");
-    let email, code;
+    if (job.template === "legacy") return finish("expired", "replaced");
+    if (job.template !== "changed") {
+      const current = await pool.query("SELECT 1 FROM participant_auth_actions WHERE hash=$1 AND expires>$2",
+        [job.code_hash, Date.now()]);
+      if (!current.rowCount) return finish("expired", "replaced");
+    }
+    let email, message;
     try {
-      [email, code] = decrypt(key, job);
+      [email, message] = decrypt(key, job);
+      if (message.template !== job.template) return finish("failed", "decryption");
     } catch {
       return finish("failed", "decryption");
     }
@@ -151,7 +169,7 @@ export async function startWorker({ pool, key, send, rate, metrics }) {
     if (remaining <= 0) return finish("expired", "timeout");
     try {
       const signal = AbortSignal.timeout(Math.min(remaining, 30000));
-      await send(email, code, job.id, signal);
+      await send(email, message, job.id, signal);
     } catch (error) {
       const reason = failure(error);
       const delay = 1000 * 4 ** (job.attempts - 1) + Math.floor(Math.random() * 500);

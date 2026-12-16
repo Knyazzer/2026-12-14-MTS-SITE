@@ -1,9 +1,12 @@
-import { createHash, randomBytes, scryptSync } from "node:crypto";
+import { createHash, randomBytes, scrypt, scryptSync } from "node:crypto";
+import { promisify } from "node:util";
 import { defaults } from "../shared.mjs";
 const token = () => randomBytes(32).toString("hex");
 const digest = (s) => createHash("sha256").update(s).digest("hex");
-const derive = (secret, salt) =>
-  scryptSync(secret, salt, 64, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 });
+const scryptOptions = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
+const scryptAsync = promisify(scrypt);
+const derive = (secret, salt) => scryptSync(secret, salt, 64, scryptOptions);
+export const deriveAsync = (secret, salt) => scryptAsync(secret, salt, 64, scryptOptions);
 function check(ok, message = "Проверьте заполненные поля", code = 422) {
   if (!ok) throw Object.assign(new Error(message), { http: code });
 }

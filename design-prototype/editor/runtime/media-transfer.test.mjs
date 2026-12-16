@@ -36,7 +36,7 @@ test("Личная открытка доступна после нового з�
   db.prepare("UPDATE entries SET file=zeroblob(30*1024*1024), mime='audio/wav' WHERE id=3").run();
   const counters = [];
   const server = editorServer("", {
-    sendParticipantCode() { assert.fail("Mail must not be sent"); },
+    sendParticipantMail() { assert.fail("Mail must not be sent"); },
     store: { transaction: (_read, fn) => fn({
       get: (sql, ...args) => db.prepare(sql).get(...args),
       all: (sql, ...args) => db.prepare(sql).all(...args),
