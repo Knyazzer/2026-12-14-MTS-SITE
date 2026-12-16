@@ -718,7 +718,7 @@ function Calendar() {
   return (
     <section className="advent">
       <h1>Новогодняя распаковка</h1>
-      <p>12 окошек до финала. Каждый день новое задание на пару минут</p>
+      <p>Заходи каждый день и открывай новое окошко!</p>
       <div
         className="feature"
         onTouchStart={(e) => {
