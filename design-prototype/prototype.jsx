@@ -593,7 +593,7 @@ function HomePage() {
               <Broadcast />
               <div className="videoDetails">
                 <strong>
-                  Видеотрансляция —{" "}
+                  Видеотрансляция&nbsp;—{" "}
                   {new Date(config.date + "T00:00:00+03:00").toLocaleDateString("ru-RU", {
                     day: "numeric", month: "long", timeZone: "Europe/Moscow",
                   }).replace(" ", "\u00a0")}
@@ -1766,7 +1766,7 @@ function DemoLogin() {
       finally { lock(false); }
       return;
     }
-    if (code !== "123456") return error("Код не подошёл — введи 123456");
+    if (code !== "123456") return error("Код не подошёл\u00a0— введи 123456");
     identify({ ...data, company });
     loginStep = null;
     if (loginRound) visit(loginRound);
@@ -1782,7 +1782,7 @@ function DemoLogin() {
         <ErrorText text={err} />
         <Btn type="submit" disabled={busy || !data.terms}>Получить код</Btn>
       </> : <>
-        <p>Письмо не&nbsp;отправляется — для&nbsp;входа в&nbsp;демоверсию введи код&nbsp;123456</p>
+        <p>Письмо не&nbsp;отправляется&nbsp;— для&nbsp;входа в&nbsp;демоверсию введи код&nbsp;123456</p>
         <Line title="Код входа">
           <input autoFocus className="code" inputMode="numeric" placeholder="••••••"
             aria-invalid={Boolean(err)} aria-describedby={err ? "login-code-error" : undefined} value={code}
@@ -2053,7 +2053,7 @@ function Songs() {
     return (
       <Success
         title="Твой трек в игре!"
-        text="Спасибо, что создаёшь музыкальное настроение праздника. Подключайся 23 декабря — возможно, прозвучит именно твоя песня."
+        text="Спасибо, что создаёшь музыкальное настроение праздника. Подключайся 23&nbsp;декабря&nbsp;— возможно, прозвучит именно твоя песня."
       >
         {counter}
         <Btn soft onClick={() => show(false)}>

@@ -179,7 +179,7 @@ function Rating({ region, votes }) {
           </li>
         ))}
       </ol>
-      <small>Деморейтинг · Всего голосов — {rows.reduce((n, x) => n + x.count, 0)}</small>
+      <small>Деморейтинг · Всего голосов&nbsp;— {rows.reduce((n, x) => n + x.count, 0)}</small>
     </section>
   );
 }

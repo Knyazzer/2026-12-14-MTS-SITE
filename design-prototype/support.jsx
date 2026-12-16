@@ -206,7 +206,7 @@ export function createSupport({ h, state, ref, effect, Line, Btn, ErrorText }) {
       </form>}
       <ErrorText text={error} />
       {guest && view !== "recover" && <div className="stack">
-        {recovery && <p role="status">Код восстановления переписки — <strong>{recovery.code}</strong>.
+        {recovery && <p role="status">Код восстановления переписки&nbsp;— <strong>{recovery.code}</strong>.
           {recovery.until && " Действует до\u00a0" + recovery.until + "."} Сохрани его в надёжном месте.</p>}
         {current && !recovery && <button className="link" disabled={busy} onClick={() => run(getCode)}>Получить код восстановления</button>}
         {!current && <button className="link" disabled={busy} onClick={() => { fail(""); show("recover"); }}>Восстановить переписку по коду</button>}
