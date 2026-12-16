@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { accountPasswordPattern, accountTokenPattern } from "../account-contract.mjs";
-import { allowed } from "./auth.mjs";
+import { allowed, writeMemberCookie } from "./auth.mjs";
 import { check, deriveAsync, digest, string, token } from "./common.mjs";
 
 export const accountPaths = new Set([
@@ -42,7 +42,7 @@ function emailInput(value) {
 export async function accountAction(db, context, identity) {
   const { get, all, run, lock, rate } = db;
   const { path, b, send, accounts, sendParticipantMail, cookie, setCookie, config, key } = context;
-  const { visitorHash, hasVisitor, member, memberHash, cityAt, saveProfileCity, withProfileCity } = identity;
+  const { visitorHash, hasVisitor, member, memberHash, cityAt, saveProfileCity, memberView } = identity;
   const mayUse = (email) => allowed(config, email);
   const lockAccount = (email) => lock("account/" + digest(email));
   const findAccount = (email) => get("SELECT * FROM participant_accounts WHERE email=?", email);
@@ -87,8 +87,8 @@ export async function accountAction(db, context, identity) {
     const secret = token();
     await run("INSERT INTO participant_sessions(hash,profile,expires) VALUES(?,?,?)",
       digest(secret), JSON.stringify(profile), Date.now() + sessionSeconds * 1000);
-    setCookie("radioMember", secret, "/local", sessionSeconds);
-    return send({ member: await withProfileCity(profile) });
+    writeMemberCookie(setCookie, secret, sessionSeconds);
+    return send({ member: await memberView(profile) });
   }
   async function updatePassword(email, [salt, hash]) {
     await run("UPDATE participant_accounts SET password_salt=?,password_hash=? WHERE email=?", salt, hash, email);
@@ -108,7 +108,7 @@ export async function accountAction(db, context, identity) {
   if (path === "/local/account-logout") {
     await run("DELETE FROM participant_sessions WHERE hash=?", memberHash);
     if (cookie("radioMember")) await db.emit?.("revoke:" + memberHash, {});
-    setCookie("radioMember", "", "/local", 0);
+    writeMemberCookie(setCookie);
     return send({ ok: true });
   }
   check(accounts, "Вход по рабочей почте пока недоступен", 503);
@@ -261,6 +261,6 @@ export async function accountAction(db, context, identity) {
     return startSession(JSON.parse(saved.profile));
   }
   await updatePassword(link.email, record);
-  if (member?.email === link.email) setCookie("radioMember", "", "/local", 0);
+  if (member?.email === link.email) writeMemberCookie(setCookie);
   return send({ ok: true });
 }

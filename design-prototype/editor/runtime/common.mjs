@@ -1,11 +1,10 @@
-import { createHash, randomBytes, scrypt, scryptSync } from "node:crypto";
+import { createHash, randomBytes, scrypt } from "node:crypto";
 import { promisify } from "node:util";
 import { defaults } from "../shared.mjs";
 const token = () => randomBytes(32).toString("hex");
 const digest = (s) => createHash("sha256").update(s).digest("hex");
 const scryptOptions = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 const scryptAsync = promisify(scrypt);
-const derive = (secret, salt) => scryptSync(secret, salt, 64, scryptOptions);
 export const deriveAsync = (secret, salt) => scryptAsync(secret, salt, 64, scryptOptions);
 function check(ok, message = "Проверьте заполненные поля", code = 422) {
   if (!ok) throw Object.assign(new Error(message), { http: code });
@@ -106,14 +105,6 @@ async function body(req) {
   check(v && typeof v === "object" && !Array.isArray(v));
   return v;
 }
-function credential(password) {
-  check(
-    typeof password === "string" && password.trim().length >= 6 && password.length <= 256,
-    "Пароль должен содержать от 6 до 256 знаков",
-  );
-  const salt = token();
-  return [salt, derive(password, salt)];
-}
 const unpack = (x) => ({
   ...JSON.parse(x.data),
   id: x.id,
@@ -123,4 +114,4 @@ const unpack = (x) => ({
   rev: x.rev,
   mime: x.mime,
 });
-export { token, digest, derive, check, string, list, configOf, mediaOf, body, credential, unpack };
+export { token, digest, check, string, list, configOf, mediaOf, body, unpack };

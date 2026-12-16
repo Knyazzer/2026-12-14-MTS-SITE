@@ -199,10 +199,21 @@ header {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.who button {
+.adminLink {
+  justify-content: center;
+  min-height: 44px;
+  border-radius: 9px;
+  text-decoration: none;
+}
+.who .adminLink {
   color: var(--ink);
   font-size: 13px;
-  text-transform: uppercase;
+  padding: 8px 13px;
+  background: var(--bg);
+  white-space: nowrap;
+}
+.who .adminLink:hover {
+  background: #e8eaf2;
 }
 .hamburger {
   display: none;
@@ -360,8 +371,7 @@ dialog {
   max-width: 370px;
 }
 .search,
-.select,
-.pass {
+.select {
   position: relative;
 }
 .search input {
@@ -550,6 +560,11 @@ button.aired {
 }
 .userFacts dd {
   margin: 2px 0 0;
+}
+.roleButton {
+  margin-top: 6px;
+  font-size: 13px;
+  text-align: left;
 }
 .compose {
   display: grid;
@@ -743,27 +758,10 @@ button.aired {
   font-size: 23px;
   margin-bottom: 8px;
 }
-.login input,
 .login .primary {
   min-height: 48px;
 }
-.login small {
-  justify-content: center;
-  font-size: 12px;
-}
-.pass button {
-  position: absolute;
-  right: 5px;
-  top: 50%;
-  transform: translateY(-50%);
-  background: transparent;
-  color: var(--muted);
-}
-.pass input {
-  padding-right: 52px;
-}
-[role="alert"],
-.login [role="alert"] {
+[role="alert"] {
   color: #b11a36;
   font-size: 14px;
 }
@@ -938,7 +936,6 @@ dialog .between {
   }
   .settings input,
   .settings textarea,
-  .login input,
   .compose input,
   .search input {
     font-size: 16px;
@@ -976,7 +973,7 @@ dialog .between {
     font-size: 12px;
     padding: 7px 9px;
   }
-  .who button {
+  .who .adminLink {
     font-size: 11px;
     padding: 7px;
   }

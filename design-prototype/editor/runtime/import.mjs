@@ -19,7 +19,7 @@ const required = {
 // Older snapshots predate one or both features. Keep the corresponding target tables empty.
 const tables = { ...required, participant_cities: "email,city", site_documents: "kind,name,file",
   participant_accounts: "email,profile,password_salt,password_hash,consent_version,consent_at",
-  participant_auth_actions: "hash,email,purpose,data,expires" };
+  participant_auth_actions: "hash,email,purpose,data,expires", participant_admins: "email,granted_by" };
 
 function fingerprint(values) {
   const hash = createHash("sha256");
@@ -115,7 +115,7 @@ export async function importSqlite(client, sqlitePath) {
       ORDER BY lower(profile::jsonb->>'email'),expires DESC,hash
       ON CONFLICT(email) DO NOTHING`);
     await client.query("UPDATE site_documents SET revision=encode(sha256(file),'hex') WHERE revision=''");
-    if (counts.admin !== 1 || counts.settings !== 1) throw Error("Нет единственной записи администратора или настроек");
+    if (counts.settings !== 1) throw Error("Нет единственной записи настроек");
     const next = source.prepare("SELECT COALESCE(max(id),0)+1 AS n FROM entries").get().n;
     if (!Number.isSafeInteger(next) || next < 1 || next > 2147483647) throw Error("Недопустимый ID заявки");
     // ALTER SEQUENCE rolls back with this transaction, unlike setval().

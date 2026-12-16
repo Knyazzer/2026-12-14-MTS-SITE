@@ -1,5 +1,7 @@
 import { radioStream } from "../media-config.mjs";
 
+export const adminPreviewPath = "/admin/preview";
+
 export const siteDocuments = {
   rules: "Правила акции",
   consent: "Согласие на\u00a0обработку данных",

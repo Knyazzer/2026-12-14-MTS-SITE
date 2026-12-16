@@ -14,6 +14,8 @@ test("Личная открытка доступна после нового з�
     CREATE TABLE settings(id INTEGER, data TEXT);
     CREATE TABLE runtime_state(id INTEGER, cursor INTEGER);
     CREATE TABLE participant_sessions(hash TEXT, profile TEXT, expires INTEGER);
+    CREATE TABLE participant_accounts(email TEXT);
+    CREATE TABLE participant_admins(email TEXT, granted_by TEXT);
     CREATE TABLE participant_cities(email TEXT, city INTEGER);
     CREATE TABLE site_documents(kind TEXT);
     CREATE TABLE blocks(author TEXT);
@@ -22,9 +24,12 @@ test("Личная открытка доступна после нового з�
     INSERT INTO runtime_state VALUES (1,0);
   `);
   db.prepare("INSERT INTO settings VALUES (1,?)").run(JSON.stringify({ ...defaults, domains: "mts.ru" }));
-  for (const login of ["owner", "other", "expired"]) {
-    db.prepare("INSERT INTO participant_sessions VALUES (?,?,?)").run(digest(login),
-      JSON.stringify({ email: login + "@mts.ru", verified: true }),
+  const tokens = { owner: "b".repeat(64), other: "c".repeat(64), expired: "d".repeat(64) };
+  for (const [login, token] of Object.entries(tokens)) {
+    const email = login + "@mts.ru";
+    db.prepare("INSERT INTO participant_accounts VALUES (?)").run(email);
+    db.prepare("INSERT INTO participant_sessions VALUES (?,?,?)").run(digest(token),
+      JSON.stringify({ email, verified: true }),
       login === "expired" ? Date.now() - 60000 : Date.now() + 60000);
   }
   const jpeg = Buffer.alloc(20, 0xff);
@@ -52,7 +57,7 @@ test("Личная открытка доступна после нового з�
   t.after(() => server.close());
   const origin = "http://127.0.0.1:" + server.address().port;
   const get = (path, member, method = "GET") => fetch(origin + path, {
-    method, headers: member ? { cookie: "radioMember=" + member } : {},
+    method, headers: member ? { cookie: "radioMember=" + tokens[member] } : {},
   });
   const state = await (await get("/local/state", "owner")).json();
   assert.deepEqual(state.mine.filter((item) => item.kind === "cards").map((item) => [item.id, item.hasMedia]),
@@ -73,7 +78,7 @@ test("Личная открытка доступна после нового з�
   const submit = (body) => fetch(origin + "/local/entry", {
     method: "POST",
     headers: { origin, "content-type": "application/json",
-      cookie: "radioMember=owner; radioVisitor=" + "a".repeat(64) },
+      cookie: `radioMember=${tokens.owner}; radioVisitor=` + "a".repeat(64) },
     body: JSON.stringify(body),
   });
   const base = { kind: "greetings", text: "С Новым годом", to: "Команде МТС" };

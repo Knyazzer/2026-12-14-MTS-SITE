@@ -1,7 +1,7 @@
 import { check, digest } from "./common.mjs";
 import { assertMailCapacity, enqueueMail, mailStatus } from "./mail.mjs";
 
-function queries(client) {
+export function postgresQueries(client) {
   // Common parameter syntax for the two stores. Only static statements use this adapter.
   const query = (sql, params) => {
     let n = 0;
@@ -36,7 +36,7 @@ export function postgresStore({ pool, key, rate, mailRate, forget, redis, metric
       let broken = false;
       try {
         await client.query(read ? "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" : "BEGIN");
-        const ops = queries(client);
+        const ops = postgresQueries(client);
         let receipt;
         const result = await fn({
           ...ops, pg: true, rate, mailRate, forget,

@@ -5,12 +5,12 @@ import { regionOf } from "../../map-geography.mjs";
 import { topics } from "../../content.js";
 import { storyTextError } from "../../story-text.mjs";
 import { answerRounds } from "../answer-draw.mjs";
-import { allowed, binding } from "./auth.mjs";
+import { binding, hasAdminRole, participantAuthor, readMemberSession, writeMemberCookie } from "./auth.mjs";
 import { check, string, list, token, digest, unpack, mediaOf } from "./common.mjs";
 
 export async function participant(db, context) {
   const { get, all, run, insert, rate } = db;
-  const { path, post, b, send, publicOrigin, accounts, cookie, setCookie, config, key } = context;
+  const { path, post, b, send, publicOrigin, accounts, cookie, setCookie, config, key, initialAdmins } = context;
   const cityAt = (index) => profileCityAt(index, config.foreignCities);
   if (publicOrigin && (path === "/local/check-email" ||
     (path === "/local/entry" && !accounts))) {
@@ -20,38 +20,38 @@ export async function participant(db, context) {
   const id = /^[a-f0-9]{64}$/.test(visitor) ? visitor : token();
   const visitorHash = digest(id);
   if (id !== visitor) setCookie("radioVisitor", id, "/local", 86400 * 30);
-  const memberHash = digest(cookie("radioMember"));
-  const account = accounts && await get(
-    "SELECT profile FROM participant_sessions WHERE hash=? AND expires>?", memberHash, Date.now(),
-  );
-  const allowedParticipantEmail = (email) => allowed(config, email);
+  const memberSecret = cookie("radioMember");
+  const memberHash = digest(memberSecret);
+  const session = accounts && await readMemberSession(get, memberSecret, config);
+  const member = session?.member ?? null;
   async function withProfileCity(member) {
     const saved = await get("SELECT city FROM participant_cities WHERE email=?", member.email);
     const city = saved && cityAt(saved.city);
     return city ? { ...member, city: saved.city, cityName: city.name } : member;
   }
+  async function memberView(member) {
+    return { ...await withProfileCity(member), admin: await hasAdminRole(get, member.email, initialAdmins) };
+  }
   async function saveProfileCity(email, city) {
     await run("INSERT INTO participant_cities(email,city) VALUES(?,?) ON CONFLICT(email) DO UPDATE SET city=excluded.city",
       email, city);
-    await db.emit?.("user:" + digest("participant/" + email), { type: "mine" });
+    await db.emit?.("user:" + participantAuthor(email), { type: "mine" });
   }
-  const savedMember = account ? JSON.parse(account.profile) : null;
-  const member = savedMember && allowedParticipantEmail(savedMember.email) ? savedMember : null;
   if (!post && path === "/local/support-profile") {
     return send({ account: member?.verified ? {
-      id: digest("participant/" + member.email), name: [member.first, member.last].join(" ").trim(), email: member.email,
+      id: participantAuthor(member.email), name: [member.first, member.last].join(" ").trim(), email: member.email,
     } : null });
   }
   if (accountPaths.has(path)) {
     check(post, "Метод не поддерживается", 405);
     return accountAction(db, context, {
-      visitorHash, hasVisitor: id === visitor, member, memberHash, cityAt, saveProfileCity, withProfileCity,
+      visitorHash, hasVisitor: id === visitor, member, memberHash, cityAt, saveProfileCity, memberView,
     });
   }
   if (path === "/local/account-code" || path === "/local/account-verify")
     return send({ error: "Обнови страницу, чтобы войти по почте и паролю" }, undefined, 410);
   const profile = member?.email ?? string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
-  const author = member ? digest("participant/" + profile) : digest("visitor/" + id + "/" + profile);
+  const author = member ? participantAuthor(profile) : digest("visitor/" + id + "/" + profile);
   if (!post && path.startsWith("/local/media/")) {
     check(member?.verified, "Войди по рабочей почте, чтобы скачать открытку", 401);
     const value = path.slice("/local/media/".length);
@@ -138,8 +138,13 @@ export async function participant(db, context) {
       return [byline, story.text, Number(row.likes), story.id, story.category, !!row.liked];
     });
     const documents = (await all("SELECT kind FROM site_documents")).map((row) => row.kind);
+    const viewer = member ? await memberView(member) : null;
+    if (viewer?.admin) {
+      // Upgrade existing participant sessions whose cookie was scoped to /local.
+      writeMemberCookie(setCookie, memberSecret, Math.max(0, Math.ceil((session.expires - Date.now()) / 1000)));
+    }
     return send({ config: visible, phase: phaseAt(config), chat, blocked, chatBlocked, mine, stories, documents,
-      member: member ? await withProfileCity(member) : null,
+      member: viewer,
       stream: await context.stream(binding(id, member ? memberHash : "")) });
   }
   check(post && id === visitor, "Обновите страницу участника", 403);
@@ -153,7 +158,7 @@ export async function participant(db, context) {
     }
     await rate("profile-city/" + author, 30, 60000);
     await saveProfileCity(member.email, b.city);
-    return send({ member: await withProfileCity(member) });
+    return send({ member: await memberView(member) });
   }
   if (accounts) check(member, "Войдите с подтверждённой почтой", 401);
   check(!blocked, "Редактор ограничил доступ к отправке", 403);

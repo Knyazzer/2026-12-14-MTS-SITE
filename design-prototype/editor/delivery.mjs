@@ -4,6 +4,7 @@ import { pipeline } from "node:stream";
 import { accountLinkPath } from "./account-contract.mjs";
 
 const output = new URL("../dist/", import.meta.url);
+export const withAdminPreview = (html) => html.replace("<head>", '<head><meta name="radio-admin-preview" content="1">');
 
 function acceptsGzip(header = "") {
   const values = new Map(header.toLowerCase().split(",").map((item) => {
@@ -33,7 +34,7 @@ export function publicDelivery(emailLogin) {
   }
   const revision = createHash("sha256").update(cache.get(shell)).digest("hex");
 
-  return (req, res, path) => {
+  function serve(req, res, path) {
     const linkPage = emailLogin && path === accountLinkPath;
     const home = path === "/" || linkPage;
     const key = home ? shell : path.slice(1);
@@ -77,5 +78,6 @@ export function publicDelivery(emailLogin) {
     pipeline(createReadStream(new URL(file, output), range ?? {}), res, (error) => {
       if (error) res.destroy(error);
     });
-  };
+  }
+  return Object.assign(serve, { adminPreview: withAdminPreview(cache.get(shell).toString("utf8")) });
 }

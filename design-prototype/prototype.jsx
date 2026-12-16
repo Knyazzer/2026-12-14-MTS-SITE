@@ -60,11 +60,11 @@ import { sound, stopSound, save, share, picture } from "./media";
 import { saveMedia } from "./download";
 import { mix, source } from "./jingle";
 import {
-  accountLogin, allowedEmail, linked, logoutAccount, publicPreview, RequestForm,
+  accountLogin, adminPreview, allowedEmail, linked, logoutAccount, publicPreview, RequestForm,
   usePortal, cardUrl, event as trackEvent,
 } from "./editor/participant";
 import { AccountGate, PasswordChangeForm, readAccountLink } from "./editor/account";
-import { chatModerator, documentUrl, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
+import { adminPreviewPath, chatModerator, documentUrl, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
 import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./audioMap";
 import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
@@ -208,13 +208,14 @@ const toTop = () => {
   requestAnimationFrame(() => window.scrollTo(0, 0));
 };
 const emptyMap = () => ({ votes: [], files: {}, traditions: [] });
+const previewDoor = adminPreview && Number(new URLSearchParams(location.search).get("door"));
 function App() {
   const [scene, setScene] = state(0),
     [s, set] = state(blank),
     [mapData, setMapData] = state(emptyMap),
     [authLink, setAuthLink] = state(() => accountLogin ? readAccountLink() : null),
-    [screen, change] = state(authLink ? "accountLink" : null),
-    [intro, start] = state(true),
+    [screen, change] = state(authLink ? "accountLink" : range(12).includes(previewDoor) ? previewDoor : null),
+    [intro, start] = state(!adminPreview),
     [phase, mode] = state(0),
     [big, grow] = state(false),
     [notice, note] = state(""),
@@ -562,9 +563,10 @@ function HomePage() {
     phase,
     visit: visitLive,
   } = useDemo();
+  const canAdmin = s.user.verified && s.user.admin;
   return (
     <div className={"layout " + (live ? "live " : "") + (big ? "expanded" : "")}>
-      <header>
+      <header className={canAdmin || adminPreview ? "staffHeader" : undefined}>
         <img className="logo" src={kv("mts-logo")} alt="МТС" />
         <Btn soft styleName="guide" onClick={() => go("how")}>
           Как участвовать
@@ -573,7 +575,19 @@ function HomePage() {
           <i />
           {live ? "В эфире" : after ? "Эфир завершён" : config.header}
         </span>
-        {(!publicPreview || s.user.verified) && <div className="account">
+        {adminPreview ? (
+          <nav className="staffLinks" aria-label="Предпросмотр">
+            <strong>Предпросмотр</strong>
+            <a className="button secondary" href="/">На сайт</a>
+            <a className="button" href="/admin">Админская панель</a>
+          </nav>
+        ) : canAdmin && (
+          <nav className="staffLinks" aria-label="Инструменты администратора">
+            <a className="button secondary" href={adminPreviewPath}>Предпросмотр</a>
+            <a className="button" href="/admin">Админская панель</a>
+          </nav>
+        )}
+        {!adminPreview && (!publicPreview || s.user.verified) && <div className="account">
           <button onClick={() => go("profile")} aria-label="Мой профиль">
             <UserRound />
             <span>
@@ -584,6 +598,7 @@ function HomePage() {
           <Btn variant="alternate" onClick={() => go("logout")}>Выйти</Btn>
         </div>}
       </header>
+      {adminPreview && <p className="staffPreviewNote">Тестовые действия остаются в предпросмотре.</p>}
       <div className="broadcastLayout">
         {big && <div className="expandedVid" aria-hidden="true" />}
         <main>
@@ -626,14 +641,13 @@ function HomePage() {
         <DocumentLink kind="consent" />
         <span>·</span>
         <DocumentLink kind="rules" />
-        <span>·</span>
-        <button onClick={() => go("help")}>Техническая поддержка</button>
+        {!adminPreview && <><span>·</span><button onClick={() => go("help")}>Техническая поддержка</button></>}
       </footer>
     </div>
   );
 }
 function Calendar() {
-  let { phase, s, available, visit, notify } = useDemo();
+  let { phase, s, available, closed, visit, notify } = useDemo();
   let [feature, show] = state(phase > 0 && phase <= 12 ? phase : 1),
     [active, turn] = state(0),
     [hovered, hover] = state(0),
@@ -642,8 +656,13 @@ function Calendar() {
     swiped = ref(false),
     tm = ref();
   effect(() => () => clearTimeout(tm.current), []);
+  const previewOnly = (n) => s.user.verified && s.user.admin && (!available(n) || closed(n));
   function open(n) {
     if (active) return;
+    if (previewOnly(n)) {
+      location.assign(`${adminPreviewPath}?door=${n}`);
+      return;
+    }
     if (!available(n)) {
       shake(n);
       setTimeout(() => shake(0), 430);
@@ -678,7 +697,7 @@ function Calendar() {
           n +
           ". " +
           days[n][1] +
-          (!available(n) ? ", закрыто" : done ? ", выполнено" : seen ? ", открыто" : "")
+          (previewOnly(n) ? ", предпросмотр" : !available(n) ? ", закрыто" : done ? ", выполнено" : seen ? ", открыто" : "")
         }
         key={n}
         className={[
@@ -707,7 +726,7 @@ function Calendar() {
         {!available(n) && (
           <span className="lockedDate">
             <LockKeyhole />
-            {n <= 7
+            {previewOnly(n) ? "Предпросмотр" : n <= 7
               ? "Откроется " + (n + 15) + " декабря"
               : "Откроется в эфире"}
           </span>
@@ -1532,7 +1551,7 @@ function Help() {
   const { s } = useDemo();
   const [Support, ready] = state(null);
   const [attempt, retry] = state(0);
-  const url = process.env.RADIO_SUPPORT_MODULE;
+  const url = adminPreview ? null : process.env.RADIO_SUPPORT_MODULE;
   effect(() => {
     if (!url) return;
     let active = true;

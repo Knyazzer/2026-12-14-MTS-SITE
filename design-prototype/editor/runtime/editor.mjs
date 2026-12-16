@@ -1,47 +1,49 @@
-import { randomInt, timingSafeEqual } from "node:crypto";
+import { randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chatBlockKey, chatModerator, regions, keyFor, onAir, phaseAt } from "../shared.mjs";
 import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "../answer-draw.mjs";
 import { profileCities, profileCityAt } from "../profile-cities.mjs";
-import { binding } from "./auth.mjs";
-import { check, string, credential, configOf, derive, token, digest, unpack } from "./common.mjs";
+import { adminRevocation, binding, participantAuthor, readAdminSession } from "./auth.mjs";
+import { check, string, configOf, digest, unpack } from "./common.mjs";
 
 export async function editor(db, context) {
-  const { get, all, run, insert, rate } = db;
-  const { path, post, b, send, cookie, setCookie, config, settings, root, key, query } = context;
+  const { get, all, run, insert } = db;
+  const { path, post, b, send, cookie, config, settings, root, key, query, initialAdmins } = context;
   const audit = (event, id = null) => run("INSERT INTO log VALUES(?,?,?)", Date.now(), event, id);
-  const admin = await get("SELECT * FROM admin"),
-    sid = digest(cookie("radioEditor"));
-  const logged = !!admin && !!await get("SELECT 1 FROM sessions WHERE hash=? AND expires>?", sid, Date.now());
-  const duration = 8 * 3600;
-  async function session() {
-    const secret = token();
-    await run("DELETE FROM sessions WHERE expires<=? OR hash=?", Date.now(), sid);
-    await run("INSERT INTO sessions VALUES(?,?)", digest(secret), Date.now() + duration * 1000);
-    setCookie("radioEditor", secret, "/admin", duration);
-    await db.forget("auth");
-  }
-  async function verify(pass) {
-    await rate("auth", 10, 900000);
-    const valid =
-      typeof pass === "string" &&
-      pass.length <= 256 &&
-      admin &&
-      timingSafeEqual(derive(pass, admin.salt), admin.hash);
-    check(valid, "Неверный пароль", 401);
-  }
-  if (!post && path === "/admin/api/session")
-    return send({ login: logged ? admin.login : null });
-  if (path === "/admin/api/setup")
+  if (["/admin/api/login", "/admin/api/setup", "/admin/api/password", "/admin/api/logout", "/admin/api/logout-all"].includes(path))
     return send({ error: "Страница не найдена" }, undefined, 404);
-  if (post && path === "/admin/api/login") {
-    await verify(b.password);
-    await session();
-    await audit("login");
-    return send({ login: admin.login });
+  const authenticate = () => readAdminSession(get, cookie("radioMember"), config, initialAdmins);
+  const admin = await authenticate();
+  if (!post && path === "/admin/api/session")
+    return send({ login: admin?.member.email ?? null });
+  check(admin, "Войдите на сайт с аккаунтом администратора", 401);
+  const sid = admin.hash;
+  if (post && path === "/admin/api/user-role") {
+    await db.lock("admin-roles");
+    const actor = await authenticate();
+    check(actor, "Войдите на сайт с аккаунтом администратора", 401);
+    const email = string(b.email, 160, 3).toLowerCase();
+    check(b.action === "grant" || b.action === "revoke", "Проверьте действие");
+    if (db.pg) check(key, "Нужен идентификатор команды");
+    const replay = await db.previous?.(sid, path, key, b);
+    if (replay) return replay;
+    check(!initialAdmins.has(email), "Этот администратор назначен при настройке сайта", 403);
+    if (b.action === "grant") {
+      check(email !== actor.member.email, "У пользователя уже есть роль администратора", 409);
+      check(await get("SELECT 1 FROM participant_accounts WHERE email=?", email), "Аккаунт не найден", 404);
+      const added = await run(`INSERT INTO participant_admins(email,granted_by) VALUES(?,?)
+        ON CONFLICT(email) DO NOTHING`, email, actor.member.email);
+      check(added.changes, "У пользователя уже есть роль администратора", 409);
+    } else {
+      const removed = await run("DELETE FROM participant_admins WHERE email=? AND granted_by=?", email, actor.member.email);
+      check(removed.changes, "Вы можете снять роль только у назначенного вами администратора", 403);
+      await db.emit?.(adminRevocation(email), {});
+    }
+    await db.emit?.("user:" + participantAuthor(email), { type: "mine" });
+    await audit(b.action === "grant" ? "admin-grant" : "admin-revoke");
+    return send({ ok: true });
   }
-  check(logged, "Войдите в кабинет", 401);
   if (context.uploadDocument) {
     const kind = context.uploadDocument;
     let filename;
@@ -71,24 +73,6 @@ export async function editor(db, context) {
     const replay = await db.previous?.(sid, path, key, b);
     if (replay) return replay;
   }
-  if (post && ["/admin/api/logout", "/admin/api/logout-all"].includes(path)) {
-    if (path.endsWith("-all")) await run("DELETE FROM sessions");
-    else await run("DELETE FROM sessions WHERE hash=?", sid);
-    await db.emit?.(path.endsWith("-all") ? "revoke-admin" : "revoke:" + sid, {});
-    setCookie("radioEditor", "", "/admin", 0);
-    await audit(path);
-    return send({ ok: true });
-  }
-  if (post && path === "/admin/api/password") {
-    await verify(b.old);
-    check(b.password !== b.old, "Укажите другой пароль");
-    await run("UPDATE admin SET salt=?,hash=? WHERE id=1", ...credential(b.password));
-    await run("DELETE FROM sessions");
-    await session();
-    await db.emit?.("revoke-admin", {});
-    await audit("password");
-    return send({ ok: true });
-  }
   if (!post && path === "/admin/api/users") {
     const requestedPage = query.get("page") ?? "1";
     check(/^[1-9]\d{0,8}$/.test(requestedPage), "Проверьте номер страницы");
@@ -101,18 +85,22 @@ export async function editor(db, context) {
     const limit = 50;
     const pages = Math.max(1, Math.ceil(total / limit));
     const page = Math.min(Number(requestedPage), pages);
-    const rows = await all(`SELECT a.email,a.profile,a.consent_at,c.city AS saved_city
-      FROM participant_accounts a LEFT JOIN participant_cities c ON c.email=a.email` + where +
+    const rows = await all(`SELECT a.email,a.profile,a.consent_at,c.city AS saved_city,r.granted_by
+      FROM participant_accounts a LEFT JOIN participant_cities c ON c.email=a.email
+      LEFT JOIN participant_admins r ON r.email=a.email` + where +
       " ORDER BY a.email LIMIT ? OFFSET ?", ...params, limit, (page - 1) * limit);
     const users = rows.map((row) => {
       const { first, last, company, city, cityName } = JSON.parse(row.profile);
       const currentCity = profileCityAt(row.saved_city ?? city, config.foreignCities);
+      const initial = initialAdmins.has(row.email);
       return {
         email: row.email,
         name: [first, last].join(" ").trim(),
         company: company ?? "",
         city: currentCity?.name ?? cityName ?? "",
         migrated: row.consent_at === null,
+        admin: initial || Boolean(row.granted_by),
+        canRevokeAdmin: !initial && row.granted_by === admin.member.email,
       };
     });
     return send({ users, total, page, pages });
@@ -167,7 +155,7 @@ export async function editor(db, context) {
     const next = rows.length === limit ? rows.at(-1).id : null;
     if (page) return send({ rows, next });
     return send({
-      rows, next, stream: await context.stream(binding(sid)),
+      rows, next, stream: await context.stream(binding("admin", sid)),
       config,
       version: settings.rev,
       documents: Object.fromEntries((await all("SELECT kind,name FROM site_documents")).map(({ kind, name }) => [kind, name])),

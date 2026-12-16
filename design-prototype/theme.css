@@ -315,6 +315,23 @@ small,
 .date {
   border-radius: 12px;
 }
+.staffLinks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.staffLinks a {
+  min-height: 44px;
+  text-decoration: none;
+}
+.staffPreviewNote {
+  margin: 8px 0 0;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+}
 .date {
   font-size: 14px;
   background: #fff;
@@ -2338,6 +2355,13 @@ dialog .toast {
     justify-content: space-between;
     gap: 8px;
     padding: 12px 0 0;
+  }
+  .layout header.staffHeader {
+    flex-wrap: wrap;
+  }
+  .staffLinks {
+    flex-basis: 100%;
+    order: 1;
   }
   .logo {
     width: 40px;

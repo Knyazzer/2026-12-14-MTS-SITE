@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { defaults } from "./shared.mjs";
 import { command, watch, updateSnapshot } from "./stream";
 const mode = document.querySelector('meta[name="radio-local"]')?.content;
-export const linked = Boolean(mode);
-export const publicPreview = mode === "public-preview";
-export const accountLogin = document.querySelector('meta[name="radio-accounts"]')?.content === "email";
+export const adminPreview = document.querySelector('meta[name="radio-admin-preview"]')?.content === "1";
+export const linked = !adminPreview && Boolean(mode);
+export const publicPreview = linked && mode === "public-preview";
+export const accountLogin = !adminPreview && document.querySelector('meta[name="radio-accounts"]')?.content === "email";
 export const cardUrl = (id) => "/local/media/" + id;
 async function local(path, data, signal) {
   let r;
@@ -54,7 +55,8 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
       last.current = data.phase;
     }
     if (accountLogin && (data.member?.email !== (user?.verified ? user.email : undefined) ||
-      data.member?.city !== (user?.verified ? user.city : undefined))) {
+      data.member?.city !== (user?.verified ? user.city : undefined) ||
+      data.member?.admin !== (user?.verified ? user.admin : undefined))) {
       syncMember(data.member);
       setMemberReady(true);
       return;
@@ -155,7 +157,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
       clearTimeout(fallback);
       feed.current.close();
     };
-  }, [user?.email, user?.verified, user?.city]);
+  }, [user?.email, user?.verified, user?.city, user?.admin]);
   async function submit(kind, data) {
     if (!linked) return {};
     const request = {

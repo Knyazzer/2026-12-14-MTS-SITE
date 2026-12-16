@@ -4,9 +4,9 @@ import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { examples } from "../fixtures.mjs";
 import { defaults } from "../shared.mjs";
-import { check, credential, digest } from "./common.mjs";
+import { check, digest } from "./common.mjs";
 
-export function sqliteStore(folder, publicOrigin, editorPassword) {
+export function sqliteStore(folder, publicOrigin) {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   check((statSync(folder).mode & 0o077) === 0, "Нужна личная папка для базы");
   const db = new DatabaseSync(join(folder, "radio.sqlite"));
@@ -19,6 +19,10 @@ export function sqliteStore(folder, publicOrigin, editorPassword) {
  CREATE TABLE IF NOT EXISTS participant_accounts(
    email TEXT PRIMARY KEY, profile TEXT NOT NULL, password_salt TEXT, password_hash TEXT,
    consent_version TEXT, consent_at INTEGER, CHECK ((password_salt IS NULL) = (password_hash IS NULL))
+ );
+ CREATE TABLE IF NOT EXISTS participant_admins(
+   email TEXT PRIMARY KEY REFERENCES participant_accounts(email) ON DELETE CASCADE,
+   granted_by TEXT NOT NULL REFERENCES participant_accounts(email), CHECK (email <> granted_by)
  );
  CREATE TABLE IF NOT EXISTS participant_auth_actions(
    hash TEXT PRIMARY KEY, email TEXT NOT NULL, purpose TEXT NOT NULL CHECK (purpose IN ('register','quick','reset')),
@@ -59,15 +63,6 @@ export function sqliteStore(folder, publicOrigin, editorPassword) {
     SELECT lower(json_extract(profile,'$.email')),profile FROM participant_sessions
     WHERE json_extract(profile,'$.verified')=1 AND json_extract(profile,'$.email') LIKE '%@%'
     ORDER BY expires DESC,hash`);
-  if (!get("SELECT id FROM admin")) {
-    try {
-      check(editorPassword, "Для первого запуска задайте MTS_EDITOR_PASSWORD");
-      run("INSERT OR IGNORE INTO admin VALUES(1,?,?,?)", "editor", ...credential(editorPassword));
-    } catch (error) {
-      db.close();
-      throw error;
-    }
-  }
   if (!get("SELECT id FROM settings")) {
     db.exec("BEGIN IMMEDIATE");
     run("INSERT INTO settings(id,data) VALUES(1,?)", JSON.stringify(defaults));
