@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import pg from "pg";
 import { defaults } from "../shared.mjs";
-import { credential } from "./common.mjs";
 
 async function applySql(client) {
   const directory = new URL("./migrations/", import.meta.url);
@@ -54,20 +53,12 @@ async function provisionRole(client, appPassword) {
   if (!role.rowCount) throw Error("Проверьте разделение ролей приложения и мигратора");
 }
 
-async function bootstrap(client, editorPassword) {
-  const { rows: [state] } = await client.query(
-    "SELECT EXISTS(SELECT FROM admin) AS admin, EXISTS(SELECT FROM settings) AS settings",
-  );
-  if (state.admin && state.settings) return;
-  if (state.admin || state.settings) throw Error("Неполное начальное состояние приложения");
-  if (!editorPassword) throw Error("Для первого запуска требуется MTS_EDITOR_PASSWORD");
-  const [salt, hash] = credential(editorPassword);
-  await client.query("INSERT INTO admin(id,login,salt,hash) VALUES(1,'editor',$1,$2)", [salt, hash]);
-  await client.query("INSERT INTO settings(id,data) VALUES(1,$1)", [JSON.stringify(defaults)]);
+async function bootstrap(client) {
+  await client.query("INSERT INTO settings(id,data) VALUES(1,$1) ON CONFLICT(id) DO NOTHING", [JSON.stringify(defaults)]);
 }
 
 // Run as the owner of the dedicated application database. The runtime has DML access only.
-export async function migrate(pool, { appPassword, editorPassword, sqlitePath } = {}) {
+export async function migrate(pool, { appPassword, sqlitePath } = {}) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -83,7 +74,7 @@ export async function migrate(pool, { appPassword, editorPassword, sqlitePath } 
       const { importSqlite } = await import("./import.mjs");
       imported = await importSqlite(client, sqlitePath);
     } else {
-      await bootstrap(client, editorPassword);
+      await bootstrap(client);
     }
     await client.query(`
       GRANT USAGE ON SCHEMA public TO mts_app;
@@ -113,7 +104,6 @@ async function main() {
   try {
     console.log(JSON.stringify(await migrate(pool, {
       appPassword: process.env.MTS_APP_PASSWORD,
-      editorPassword: process.env.MTS_EDITOR_PASSWORD,
       sqlitePath: values.import,
     })));
   } finally {

@@ -77,15 +77,15 @@ function PasswordInput({ title = "Пароль", value, change, existing = false
 }
 
 const waitText = {
-  queued: "Готовим письмо со ссылкой.",
+  queued: "Готовим письмо со ссылкой.",
   sent: "Письмо отправлено. Открой рабочую почту и нажми «Подтвердить почту». Если письма нет, проверь папку «Спам».",
-  failed: "Не удалось отправить письмо. Попробуй еще раз.",
+  failed: "Не удалось отправить письмо. Попробуй ещё раз.",
   unknown: "Пока не удалось подтвердить отправку. Проверь рабочую почту. Если письма нет, запроси новое письмо.",
-  expired: "Срок отправки истек. Запроси новое письмо.",
-  cancelled: "Это письмо больше не актуально. Используй ссылку из последнего письма или запроси новое.",
-  accepted: "Если регистрация еще не завершена, мы отправим письмо со ссылкой.",
+  expired: "Срок отправки истёк. Запроси новое письмо.",
+  cancelled: "Это письмо больше не актуально. Используй ссылку из последнего письма или запроси новое.",
+  accepted: "Если регистрация ещё не завершена, мы отправим письмо со ссылкой.",
 };
-const neutral = "Если для этого адреса доступно восстановление, мы отправим письмо со ссылками для входа и смены пароля.";
+const neutral = "Если для этого адреса доступно восстановление, мы отправим письмо со ссылками для входа и смены пароля.";
 
 export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, ErrorText, Fields, Terms }) {
   const [pending, setPending] = useState(() => link ? null : readWait());
@@ -96,7 +96,7 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [deadline, setDeadline] = useState(() => pending?.until || 0);
   const [busy, setBusy] = useState(Boolean(link?.token));
-  const [error, setError] = useState(link && !link.token ? "Ссылка неполная. Открой ее еще раз из письма." : "");
+  const [error, setError] = useState(link && !link.token ? "Ссылка неполная. Открой её ещё раз из письма." : "");
   const [action, setAction] = useState(null);
   const [registrationConflict, setRegistrationConflict] = useState(false);
   const [inspection, recheck] = useState(0);
@@ -218,7 +218,7 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
       if (!form.first.trim() || !form.last.trim() || !form.email.trim()) return setError("Заполни имя, фамилию и почту");
       const company = form.company === "Другая компания" ? form.other?.trim() : form.company.trim();
       if (!company) return setError("Укажи компанию");
-      if (form.city < 0) return setError("Выбери город из списка");
+      if (form.city < 0) return setError("Выбери город из списка");
       if (!form.consent) return setError("Подтверди согласие и правила акции");
       return request("register", { ...form, company });
     }
@@ -235,9 +235,9 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
 
   const backToLogin = () => link ? dismissLink() : navigate("login");
   const title = { login: "Вход", register: "Регистрация", recover: "Восстановление доступа",
-    resend: "Новое письмо", waiting: "Проверь рабочую почту", updated: "Пароль изменен",
+    resend: "Новое письмо", waiting: "Проверь рабочую почту", updated: "Пароль изменён",
     link: action?.purpose === "register" ? "Заверши регистрацию"
-      : action?.purpose === "reset" ? "Новый пароль" : action?.purpose === "quick" ? "Быстрый вход" : "Подтверждение по почте",
+      : action?.purpose === "reset" ? "Новый пароль" : action?.purpose === "quick" ? "Быстрый вход" : "Подтверждение по почте",
   }[view];
 
   return (
@@ -252,23 +252,23 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
         </Line>
       )}
       {passwordVisible && (
-        <PasswordInput title={view === "login" ? "Пароль" : "Новый пароль из 6 цифр"}
+        <PasswordInput title={view === "login" ? "Пароль" : "Новый пароль из 6 цифр"}
           value={password} change={(value) => { setPassword(value); setError(""); }}
           existing={view === "login"} disabled={busy} aria-describedby={error ? "account-error" : undefined} />
       )}
       {view === "link" && <>
         {busy && !action && <p role="status">Проверяем ссылку…</p>}
         {action?.purpose !== "reset" && action?.switchAccount &&
-          <p>В этом браузере уже открыт другой аккаунт. Продолжить вход по ссылке из письма?</p>}
+          <p>В этом браузере уже открыт другой аккаунт. Продолжить вход по ссылке из письма?</p>}
         {action?.consentChanged && <Terms checked={acceptedTerms} change={setAcceptedTerms} />}
         {action && <Btn type="submit"
           disabled={busy || (passwordVisible && !accountPasswordPattern.test(password)) ||
             (action.consentChanged && !acceptedTerms)}>
-          {action.purpose === "register" ? "Создать аккаунт" : action.purpose === "reset" ? "Сохранить новый пароль" : "Войти в этот аккаунт"}
+          {action.purpose === "register" ? "Создать аккаунт" : action.purpose === "reset" ? "Сохранить новый пароль" : "Войти в этот аккаунт"}
         </Btn>}
         {!busy && !action && <Btn soft onClick={backToLogin}>Запросить новое письмо</Btn>}
         {!busy && error && link?.token && !action && <Btn soft onClick={() => recheck((n) => n + 1)}>Проверить ссылку снова</Btn>}
-        {action?.purpose !== "reset" && action?.switchAccount && <Btn soft disabled={busy} onClick={backToLogin}>Остаться в текущем аккаунте</Btn>}
+        {action?.purpose !== "reset" && action?.switchAccount && <Btn soft disabled={busy} onClick={backToLogin}>Остаться в текущем аккаунте</Btn>}
       </>}
       {view === "waiting" && <>
         <p role={["failed", "expired"].includes(status) ? "alert" : "status"}>
@@ -279,17 +279,17 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
             const operation = pending.kind === "recover" ? "recover" : "resend";
             if (email) request(operation, { email });
             else navigate(operation, false);
-          }}>{seconds > 0 ? `Повтор через ${seconds} с` : "Отправить письмо еще раз"}</Btn>
+          }}>{seconds > 0 ? `Повтор через\u00a0${seconds}\u00a0с` : "Отправить письмо ещё раз"}</Btn>
           <Btn soft disabled={busy} onClick={() => navigate(pending.kind === "recover" ? "recover" : "register")}>Другая почта</Btn>
         </div>
       </>}
-      {view === "updated" && <><p role="status">Пароль изменен. Прежние сеансы завершены. Войди с новым паролем.</p>
+      {view === "updated" && <><p role="status">Пароль изменён. Прежние сеансы завершены. Войди с новым паролем.</p>
         <Btn onClick={backToLogin}>Войти</Btn></>}
       <ErrorText id="account-error" text={error} />
       {["login", "recover", "resend", "register"].includes(view) && <Btn type="submit"
         disabled={busy || (view === "login" ? !accountPasswordPattern.test(password)
           : seconds > 0 || view === "register" && !form.consent)}>
-        {view === "login" ? "Войти" : seconds > 0 ? `Повтор через ${seconds} с`
+        {view === "login" ? "Войти" : seconds > 0 ? `Повтор через\u00a0${seconds}\u00a0с`
           : view === "register" ? "Подтвердить почту" : "Отправить письмо"}
       </Btn>}
       {view === "login" ? (
@@ -299,7 +299,7 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
         </div>
       ) : !["link", "updated"].includes(view) && (
         <div className="row loginActions">
-          <Btn soft disabled={busy} onClick={() => { if (form.email) setEmail(form.email); navigate("login"); }}>Ко входу</Btn>
+          <Btn soft disabled={busy} onClick={() => { if (form.email) setEmail(form.email); navigate("login"); }}>Ко входу</Btn>
           {registrationConflict && <Btn soft onClick={() => { setEmail(form.email); navigate("recover"); }}>Восстановить доступ</Btn>}
         </div>
       )}
@@ -330,8 +330,8 @@ export function PasswordChangeForm({ Btn, ErrorText, onSuccess }) {
   return (
     <form className="stack loginForm accountForm" onSubmit={submit} aria-busy={busy}>
       <PasswordInput title="Текущий пароль" existing value={current} change={setCurrent} disabled={busy} />
-      <PasswordInput title="Новый пароль из 6 цифр" value={password} change={setPassword} disabled={busy} />
-      <p>После смены пароля другие сеансы завершатся.</p>
+      <PasswordInput title="Новый пароль из 6 цифр" value={password} change={setPassword} disabled={busy} />
+      <p>После смены пароля другие сеансы завершатся.</p>
       <ErrorText text={error} />
       <Btn type="submit" disabled={busy || !accountPasswordPattern.test(current) || !accountPasswordPattern.test(password)}>
         Сменить пароль

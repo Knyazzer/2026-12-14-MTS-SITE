@@ -5,8 +5,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { radioStream, comdi } from "./media-config.mjs";
-import { defaults } from "./editor/shared.mjs";
-import { days, forecastStations, predictions, questions, quizResults } from "./content.js";
+import { defaults, keepPrepositions } from "./editor/shared.mjs";
+import { captions, days, forecastStations, predictions, questions, quizResults } from "./content.js";
 import { cityPoint, mapRegionOf } from "./map-geography.mjs";
 
 test("Метки городов попадают в контуры восьми зон музыкальной карты", () => {
@@ -22,10 +22,9 @@ test("Метки городов попадают в контуры восьми 
   assert.equal(ringsByZone.size, 8);
   assert.doesNotMatch(svg, /id="claimed-territories"/);
   const cities = JSON.parse(readFileSync(new URL(import.meta.resolve("russia-cities-data/russia-cities.json")), "utf8"));
-  const cityLabel = (label) => label.replaceAll("ё", "е").replaceAll("Ё", "Е");
   let excluded = 0;
   for (const { name, region, coords } of cities) {
-    const city = [cityLabel(name), cityLabel(region.fullname), cityLabel(region.district), coords.lat, coords.lon];
+    const city = [name, region.fullname, region.district, coords.lat, coords.lon];
     const zone = mapRegionOf(city);
     if (zone === null) {
       excluded += 1;
@@ -51,7 +50,7 @@ test("Метки городов попадают в контуры восьми 
   assert.equal(cities.length - excluded, 1102);
 });
 
-test("Тексты первого окошка набраны без буквы ё и висящих предлогов", () => {
+test("Тексты первого окошка сохраняют ё и неразрывные пробелы", () => {
   const copy = [
     ...days[1],
     ...questions.flat(),
@@ -60,9 +59,16 @@ test("Тексты первого окошка набраны без буквы 
   const breakAfterShortWord =
     /(?<![\p{L}-])(?:а|в|во|для|до|за|и|из|к|на|не|но|о|об|обо|от|по|под|при|с|со|среди|у|благодаря)[ \t]/iu;
   for (const text of copy) {
-    assert.doesNotMatch(text.normalize("NFC"), /[\u0401\u0451]/u, text);
     assert.doesNotMatch(text, breakAfterShortWord, text);
   }
+  assert.ok(questions.flat().includes("Всё планирую заранее"));
+  assert.match(quizResults[0].description, /ёлка наряжена/u);
+});
+
+test("Подписи календаря, открыток и предсказаний не разрываются после предлогов", () => {
+  const copy = [...days.slice(1).flat(), ...captions, ...predictions, ...forecastStations.map(({ name }) => name)];
+  for (const text of copy) assert.equal(keepPrepositions(text), text);
+  assert.equal(keepPrepositions("В эфире · из-за погоды"), "В\u00a0эфире · из-за\u00a0погоды");
 });
 
 test("У BRAIN пять частот и общий набор из 45 предсказаний без нумерации и точек", () => {
@@ -71,7 +77,7 @@ test("У BRAIN пять частот и общий набор из 45 предс
   assert.equal(predictions.length, 45);
   assert.equal(new Set(predictions).size, 45);
   for (const text of predictions) {
-    assert.doesNotMatch(text, /[\dёЁ]|\.$/u, text);
+    assert.doesNotMatch(text, /\d|\.$/u, text);
   }
 });
 
@@ -86,8 +92,7 @@ test("Оба макета содержат эфир и все 50 записей 
   const [site, review] = files.map((name) => readFileSync(name, "utf8"));
   assert.ok(review.includes(site.replaceAll("&", "&amp;").replaceAll('"', "&quot;")));
   const cityData = site.split(",CITIES=")[1].split(";")[0];
-  assert.doesNotMatch(cityData, /[\u0401\u0451]/u);
-  assert.ok(JSON.parse(cityData).some(([name]) => name === "Орел"));
+  assert.ok(JSON.parse(cityData).some(([name]) => name === "Орёл"));
   assert.equal(defaults.stream, radioStream);
   assert.ok(site.includes("media-src data: blob: " + radioStream));
   assert.ok(site.includes("https://broadcast.comdi.com/widget/static/js/embed-player.js"));

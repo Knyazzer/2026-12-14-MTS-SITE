@@ -5,6 +5,7 @@ import { startRelay } from "./relay.mjs";
 import { startGateway } from "./gateway.mjs";
 import { createMailSender, startWorker, maintain } from "./mail.mjs";
 import { connect, diagnostics } from "./services.mjs";
+import { configuredAdmins } from "./auth.mjs";
 
 async function serve(server, port) {
   server.listen(port, "0.0.0.0");
@@ -18,6 +19,9 @@ async function start() {
   const origin = env.MTS_PUBLIC_ORIGIN;
   if (!origin || new URL(origin).protocol !== "https:" || new URL(origin).origin !== origin) throw Error("Нужен HTTPS origin");
   const accounts = env.MTS_ACCOUNTS === "email";
+  const initialAdmins = configuredAdmins(env.MTS_ADMIN_EMAILS);
+  if (accounts && ["api", "gateway"].includes(role) && !initialAdmins.size)
+    throw Error("Укажите MTS_ADMIN_EMAILS для единого входа администраторов");
   const key = env.MTS_MAIL_KEY;
   if (accounts && ["api", "worker"].includes(role) && !/^[0-9a-f]{64}$/i.test(key ?? "")) throw Error("Проверьте ключ очереди");
   const deps = await connect(role, env.MTS_DATABASE_URL, env.MTS_REDIS_URL);
@@ -25,10 +29,10 @@ async function start() {
   if (role === "api") {
     const server = editorServer(null, {
       store: postgresStore({ ...deps, key }), metrics: deps.metrics,
-      publicOrigin: origin, accounts,
+      publicOrigin: origin, accounts, initialAdmins,
     });
     service = { server, close: () => new Promise(resolve => server.close(resolve)) };
-  } else if (role === "gateway") service = await startGateway({ ...deps, origin, accounts });
+  } else if (role === "gateway") service = await startGateway({ ...deps, origin, accounts, initialAdmins });
   else if (role === "relay") service = await startRelay(deps);
   else if (accounts) {
     const send = createMailSender(env.MTS_PARTICIPANT_SMTP_URL, env.MTS_PARTICIPANT_MAIL_FROM, origin);

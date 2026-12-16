@@ -6,7 +6,7 @@ print -r -- "Редакция   $base/admin"
 print -r -- "Участник   $base/"
 if /usr/bin/curl -fsS --noproxy '*' --max-time 1 "$base/healthz" >/dev/null 2>&1; then
   print -r -- "Кабинет уже запущен."
-  /usr/bin/open "$base/admin"
+  /usr/bin/open "$base/"
   exit 0
 fi
 for runtime in "$HOME"/.nvm/versions/node/v24*/bin/node(N) /opt/homebrew/bin/node /usr/local/bin/node "${commands[node]:-}"; do
@@ -17,7 +17,7 @@ for runtime in "$HOME"/.nvm/versions/node/v24*/bin/node(N) /opt/homebrew/bin/nod
     (
       for attempt in {1..30}; do
         if /usr/bin/curl -fsS --noproxy '*' --max-time 1 "$base/healthz" >/dev/null 2>&1; then
-          /usr/bin/open "$base/admin"
+          /usr/bin/open "$base/"
           break
         fi
         sleep .25

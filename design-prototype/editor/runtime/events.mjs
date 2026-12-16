@@ -43,6 +43,6 @@ export async function publishChanges(db, { path, b, config }, result) {
         }
       }
     }
-  } else if (!["/admin/api/answer-key", "/admin/api/answer-draw"].includes(path)) return;
+  } else if (!["/admin/api/answer-key", "/admin/api/answer-draw", "/admin/api/user-role"].includes(path)) return;
   await db.emit("admin", { type: "update", id: changed });
 }

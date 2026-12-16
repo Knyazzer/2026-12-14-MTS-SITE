@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
@@ -12,11 +12,25 @@ import { answerSnapshot, eligibleAnswers } from "./answer-draw.mjs";
 import { regions, defaults, phaseAt, topTracks, csv, queues, maxDocumentBytes } from "./shared.mjs";
 import { profileCities } from "./profile-cities.mjs";
 
-test("Публичный сайт и защищенный кабинет с паролем из шести знаков", async (t) => {
+const staffEmail = "editor@mts.ru";
+const initialAdmins = new Set([staffEmail]);
+function existingStaffSession(dir) {
+  const secret = randomBytes(32).toString("hex");
+  const profile = JSON.stringify({ email: staffEmail, first: "Мария", last: "Орлова", city: 0, company: "МТС", verified: true });
+  const db = new DatabaseSync(join(dir, "radio.sqlite"));
+  try {
+    db.prepare("INSERT OR IGNORE INTO participant_accounts(email,profile,consent_at) VALUES(?,?,?)")
+      .run(staffEmail, profile, Date.now());
+    db.prepare("INSERT INTO participant_sessions VALUES(?,?,?)")
+      .run(createHash("sha256").update(secret).digest("hex"), profile, Date.now() + 60000);
+  } finally { db.close(); }
+  return "radioMember=" + secret;
+}
+
+test("Публичный сайт и кабинет с общей сессией участника", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "radio-preview-"));
-  const editorPassword = randomBytes(3).toString("hex");
   const origin = "https://mts.test";
-  const server = editorServer(dir, { publicOrigin: origin, editorPassword }).listen(0, "127.0.0.1");
+  const server = editorServer(dir, { publicOrigin: origin, initialAdmins }).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(async () => {
     await new Promise((resolve) => server.close(resolve));
@@ -66,18 +80,29 @@ test("Публичный сайт и защищенный кабинет с па
   assert.equal((await request("/local/entry", { data: {} })).status, 403);
   assert.equal((await request("/admin")).status, 200);
   assert.equal((await request("/admin/api/state")).status, 401);
+  assert.equal((await request("/admin/api/users", { cookie: guestCookie })).status, 401);
   assert.equal((await request("/admin", { host: "other.test" })).status, 403);
   assert.deepEqual(await (await request("/admin/api/session")).json(), { login: null });
-  assert.equal((await request("/admin/api/setup", { data: { password: editorPassword } })).status, 404);
-  const login = await request("/admin/api/login", { data: { password: editorPassword } });
-  assert.equal(login.status, 200);
-  const [cookie] = login.headers["set-cookie"];
-  assert.match(cookie, /; Secure$/);
+  assert.equal((await request("/admin/api/setup", { data: {} })).status, 404);
+  assert.equal((await request("/admin/api/login", { data: {} })).status, 404);
+  assert.equal((await request("/admin/preview?door=9")).status, 401);
+  const cookie = existingStaffSession(dir);
+  assert.deepEqual((await request("/admin/api/session", { cookie })).json(), { login: staffEmail });
+  const preview = await request("/admin/preview?door=9", { cookie });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers["cache-control"], "no-store");
+  assert.match(preview.bytes.toString(), /name="radio-admin-preview" content="1"/);
+  assert.doesNotMatch(home.bytes.toString(), /name="radio-admin-preview"/);
   const result = await request("/admin/api/state", { cookie: cookie.split(";")[0] });
   assert.equal(result.status, 200);
   assert.equal(result.headers["cache-control"], "no-store");
   assert.equal((await request("/admin")).headers["cache-control"], "no-store");
   assert.deepEqual((await result.json()).rows, []);
+  const users = await request("/admin/api/users", { cookie: cookie.split(";")[0] });
+  assert.equal(users.status, 200);
+  assert.equal(users.headers["cache-control"], "no-store");
+  assert.deepEqual(users.json(), { users: [{ email: staffEmail, name: "Мария Орлова", company: "МТС", city: "Москва",
+    migrated: false, admin: true, canRevokeAdmin: false }], total: 1, page: 1, pages: 1 });
   const rulesUrl = "/documents/rules.pdf";
   const consentUrl = "/documents/consent.pdf";
   const pdf = (version) => Buffer.from(`%PDF-1.7\n% ${version}\n%%EOF\n`);
@@ -171,21 +196,16 @@ test("Публичный сайт и защищенный кабинет с па
   assert.equal(ranked.find((x) => x.id === fourthPlace).likes, 2);
   assert.equal(ranked.find((x) => x.id === firstPlace).email, "private@example.org");
   assert.ok(!JSON.stringify(ranked).includes("fixture-voter-"));
-  const replacement = editorPassword[0] === "A" ? "B" + editorPassword.slice(1) : "A" + editorPassword.slice(1);
-  const rotation = await request("/admin/api/password", { cookie: cookie.split(";")[0],
-    data: { old: editorPassword, password: replacement } });
-  assert.equal(rotation.status, 200);
+  assert.equal((await request("/admin/api/password", { cookie, data: {} })).status, 404);
+  assert.equal((await request("/local/account-logout", { cookie, data: {} })).status, 200);
   assert.equal((await request("/admin/api/state", { cookie: cookie.split(";")[0] })).status, 401);
-  assert.equal((await request("/admin/api/login", { data: { password: editorPassword } })).status, 401);
-  assert.equal((await request("/admin/api/login", { data: { password: replacement } })).status, 200);
 });
 
 test("Подтвержденные ответы и неизменяемый протокол розыгрыша", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "radio-draw-"));
-  const password = randomBytes(8).toString("hex");
   const messages = new Map();
   const server = editorServer(dir, {
-    editorPassword: password,
+    initialAdmins: new Set(["anna@mts.ru"]),
     sendParticipantMail: async (email, message) => messages.set(email, message),
   }).listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -241,10 +261,10 @@ test("Подтвержденные ответы и неизменяемый пр
     await send(who, "/local/entry", { ...entry, text: response });
     await send(who, "/local/entry", { ...entry, text: response }, 422);
   }
-  const admin = (route, data, status) => send("admin", "/admin/api/" + route, data, status);
+  const admin = (route, data, status) => send("anna", "/admin/api/" + route, data, status);
   const foreignCity = { name: " Алматы ", country: "Казахстан", version: 0 };
-  await admin("foreign-city", foreignCity, 401);
-  await admin("login", { password });
+  await send("ivan@mts.ru", "/admin/api/foreign-city", foreignCity, 401);
+  assert.deepEqual(await admin("session"), { login: "anna@mts.ru" });
   await admin("foreign-city", foreignCity);
   await admin("foreign-city", { ...foreignCity, name: "алматы", version: 1 }, 409);
   await admin("foreign-city", { name: "Ереван", country: "Армения", version: 0 }, 409);
@@ -356,8 +376,8 @@ test("Этапы по московскому времени", () => {
 test("Сервер кабинета и восемь типов заявок", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "radio-test-"));
   let server, base;
-  async function boot(editorPassword) {
-    server = editorServer(dir, { editorPassword }).listen(0, "127.0.0.1");
+  async function boot() {
+    server = editorServer(dir, { initialAdmins }).listen(0, "127.0.0.1");
     await once(server, "listening");
     base = "http://127.0.0.1:" + server.address().port;
   }
@@ -365,10 +385,7 @@ test("Сервер кабинета и восемь типов заявок", as
     if (server?.listening) await new Promise((resolve) => server.close(resolve));
     rmSync(dir, { recursive: true });
   });
-  assert.throws(() => editorServer(dir), /MTS_EDITOR_PASSWORD/);
-  assert.throws(() => editorServer(dir, { editorPassword: "12345" }), /от 6 до 256/);
-  const login = { password: String(randomInt(100000, 1000000)) };
-  await boot(login.password);
+  await boot();
   const cookie = {};
   async function call(path, who = "admin", data, code = 200, origin = base) {
     const res = await fetch(base + path, {
@@ -392,11 +409,10 @@ test("Сервер кабинета и восемь типов заявок", as
     state = () => endpoint("state");
   assert.deepEqual(await getSession(), { login: null });
   await endpoint("state", undefined, 401);
-  await call("/admin/api/login", "admin", login, 403, "http://outside.invalid");
-  await endpoint("setup", login, 404);
-  await endpoint("login", { password: "incorrect" }, 401, "guest");
-  await endpoint("login", login);
-  await endpoint("login", login, 200, "second");
+  cookie.admin = existingStaffSession(dir);
+  cookie.second = existingStaffSession(dir);
+  await call("/admin/api/settings", "admin", {}, 403, "http://outside.invalid");
+  assert.deepEqual(await getSession(), { login: staffEmail });
   const first = await state();
   assert.equal(
     first.rows.some((x) => "hash" in x),
@@ -505,20 +521,13 @@ test("Сервер кабинета и восемь типов заявок", as
   await create("chat", {}, 422);
   await endpoint("settings", { version: 0, config: defaults }, 409);
   await endpoint("settings", { version: 1, config: { ...defaults, stream: "http://example.org" } }, 422);
-  const replacement = randomBytes(18).toString("hex");
-  await endpoint("password", { old: login.password, password: replacement });
+  await call("/local/account-logout", "second", {});
   await endpoint("state", undefined, 401, "second");
-  await endpoint("login", login, 401, "second");
-  login.password = replacement;
-  await endpoint("login", login, 200, "second");
-  await endpoint("logout-all", {});
-  await endpoint("state", undefined, 401, "second");
-  await endpoint("state", undefined, 401);
+  assert.deepEqual(await getSession(), { login: staffEmail });
   await new Promise((resolve) => server.close(resolve));
   await boot();
-  await endpoint("login", login);
   assert.equal((await state()).config.chat, false);
   assert.equal((await state()).rows.filter((x) => !x.sample).length, 11);
-  await endpoint("logout", {});
+  await call("/local/account-logout", "admin", {});
   await endpoint("state", undefined, 401);
 });

@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { WebSocketServer } from "ws";
-import { body, readBody, check, digest } from "./runtime/common.mjs";
-import { readCookie } from "./runtime/auth.mjs";
+import { body, readBody, check } from "./runtime/common.mjs";
+import { configuredAdmins, readAdminSession, readCookie } from "./runtime/auth.mjs";
 import { sqliteStore } from "./runtime/sqlite.mjs";
 import { participant } from "./runtime/participant.mjs";
 import { editor } from "./runtime/editor.mjs";
@@ -14,8 +14,8 @@ import { admission } from "./runtime/admission.mjs";
 import { participantMailFonts } from "./participant-code-mail.mjs";
 import { accountLinkPath } from "./account-contract.mjs";
 import { createMailSender } from "./runtime/mail.mjs";
-import { phaseAt, siteDocuments, documentUrl, maxDocumentBytes } from "./shared.mjs";
-import { publicDelivery } from "./delivery.mjs";
+import { adminPreviewPath, phaseAt, siteDocuments, documentUrl, maxDocumentBytes } from "./shared.mjs";
+import { publicDelivery, withAdminPreview } from "./delivery.mjs";
 const root = fileURLToPath(new URL(".", import.meta.url));
 const documentMime = "application/pdf";
 const documentRoutes = Object.fromEntries(
@@ -36,14 +36,17 @@ const publicFiles = {
 };
 
 // Preview instances have no relay. Invalidate the local view without putting any data on this channel.
-function previewSocket(server, publicOrigin) {
+function previewSocket(server, publicOrigin, authorizeAdmin) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 128 });
   let revision = 0;
-  server.on("upgrade", (req, socket, head) => {
+  server.on("upgrade", async (req, socket, head) => {
     socket.on("error", () => socket.destroy());
     const origin = publicOrigin || "http://127.0.0.1:" + server.address().port;
     if (req.headers.origin !== origin || req.headers.host !== new URL(origin).host ||
         !/^\/(local|admin)\/ws\?/.test(req.url)) return socket.destroy();
+    if (req.url.startsWith("/admin/ws?") && !await authorizeAdmin(req.headers).catch(() => null))
+      return socket.destroy();
+    if (socket.destroyed) return;
     sockets.handleUpgrade(req, socket, head, (ws) => {
       ws.on("error", () => ws.terminate());
       ws.on("message", () => ws.close(1008));
@@ -61,14 +64,24 @@ function previewSocket(server, publicOrigin) {
   };
 }
 
-export function editorServer(folder, { publicOrigin, editorPassword, sendParticipantMail,
-  accounts = Boolean(sendParticipantMail), store, metrics } = {}) {
+export function editorServer(folder, { publicOrigin, sendParticipantMail,
+  accounts = Boolean(sendParticipantMail), store, metrics, initialAdmins = new Set() } = {}) {
   if (publicOrigin) {
     const url = new URL(publicOrigin);
     check(url.protocol === "https:" && url.origin === publicOrigin, "Нужен канонический HTTPS-адрес");
   }
   const deliver = publicOrigin && publicDelivery(accounts);
-  const database = store ?? sqliteStore(folder, publicOrigin, editorPassword);
+  const database = store ?? sqliteStore(folder, publicOrigin);
+  const authorizeAdmin = (headers) => database.transaction(true, async ({ get }) => {
+    const config = JSON.parse((await get("SELECT data FROM settings WHERE id=1")).data);
+    return readAdminSession(get, readCookie(headers, "radioMember"), config, initialAdmins);
+  });
+  const localSite = () => readFileSync(join(root, "../../RadioMTS-design.html"), "utf8")
+    .replace("<head>", '<head><meta name="radio-local" content="1">')
+    .replace("<head>", accounts ? '<head><meta name="radio-accounts" content="email">' : "<head>")
+    .replace("connect-src data: blob:", "connect-src 'self' data: blob:")
+    .replace("media-src data: blob:", "media-src https: data: blob:")
+    .replace("frame-src 'self' https://broadcast.comdi.com", "frame-src 'self' https:");
   const admit = admission(metrics);
   const mediaLog = new Map();
   let preview, previousPhase;
@@ -78,6 +91,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
       post = req.method === "POST",
       origin = publicOrigin || "http://127.0.0.1:" + server.address().port;
     const home = resource === "/" || (accounts && resource === accountLinkPath);
+    const adminPreview = resource === adminPreviewPath;
     const uploadDocument = post && Object.hasOwn(documentUploadRoutes, path) && documentUploadRoutes[path];
     let mediaOperation = !post && resource.startsWith("/local/media/") ? "card_download"
       : !post && resource.startsWith("/admin/media/") ? "editor_media_download"
@@ -120,7 +134,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     res.setHeader(
       "Content-Security-Policy",
-      home
+      home || adminPreview
         ? "frame-ancestors 'none'; base-uri 'none';"
         : "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'",
     );
@@ -144,15 +158,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         let [file, type] = publicFiles[path];
         return send(readFileSync(join(root, file)), type);
       }
-      if (!post && home) {
-        const site = readFileSync(join(root, "../../RadioMTS-design.html"), "utf8")
-          .replace("<head>", '<head><meta name="radio-local" content="1">')
-          .replace("<head>", accounts ? '<head><meta name="radio-accounts" content="email">' : "<head>")
-          .replace("connect-src data: blob:", "connect-src 'self' data: blob:")
-          .replace("media-src data: blob:", "media-src https: data: blob:")
-          .replace("frame-src 'self' https://broadcast.comdi.com", "frame-src 'self' https:");
-        return send(site, "text/html; charset=utf-8");
-      }
+      if (!post && home) return send(localSite(), "text/html; charset=utf-8");
       if (post)
         check(
           req.headers.origin === origin &&
@@ -162,6 +168,10 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         );
       const release = admit(req);
       try {
+        if (!post && adminPreview) {
+          check(await authorizeAdmin(req.headers), "Войдите на сайт с аккаунтом администратора", 401);
+          return send(deliver?.adminPreview ?? withAdminPreview(localSite()), "text/html; charset=utf-8");
+        }
         const cookies = [];
         if (!post && Object.hasOwn(documentRoutes, resource)) {
           const kind = documentRoutes[resource];
@@ -173,10 +183,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         }
         let b = {};
         if (uploadDocument) {
-          const sid = digest(readCookie(req.headers, "radioEditor"));
-          const session = await database.transaction(true, (db) =>
-            db.get("SELECT 1 FROM sessions WHERE hash=? AND expires>?", sid, Date.now()));
-          check(session, "Войдите в кабинет", 401);
+          check(await authorizeAdmin(req.headers), "Войдите на сайт с аккаунтом администратора", 401);
           // Buffer outside the transaction and recheck the session before publishing.
           const file = await readBody(req, maxDocumentBytes);
           b = { file, filename: req.headers["x-document-name"] };
@@ -192,7 +199,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
           const settings = await db.get("SELECT * FROM settings WHERE id=1");
           const config = JSON.parse(settings.data);
           const context = {
-            settings, config, b, post, root, uploadDocument, publicOrigin, accounts, sendParticipantMail, metrics,
+            settings, config, b, post, root, uploadDocument, publicOrigin, accounts, sendParticipantMail, metrics, initialAdmins,
             path: post ? path : resource, query: new URLSearchParams(path.split("?")[1]),
             key: req.headers["idempotency-key"],
             send: (content, type, code = 200) => ({ content, type, code }),
@@ -230,7 +237,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
     }
   });
   if (!store) {
-    preview = previewSocket(server, publicOrigin);
+    preview = previewSocket(server, publicOrigin, authorizeAdmin);
     const timer = setInterval(() => {
       database.transaction(true, async ({ get }) => {
         const phase = phaseAt(JSON.parse(get("SELECT data FROM settings").data));
@@ -255,7 +262,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const sendParticipantMail = smtp && from && createMailSender(smtp, from, publicOrigin || "http://127.0.0.1:" + port);
   editorServer(folder, {
     publicOrigin,
-    editorPassword: process.env.MTS_EDITOR_PASSWORD,
+    initialAdmins: configuredAdmins(process.env.MTS_ADMIN_EMAILS),
     sendParticipantMail,
   }).listen(port, publicOrigin ? "0.0.0.0" : "127.0.0.1", () =>
     console.log("Кабинет редактора «Радио МТС» запущен"),

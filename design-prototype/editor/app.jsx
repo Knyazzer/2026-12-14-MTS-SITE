@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { useState as state, useEffect as effect, useRef as ref } from "react";
+import { useState as state, useEffect as effect, useRef as ref, useCallback } from "react";
 import { saveMedia } from "../download";
 import {
   Check,
@@ -9,11 +9,8 @@ import {
   Download,
   FileDown,
   X,
-  Eye,
-  EyeOff,
   Search,
   ArrowUpRight,
-  LockKeyhole,
   RotateCw,
   ShieldCheck,
   Menu,
@@ -28,13 +25,13 @@ import {
 } from "lucide-react";
 import {
   regions, states, sections, queues, onAir, csv, keyFor, trackKey, topTracks, phaseAt,
-  siteDocuments, documentUrl, maxDocumentBytes, chatBlockKey, chatModerator,
+  adminPreviewPath, siteDocuments, documentUrl, maxDocumentBytes, chatBlockKey, chatModerator,
 } from "./shared.mjs";
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 import { command, watch, rankStories } from "./stream";
-const sidebarSections = ["tracks", "stories", "chat", "stats", "settings"];
-const chatStates = { all: "Все", approved: "В чате", rejected: "Удаленные", pending: "Ожидают публикации" };
+const sidebarSections = ["tracks", "stories", "chat", "users", "stats", "settings"];
+const chatStates = { all: "Все", approved: "В чате", rejected: "Удалённые", pending: "Ожидают публикации" };
 const localTime = (ts) =>
   new Date(ts).toLocaleString("ru-RU", {
     day: "2-digit",
@@ -84,67 +81,18 @@ function Select({ label, value, onChange, options }) {
     </label>
   );
 }
-function Password({ title, name, fresh }) {
-  const [show, toggle] = state(false);
-  return (
-    <label>
-      {title}
-      <div className="pass">
-        <input
-          required
-          type={show ? "text" : "password"}
-          name={name}
-          maxLength={256}
-          minLength={fresh ? 6 : 1}
-          autoComplete={fresh ? "new-password" : "current-password"}
-        />
-        <button
-          type="button"
-          aria-label={show ? "Скрыть пароль" : "Показать пароль"}
-          onClick={() => toggle(!show)}
-        >
-          {show ? <EyeOff /> : <Eye />}
-        </button>
-      </div>
-    </label>
-  );
-}
-function Login({ onLogin }) {
-  const [err, error] = state(""),
-    [busy, lock] = state(false);
-  async function submit(e) {
-    e.preventDefault();
-    const password = new FormData(e.target).get("password");
-    error("");
-    lock(true);
-    try {
-      onLogin(await api("login", { password }));
-    } catch (e) {
-      error(e.message);
-      lock(false);
-    }
-  }
+function AdminAccess() {
   return (
     <main className="gate">
-      <form onSubmit={submit} className="paper login">
+      <section className="paper login">
         <div className="brand">
           <img src="/admin/logo.webp" alt="МТС" />
           Радио МТС
         </div>
-        <div>
-          <h1>Вход в кабинет редактора</h1>
-        </div>
-        <Password name="password" title="Пароль" />
-        {err && <p role="alert">{err}</p>}
-        <button disabled={busy} className="primary">
-          Войти
-          <ArrowUpRight />
-        </button>
-        <small>
-          <LockKeyhole />
-          Локальная версия · /admin
-        </small>
-      </form>
+        <h1>Админская панель</h1>
+        <p>Откройте сайт и войдите в аккаунт администратора.</p>
+        <a href="/" className="primary adminLink">На сайт <ArrowUpRight aria-hidden="true" /></a>
+      </section>
     </main>
   );
 }
@@ -165,7 +113,7 @@ function Panel() {
     tell(text);
     timer.current = setTimeout(() => tell(""), 3200);
   };
-  function leave() {
+  const leave = useCallback(() => {
     counter.current++;
     set(null);
     auth({ login: null });
@@ -173,7 +121,7 @@ function Panel() {
     expand(false);
     tell("");
     fail("");
-  }
+  }, []);
   async function refresh() {
     const n = ++counter.current;
     try {
@@ -267,15 +215,11 @@ function Panel() {
     lock(true);
     try {
       const result = await api(action, fields);
-      if (action.startsWith("logout")) {
-        leave();
-        return true;
-      }
       await refresh();
       if (msg) toast(msg);
       return result;
     } catch (e) {
-      if (e.status === 401 && action !== "password") leave();
+      if (e.status === 401) leave();
       else {
         toast(e.message);
         await refresh();
@@ -292,7 +236,7 @@ function Panel() {
         {error ? <button onClick={user?.login ? refresh : start}>{error} · Повторить</button> : "Загрузка…"}
       </main>
     );
-  if (!user.login) return <Login onLogin={auth} />;
+  if (!user.login) return <AdminAccess />;
   const rows = data.rows.filter((x) => demo || !x.sample);
   const jump = (key) => {
     go(key);
@@ -313,13 +257,11 @@ function Panel() {
             {drawer ? <X /> : <Menu />}
           </button>
           <img src="/admin/logo.webp" alt="МТС" />
-          Кабинет редактора
+          Админская панель
         </div>
         <div className="who">
           <span>{user.login}</span>
-          <button disabled={busy} onClick={() => mutate("logout")}>
-            Выйти
-          </button>
+          <a className="adminLink" href="/">На сайт <ArrowUpRight aria-hidden="true" /></a>
         </div>
       </header>
       <div className="shell">
@@ -347,10 +289,9 @@ function Panel() {
               />
               Показывать примеры
             </label>
-            <a href="/" target="_blank" rel="noopener">
-              Открыть макет сайта <ArrowUpRight />
+            <a href={adminPreviewPath}>
+              Предпросмотр окошек <ArrowUpRight aria-hidden="true" />
             </a>
-            <small>Локальная версия · МСК</small>
           </div>
         </aside>
         {drawer && <button className="veil" aria-label="Закрыть меню" onClick={() => expand(false)} />}
@@ -362,6 +303,8 @@ function Panel() {
           )}
           {tab === "stats" ? (
             <Stats {...props} />
+          ) : tab === "users" ? (
+            <Users onSessionExpired={leave} mutate={mutate} busy={busy} />
           ) : tab === "settings" ? (
             <Settings {...props} />
           ) : (
@@ -420,7 +363,7 @@ function Composer({ mutate, busy, enabled }) {
         />
       </label>
       <button className="primary" disabled={!enabled || busy || !text.trim()}>
-        {enabled ? "Написать в чат" : "Чат отключен"}
+        {enabled ? "Написать в чат" : "Чат отключён"}
       </button>
     </form>
   );
@@ -719,7 +662,7 @@ function Leaders({ rows, region, chooseRegion, drill, country = false }) {
       <p className="hint">
         {rows.some((x) => x.sample) && <b>Включены примеры. </b>}Регион определяется по городу из профиля.
         Запросы объединяются по названию трека. На каждый трек учитывается один запрос от участника.
-        Отклоненные заявки исключены. {drill ? "Нажмите на трек, чтобы увидеть заявки." : ""}
+        Отклонённые заявки исключены. {drill ? "Нажмите на трек, чтобы увидеть заявки." : ""}
       </p>
       <div className={"chartsGrid " + (region ? "single" : "")}>
         {charts.map(([r, items]) => (
@@ -757,7 +700,7 @@ function StoryLeaders({ show, rows, ...props }) {
   return (
     <div className="stack">
       <p className="hint">
-        В топ входят опубликованные истории с лайками. При равном счете выше история, отправленная позже.
+        В топ входят опубликованные истории с лайками. При равном счёте выше история, отправленная позже.
       </p>
       {topics.map((topic) => {
         const leaders = rows.filter((x) => x.category === topic && x.storyRank)
@@ -1009,6 +952,108 @@ function Queue(props) {
     </div>
   );
 }
+function Users({ onSessionExpired, mutate, busy }) {
+  const [email, setEmail] = state("");
+  const [request, setRequest] = state({ page: 1, search: "" });
+  const [result, setResult] = state(null);
+  const heading = ref(null);
+  function load(page, search = request.search) {
+    setResult(null);
+    setRequest({ page, search });
+  }
+  function paginate(page) {
+    heading.current.focus();
+    window.scrollTo(0, 0);
+    load(page);
+  }
+  effect(() => {
+    let active = true;
+    const query = new URLSearchParams({ page: request.page });
+    if (request.search) query.set("q", request.search);
+    api("users?" + query).then((data) => {
+      if (active) setResult({ data });
+    }).catch((error) => {
+      if (!active) return;
+      if (error.status === 401) onSessionExpired();
+      else setResult({ failed: true });
+    });
+    return () => { active = false; };
+  }, [request, onSessionExpired]);
+  const { data, failed } = result ?? {};
+  async function changeRole(email, action) {
+    const message = action === "grant" ? "Администратор назначен" : "Роль администратора снята";
+    await mutate("user-role", { email, action }, message);
+    setResult(null);
+    setRequest((current) => ({ ...current }));
+  }
+  return (
+    <section className="stack usersPanel" aria-labelledby="users-title">
+      <div className="between heading">
+        <h1 id="users-title" tabIndex={-1} ref={heading}>{sections.users}</h1>
+        <button onClick={() => load(data?.page ?? request.page)} disabled={!result}>
+          <RotateCw aria-hidden="true" /> Обновить
+        </button>
+      </div>
+      <form className="usersSearch" role="search" onSubmit={(event) => {
+        event.preventDefault();
+        load(1, email.trim());
+      }}>
+        <label>
+          Поиск по почте
+          <input type="search" value={email} onChange={(event) => setEmail(event.target.value)} maxLength={160} />
+        </label>
+        <button>Найти</button>
+        {request.search && <button type="button" onClick={() => { setEmail(""); load(1, ""); }}>Сбросить</button>}
+      </form>
+      <small role="status">
+        {data ? `${request.search ? "Найдено" : "Всего"} · ${data.total.toLocaleString("ru-RU")}` :
+          !failed && "Загружаем список…"}
+      </small>
+      {failed && (
+        <div className="paper between">
+          <p role="alert">Не удалось загрузить список пользователей</p>
+          <button onClick={() => load(request.page)}>Повторить</button>
+        </div>
+      )}
+      {data && (data.users.length ? (
+        <ul className="paper usersList" role="list" aria-label="Зарегистрированные пользователи">
+          {data.users.map(({ email, name, company, city, migrated, admin, canRevokeAdmin }) => (
+            <li key={email}>
+              <div className="userIdentity">
+                <strong>{name || email}</strong>
+                {name && <span>{email}</span>}
+                {migrated && <small>Аккаунт перенесён</small>}
+              </div>
+              <dl className="userFacts">
+                <div><dt>Компания</dt><dd>{company || "—"}</dd></div>
+                <div><dt>Город</dt><dd>{city || "—"}</dd></div>
+                <div>
+                  <dt>Роль</dt>
+                  <dd>{admin ? "Администратор" : "Участник"}</dd>
+                  {!admin && <button className="roleButton" disabled={busy} onClick={() => changeRole(email, "grant")}
+                    aria-label={`Назначить администратором ${email}`}>Назначить</button>}
+                  {canRevokeAdmin && <button className="roleButton" disabled={busy} onClick={() => changeRole(email, "revoke")}
+                    aria-label={`Снять роль администратора у ${email}`}>Снять роль</button>}
+                </div>
+              </dl>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="paper empty">{request.search ? "Пользователи с такой почтой не найдены" : "Пока нет зарегистрированных пользователей"}</p>)}
+      {data?.pages > 1 && (
+        <div className="pager" role="group" aria-label="Страницы списка пользователей">
+          <button disabled={data.page === 1} onClick={() => paginate(data.page - 1)}>
+            <ChevronLeft aria-hidden="true" /> Назад
+          </button>
+          <span>{data.page} из {data.pages}</span>
+          <button disabled={data.page === data.pages} onClick={() => paginate(data.page + 1)}>
+            Далее <ChevronRight aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
 function Stats({ rows, data, jump }) {
   const [region, select] = state("");
   const { metrics, events } = data;
@@ -1142,8 +1187,7 @@ function DocumentUpload({ kind, published, mutate, busy }) {
 }
 function Settings({ data, mutate, busy, toast }) {
   const [c, change] = state(data.config),
-    [version, rev] = state(data.version),
-    [confirm, ask] = state(false);
+    [version, rev] = state(data.version);
   function input(k, label, type = "text", hint = "") {
     const props = { value: c[k], onChange: (e) => change({ ...c, [k]: e.target.value }) };
     return (
@@ -1228,7 +1272,7 @@ function Settings({ data, mutate, busy, toast }) {
               : phase < 0
                 ? "До старта"
                 : phase === 13
-                  ? "Эфир завершен"
+                  ? "Эфир завершён"
                   : "Сейчас открыто окошко №" + phase}
           </small>
         </section>
@@ -1262,13 +1306,13 @@ function Settings({ data, mutate, busy, toast }) {
             "url",
             "Прямая ссылка на MP4 или встраивание. Пустое поле оставляет демонстрационный ролик.",
           )}
-          {checkbox("chat", "Чат включен")}
+          {checkbox("chat", "Чат включён")}
         </section>
         <section className="paper stack">
           <h2>Вход участников</h2>
           {input(
             "domains",
-            "Разрешенные домены почты",
+            "Разрешённые домены почты",
             "area",
             "По одному в строке. Проверяется полное совпадение домена.",
           )}
@@ -1294,44 +1338,6 @@ function Settings({ data, mutate, busy, toast }) {
           </button>
         </div>
       </form>
-      <section className="paper stack">
-        <h2>Безопасность</h2>
-        <form
-          className="stack"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const form = e.target;
-            if (
-              await mutate(
-                "password",
-                Object.fromEntries(new FormData(form)),
-                "Пароль изменен. Остальные сеансы завершены",
-              )
-            )
-              form.reset();
-          }}
-        >
-          <Password title="Старый пароль" name="old" />
-          <Password title="Новый пароль от 6 знаков" name="password" fresh />
-          <div className="actions">
-            <button disabled={busy}>Сменить пароль</button>
-            <button type="button" className="block" onClick={() => ask(true)}>
-              Выйти на всех устройствах
-            </button>
-          </div>
-        </form>
-      </section>
-      {confirm && (
-        <Modal title="Завершить все сеансы?" close={() => ask(false)}>
-          <p>Потребуется снова войти в кабинет на всех устройствах, включая это.</p>
-          <div className="actions">
-            <button className="primary" onClick={() => mutate("logout-all")}>
-              Завершить сеансы
-            </button>
-            <button onClick={() => ask(false)}>Отмена</button>
-          </div>
-        </Modal>
-      )}
     </div>
   );
 }

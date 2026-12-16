@@ -72,11 +72,11 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const password = process.env.MTS_TEST_PASSWORD;
   assert.ok(password, "Запускать только через deploy/runtime/test.yaml");
   const owner = new pg.Pool({ database: "mts_test", host: "testdb", user: "postgres", password, max: 2 });
-  const appPassword = secret(), key = secret(), editorPassword = secret();
+  const appPassword = secret(), key = secret();
   const dir = mkdtempSync(join(tmpdir(), "mts-import-"));
   const cleanups = [() => owner.end(), () => rmSync(dir, { recursive: true })];
   t.after(async () => { for (const stop of cleanups.reverse()) await stop(); });
-  const source = sqliteStore(dir, origin, editorPassword);
+  const source = sqliteStore(dir, origin);
   const bytes = randomBytes(1024);
   const pdf = Buffer.from("%PDF-1.7\n% test\n%%EOF");
   const legacySession = secret();
@@ -110,11 +110,13 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await pool.query("SELECT 1 FROM blocks")).rowCount, 0);
   assert.equal((await pool.query("SELECT 1 FROM event_outbox")).rowCount, 0);
   t.diagnostic("Проверены байты вложения, повторная миграция, запрет DDL и откат записи с outbox");
-  const api = editorServer(null, { publicOrigin: origin, accounts: true, store, metrics: deps.metrics });
+  const initialAdmins = new Set([legacy.email, "second@mts.ru"]);
+  const api = editorServer(null, { publicOrigin: origin, accounts: true, store, initialAdmins, metrics: deps.metrics });
   const port = await listen(api);
   cleanups.push(() => api.close());
   const admin = client(port), a = client(port), other = client(port), guest = client(port);
-  await admin.send("/admin/api/login", { password: editorPassword });
+  const originalAdmin = client(port, { radioMember: legacySession });
+  assert.deepEqual(await originalAdmin.send("/admin/api/session"), { login: legacy.email });
   assert.deepEqual(await guest.send("/documents/consent.pdf"), pdf);
   await guest.send("/admin/api/documents/rules", pdf, 401);
   const messages = new Map();
@@ -146,6 +148,26 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   }
   await register(a, "first@mts.ru", 0);
   await register(other, "second@mts.ru", 0);
+  await admin.state();
+  assert.equal((await admin.send("/local/account-login", { email: "second@mts.ru", password: "012345" })).member.admin, true);
+  await a.send("/admin/api/users", undefined, 401);
+  await a.send("/admin/api/user-role", { email: "first@mts.ru", action: "grant" }, 401);
+  assert.deepEqual(await admin.send("/admin/api/users"), { total: 3, page: 1, pages: 1, users: [
+    { email: "first@mts.ru", name: "Тест Автор", company: "МТС", city: "Санкт-Петербург", migrated: false, admin: false, canRevokeAdmin: false },
+    { email: legacy.email, name: "Мария Орлова", company: "МТС", city: "Санкт-Петербург", migrated: true, admin: true, canRevokeAdmin: false },
+    { email: "second@mts.ru", name: "Тест Автор", company: "МТС", city: "Москва", migrated: false, admin: true, canRevokeAdmin: false },
+  ] });
+  assert.equal((await admin.send("/admin/api/users?q=LEGACY%40MTS.RU")).users[0]?.email, legacy.email);
+  assert.equal((await admin.send("/admin/api/users?q=%25")).total, 0);
+  const grantFirst = { email: "first@mts.ru", action: "grant" };
+  const grantKey = randomUUID();
+  await originalAdmin.send("/admin/api/user-role", grantFirst, 200, grantKey);
+  await originalAdmin.send("/admin/api/user-role", grantFirst, 200, grantKey);
+  await admin.send("/admin/api/user-role", grantFirst, 409);
+  await admin.send("/admin/api/user-role", { ...grantFirst, action: "revoke" }, 403);
+  await a.send("/admin/api/user-role", { email: legacy.email, action: "revoke" }, 403);
+  assert.equal((await a.state()).member.admin, true);
+  assert.equal((await originalAdmin.send("/admin/api/users?q=first")).users[0].canRevokeAdmin, true);
   await a.send("/local/account-code", { email: "first@mts.ru" }, 410);
   assert.equal((await a.state()).member.city, 1);
   assert.equal((await other.state()).member.cityName, "Москва");
@@ -165,9 +187,9 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   await until(() => messages.get(legacy.email)?.template === "recovery", "mock recovery mail");
   const { token, quickToken } = messages.get(legacy.email);
   const recoveryLetter = participantMail(messages.get(legacy.email), origin);
-  assert.match(recoveryLetter.text, /Войти без пароля/);
+  assert.match(recoveryLetter.text, /Войти без\s+пароля/);
   assert.match(recoveryLetter.html, /Сменить пароль/);
-  assert.doesNotMatch(recoveryLetter.text, /одноразовый код|код для входа/i);
+  assert.doesNotMatch(recoveryLetter.text, /одноразовый код|код для\s+входа/i);
   assert.notEqual(token, quickToken);
   assert.equal((await a.send("/local/account-link", { token: quickToken })).switchAccount, true);
   await a.send("/local/account-quick", { token: quickToken }, 409);
@@ -176,6 +198,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await oldBrowser.state()).member.email, legacy.email);
   await newBrowser.send("/local/account-quick", { token: quickToken }, 400);
   await recoveryBrowser.send("/local/account-reset", { token, password: "012345" });
+  await originalAdmin.send("/admin/api/state", undefined, 401);
   assert.equal((await oldBrowser.state()).member, null);
   assert.equal((await newBrowser.state()).member, null);
   assert.equal((await recoveryBrowser.state()).member, null);
@@ -197,7 +220,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   }, 202);
   await until(async () => (await rejected.send("/local/mail-status", { job: rejectedJob.job })).status === "failed", "SMTP failure");
   assert.equal((await rejected.state()).member, null);
-  const gateway = await startGateway({ ...deps, origin, accounts: true });
+  const gateway = await startGateway({ ...deps, origin, accounts: true, initialAdmins });
   const wsPort = await listen(gateway.server);
   cleanups.push(() => gateway.close());
   // Suppress Pub/Sub to prove that delivery survives the loss of a Redis wakeup.
@@ -211,6 +234,8 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const spectator = await subscribe(wsPort, guest, (await guest.state()).stream);
   const second = await subscribe(wsPort, other, (await other.state()).stream);
   const studio = await subscribe(wsPort, admin, (await admin.send("/admin/api/state")).stream, "admin");
+  const firstAdminStream = (await a.send("/admin/api/state")).stream;
+  const firstAdminSocket = await subscribe(wsPort, a, firstAdminStream, "admin");
   const chat = { kind: "chat", text: "Сообщение для проверки" };
   const id = randomUUID();
   const post = () => a.send("/local/entry", chat, 200, id);
@@ -285,6 +310,20 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   await termsBrowser.send("/local/account-complete", {
     token: termsToken, password: "012345", consent: true, consentVersion: terms.consentVersion,
   });
+  await a.send("/admin/api/user-role", { email: termsEmail, action: "grant" });
+  assert.equal((await termsBrowser.state()).member.admin, true);
+  const termsAdminStream = (await termsBrowser.send("/admin/api/state")).stream;
+  const termsAdminSocket = await subscribe(wsPort, termsBrowser, termsAdminStream, "admin");
+  await admin.send("/admin/api/user-role", { email: termsEmail, action: "revoke" }, 403);
+  await a.send("/admin/api/user-role", { email: termsEmail, action: "revoke" });
+  await until(() => termsAdminSocket.messages.some(m => m.type === "reset"), "delegated administrator revoked");
+  assert.deepEqual(await termsBrowser.send("/admin/api/session"), { login: null });
+  assert.equal((await termsBrowser.state()).member.admin, false);
+  await oldBrowser.send("/admin/api/user-role", { ...grantFirst, action: "revoke" });
+  await until(() => firstAdminSocket.messages.some(m => m.type === "reset"), "administrator websocket revoked");
+  await assert.rejects(subscribe(wsPort, a, firstAdminStream, "admin"), /403/);
+  await a.send("/admin/api/state", undefined, 401);
+  assert.equal((await a.state()).member.admin, false);
   const changed = await admin.send("/admin/api/rows?ids=" + story.id);
   assert.equal(changed.rows[0].rev, 1);
   assert.equal(changed.rows[0].storyRank, 1);

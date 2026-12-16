@@ -1,63 +1,57 @@
 import { accountAction, accountPaths } from "./account.mjs";
-import { profileCities, cityLabel } from "../profile-cities.mjs";
+import { profileCities, profileCityAt } from "../profile-cities.mjs";
 import { chatBlockKey, regions, queues, keyFor, phaseAt } from "../shared.mjs";
 import { regionOf } from "../../map-geography.mjs";
 import { topics } from "../../content.js";
 import { storyTextError } from "../../story-text.mjs";
 import { answerRounds } from "../answer-draw.mjs";
-import { allowed, binding } from "./auth.mjs";
+import { binding, hasAdminRole, participantAuthor, readMemberSession, writeMemberCookie } from "./auth.mjs";
 import { check, string, list, token, digest, unpack, mediaOf } from "./common.mjs";
-const cityName = (city) => cityLabel(city.name);
 
 export async function participant(db, context) {
   const { get, all, run, insert, rate } = db;
-  const { path, post, b, send, publicOrigin, accounts, cookie, setCookie, config, key } = context;
-  function cityAt(index) {
-    if (!Number.isSafeInteger(index) || index < 0) return undefined;
-    if (index < profileCities.length) return profileCities[index];
-    const foreign = config.foreignCities?.[index - profileCities.length];
-    return foreign && { name: foreign[0], region: { fullname: foreign[1] } };
-  }
+  const { path, post, b, send, publicOrigin, accounts, cookie, setCookie, config, key, initialAdmins } = context;
+  const cityAt = (index) => profileCityAt(index, config.foreignCities);
   if (publicOrigin && (path === "/local/check-email" ||
     (path === "/local/entry" && !accounts))) {
-    return send({ error: "Регистрация и прием заявок пока закрыты" }, undefined, 403);
+    return send({ error: "Регистрация и приём заявок пока закрыты" }, undefined, 403);
   }
   const visitor = cookie("radioVisitor");
   const id = /^[a-f0-9]{64}$/.test(visitor) ? visitor : token();
   const visitorHash = digest(id);
   if (id !== visitor) setCookie("radioVisitor", id, "/local", 86400 * 30);
-  const memberHash = digest(cookie("radioMember"));
-  const account = accounts && await get(
-    "SELECT profile FROM participant_sessions WHERE hash=? AND expires>?", memberHash, Date.now(),
-  );
-  const allowedParticipantEmail = (email) => allowed(config, email);
+  const memberSecret = cookie("radioMember");
+  const memberHash = digest(memberSecret);
+  const session = accounts && await readMemberSession(get, memberSecret, config);
+  const member = session?.member ?? null;
   async function withProfileCity(member) {
     const saved = await get("SELECT city FROM participant_cities WHERE email=?", member.email);
     const city = saved && cityAt(saved.city);
-    return city ? { ...member, city: saved.city, cityName: cityName(city) } : member;
+    return city ? { ...member, city: saved.city, cityName: city.name } : member;
+  }
+  async function memberView(member) {
+    return { ...await withProfileCity(member), admin: await hasAdminRole(get, member.email, initialAdmins) };
   }
   async function saveProfileCity(email, city) {
     await run("INSERT INTO participant_cities(email,city) VALUES(?,?) ON CONFLICT(email) DO UPDATE SET city=excluded.city",
       email, city);
-    await db.emit?.("user:" + digest("participant/" + email), { type: "mine" });
+    await db.emit?.("user:" + participantAuthor(email), { type: "mine" });
   }
-  const savedMember = account ? JSON.parse(account.profile) : null;
-  const member = savedMember && allowedParticipantEmail(savedMember.email) ? savedMember : null;
   if (!post && path === "/local/support-profile") {
     return send({ account: member?.verified ? {
-      id: digest("participant/" + member.email), name: [member.first, member.last].join(" ").trim(), email: member.email,
+      id: participantAuthor(member.email), name: [member.first, member.last].join(" ").trim(), email: member.email,
     } : null });
   }
   if (accountPaths.has(path)) {
     check(post, "Метод не поддерживается", 405);
     return accountAction(db, context, {
-      visitorHash, hasVisitor: id === visitor, member, memberHash, cityAt, saveProfileCity, withProfileCity,
+      visitorHash, hasVisitor: id === visitor, member, memberHash, cityAt, saveProfileCity, memberView,
     });
   }
   if (path === "/local/account-code" || path === "/local/account-verify")
     return send({ error: "Обнови страницу, чтобы войти по почте и паролю" }, undefined, 410);
   const profile = member?.email ?? string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
-  const author = member ? digest("participant/" + profile) : digest("visitor/" + id + "/" + profile);
+  const author = member ? participantAuthor(profile) : digest("visitor/" + id + "/" + profile);
   if (!post && path.startsWith("/local/media/")) {
     check(member?.verified, "Войди по рабочей почте, чтобы скачать открытку", 401);
     const value = path.slice("/local/media/".length);
@@ -75,7 +69,7 @@ export async function participant(db, context) {
         (!config.domains.trim() ||
           list(config.domains).includes(profile.split("@")[1]) ||
           list(config.allowed).includes(profile)),
-      "Адрес отсутствует в списке разрешенных",
+      "Адрес отсутствует в списке разрешённых",
     );
   }
   if (post && path === "/local/entry" && b.kind === "answers") await db.lock("round/" + b.round, true);
@@ -144,13 +138,18 @@ export async function participant(db, context) {
       return [byline, story.text, Number(row.likes), story.id, story.category, !!row.liked];
     });
     const documents = (await all("SELECT kind FROM site_documents")).map((row) => row.kind);
+    const viewer = member ? await memberView(member) : null;
+    if (viewer?.admin) {
+      // Upgrade existing participant sessions whose cookie was scoped to /local.
+      writeMemberCookie(setCookie, memberSecret, Math.max(0, Math.ceil((session.expires - Date.now()) / 1000)));
+    }
     return send({ config: visible, phase: phaseAt(config), chat, blocked, chatBlocked, mine, stories, documents,
-      member: member ? await withProfileCity(member) : null,
+      member: viewer,
       stream: await context.stream(binding(id, member ? memberHash : "")) });
   }
   check(post && id === visitor, "Обновите страницу участника", 403);
   if (path === "/local/profile-city") {
-    check(member, "Войдите с подтвержденной почтой", 401);
+    check(member, "Войдите с подтверждённой почтой", 401);
     check(cityAt(b.city), "Выберите город из списка");
     if (db.pg) {
       check(key, "Нужен идентификатор команды");
@@ -159,9 +158,9 @@ export async function participant(db, context) {
     }
     await rate("profile-city/" + author, 30, 60000);
     await saveProfileCity(member.email, b.city);
-    return send({ member: await withProfileCity(member) });
+    return send({ member: await memberView(member) });
   }
-  if (accounts) check(member, "Войдите с подтвержденной почтой", 401);
+  if (accounts) check(member, "Войдите с подтверждённой почтой", 401);
   check(!blocked, "Редактор ограничил доступ к отправке", 403);
   if (postingChat) check(!chatBlocked, "Модератор ограничил отправку сообщений в чат", 403);
   if (db.pg && ["/local/entry", "/local/story-like", "/local/event"].includes(path)) {
@@ -251,11 +250,11 @@ export async function participant(db, context) {
   if (!config.preview) {
     if (kind === "traditions" || kind === "chat")
       check(phase >= 8 && phase <= 12, "Доступно во время эфира");
-    if (kind === "answers") check(phase === b.round, "Прием ответов завершен");
+    if (kind === "answers") check(phase === b.round, "Приём ответов завершён");
     const door = { stories: 4, tracks: 2, cards: 6 }[kind];
-    if (door) check(phase >= door && phase < 13, "Прием закрыт");
+    if (door) check(phase >= door && phase < 13, "Приём закрыт");
   }
-  if (kind === "chat") check(config.chat, "Чат отключен");
+  if (kind === "chat") check(config.chat, "Чат отключён");
   if (kind === "air")
     Object.assign(row, {
       phone: string(b.phone, 40, 5),
@@ -289,20 +288,20 @@ export async function participant(db, context) {
       ? cityAt(currentProfile.city)
       : Number.isSafeInteger(b.cityId)
         ? cityAt(b.cityId)
-        : profileCities.find((candidate) => cityName(candidate) === row.city);
-    const region = city && regions[regionOf([cityName(city), city.region?.fullname, city.region?.district])];
-    check(region, "Укажите в профиле город, для которого определен регион");
+        : profileCities.find((candidate) => keyFor(candidate.name) === keyFor(row.city));
+    const region = city && regions[regionOf([city.name, city.region?.fullname, city.region?.district])];
+    check(region, "Укажите в профиле город, для которого определён регион");
     check(keyFor(row.text).length >= 2 && row.text.length <= 100);
     check(mine.length < 3, "Уже отправлено три трека");
     check(!mine.some((x) => keyFor(x.text) === keyFor(row.text)), "Этот трек уже предложен");
-    row.city = cityName(city);
+    row.city = city.name;
     row.region = region;
   }
   if (kind === "cards") check(mine.length < 5, "Исчерпан лимит открыток");
   if (kind === "answers") {
     check(answerRounds.includes(b.round));
     check(!await get("SELECT draw FROM answer_rounds WHERE round=? AND draw IS NOT NULL", b.round),
-      "Розыгрыш завершен, прием ответов закрыт", 409);
+      "Розыгрыш завершён, приём ответов закрыт", 409);
     if (member) Object.assign(row, { first: member.first, last: member.last, verified: true });
     row.round = b.round;
     const previous = mine.filter((x) => x.round === b.round);

@@ -2,7 +2,7 @@ const fs = require("fs"),
   path = require("path"),
   es = require("esbuild");
 const { comdi } = require("./media-config.mjs");
-const { profileCities, cityLabel } = require("./editor/profile-cities.mjs");
+const { profileCities } = require("./editor/profile-cities.mjs");
 const widget = fs.existsSync(".env.local")
   ? require("node:util").parseEnv(fs.readFileSync(".env.local", "utf8"))
   : {};
@@ -36,9 +36,9 @@ for (const entry of fs.readdirSync("assets", { recursive: true })) {
   }
 }
 const cities = profileCities.map((city) => [
-  cityLabel(city.name),
-  cityLabel(city.region?.fullname || city.name),
-  cityLabel(city.region?.district ?? "Центральный"),
+  city.name,
+  city.region?.fullname || city.name,
+  city.region?.district ?? "Центральный",
   city.coords?.lat ?? null,
   city.coords?.lon ?? null,
 ]);

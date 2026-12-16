@@ -184,7 +184,7 @@ async function forecastPostcard(frequency, prediction) {
   g.textBaseline = "top";
   g.fillStyle = "#fff";
   g.font = "500 44px Wide";
-  g.fillText("НА ЧАСТОТЕ BRAIN", 90, 112);
+  g.fillText("НА ЧАСТОТЕ BRAIN", 90, 112);
   g.font = "500 144px Wide";
   g.fillText(String(frequency), 90, 232);
   g.font = "500 48px Text";

@@ -64,12 +64,12 @@ services:
     environment:
       MTS_MIGRATION_URL: postgresql://postgres:${MTS_DB_PASSWORD}@db:5432/mts
       MTS_APP_PASSWORD: ${MTS_APP_PASSWORD}
-      MTS_EDITOR_PASSWORD: ${MTS_EDITOR_PASSWORD:-}
   api:
     <<: *node
     environment:
       <<: *env
       MTS_ROLE: api
+      MTS_ADMIN_EMAILS: ${MTS_ADMIN_EMAILS:-}
       MTS_MAIL_KEY: ${MTS_MAIL_KEY:-}
       MTS_MAIL_QUEUE_LIMIT: ${MTS_MAIL_QUEUE_LIMIT:-2000}
   gateway:
@@ -79,6 +79,7 @@ services:
     environment:
       <<: *env
       MTS_ROLE: gateway
+      MTS_ADMIN_EMAILS: ${MTS_ADMIN_EMAILS:-}
   relay:
     <<: *node
     environment:

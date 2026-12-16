@@ -1,7 +1,7 @@
 // Loaded by the existing dialog only after the visitor opens technical support.
-const statuses = { NEW: "Ожидает ответа", IN_PROGRESS: "В работе", CLOSED: "Закрыто" };
+const statuses = { NEW: "Ожидает ответа", IN_PROGRESS: "В работе", CLOSED: "Закрыто" };
 const topics = ["Общий вопрос", "Технический вопрос"];
-const failure = "Не удалось связаться с поддержкой. Попробуй ещё раз.";
+const failure = "Не удалось связаться с поддержкой. Попробуй ещё раз.";
 const label = t => (t.ticketId || "№ " + t.id) + " · " + t.subject;
 
 async function request(path, signal, data) {
@@ -170,7 +170,7 @@ export function createSupport({ h, state, ref, effect, Line, Btn, ErrorText }) {
     function recover(e) {
       e.preventDefault();
       const code = new FormData(e.currentTarget).get("code").trim().toUpperCase();
-      if (!/^[A-HJ-NP-Z2-9]{4}$/.test(code)) return fail("Проверь код из четырёх символов.");
+      if (!/^[A-HJ-NP-Z2-9]{4}$/.test(code)) return fail("Проверь код из четырёх символов.");
       run(async () => { await api("session/recover", { recoveryCode: code }); ticketDraft.current = null; reload(); });
     }
 
@@ -206,15 +206,15 @@ export function createSupport({ h, state, ref, effect, Line, Btn, ErrorText }) {
       </form>}
       <ErrorText text={error} />
       {guest && view !== "recover" && <div className="stack">
-        {recovery && <p role="status">Код восстановления переписки — <strong>{recovery.code}</strong>.
-          {recovery.until && " Действует до " + recovery.until + "."} Сохрани его в надёжном месте.</p>}
+        {recovery && <p role="status">Код восстановления переписки&nbsp;— <strong>{recovery.code}</strong>.
+          {recovery.until && " Действует до\u00a0" + recovery.until + "."} Сохрани его в надёжном месте.</p>}
         {current && !recovery && <button className="link" disabled={busy} onClick={() => run(getCode)}>Получить код восстановления</button>}
-        {!current && <button className="link" disabled={busy} onClick={() => { fail(""); show("recover"); }}>Восстановить переписку по коду</button>}
+        {!current && <button className="link" disabled={busy} onClick={() => { fail(""); show("recover"); }}>Восстановить переписку по коду</button>}
         {visitor && <button className="link" disabled={busy} onClick={() => {
-          if (window.confirm("Выйти из чата на этом устройстве? Чтобы вернуться к переписке, понадобится код восстановления.")) {
+          if (window.confirm("Выйти из чата на этом устройстве? Чтобы вернуться к переписке, понадобится код восстановления.")) {
             run(async () => { await api("session/logout", {}); ticketDraft.current = null; reload(); });
           }
-        }}>Выйти из чата на этом устройстве</button>}
+        }}>Выйти из чата на этом устройстве</button>}
       </div>}
     </div>;
   };

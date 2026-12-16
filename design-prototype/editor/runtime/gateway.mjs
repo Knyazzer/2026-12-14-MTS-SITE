@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import { authenticate } from "./auth.mjs";
+import { postgresQueries } from "./postgres.mjs";
 import { channel } from "./relay.mjs";
 
 const maxBuffer = 256 * 1024;
@@ -27,12 +28,13 @@ function group(rows) {
 
 const expired = (id) => id.expires != null && Number(id.expires) <= Date.now();
 
-export async function startGateway({ pool, redis, origin, accounts, metrics }) {
+export async function startGateway({ pool, redis, origin, accounts, initialAdmins = new Set(), metrics }) {
   const server = createServer((req, res) => res.writeHead(404).end());
   const wss = new WebSocketServer({
     noServer: true, clientTracking: false, maxPayload: 1024, perMessageDeflate: false,
   });
   const clients = new Set();
+  const { get } = postgresQueries(pool);
   const presence = "mts:presence:" + randomUUID();
   let stopped = false, active, requested = false, joining = 0;
 
@@ -48,7 +50,7 @@ export async function startGateway({ pool, redis, origin, accounts, metrics }) {
     const { ws, id } = client;
     if (ws.readyState !== WebSocket.OPEN || client.cursor > cursor) return;
     const since = (name) => groups.get(name)?.some(row => Number(row.seq) > client.cursor);
-    if (expired(id) || since("revalidate") || (id.admin && since("revoke-admin")) ||
+    if (expired(id) || since("revalidate") || (id.revocation && since(id.revocation)) ||
         (id.memberHash && since("revoke:" + id.memberHash))) return reset(client);
     const visible = groups.get("public") || [];
     const streams = [visible];
@@ -139,8 +141,9 @@ export async function startGateway({ pool, redis, origin, accounts, metrics }) {
       const binding = url.searchParams.get("binding");
       if (url.origin !== origin || (!admin && url.pathname !== "/local/ws") ||
           !binding || !/^[0-9]+$/.test(from) || !Number.isSafeInteger(Number(from))) return reject("400 Bad Request");
-      const id = await authenticate(pool, req.headers, admin, accounts);
-      if (!id || id.binding !== binding || expired(id)) return reject("403 Forbidden");
+      const id = await authenticate(get, req.headers, admin, accounts, initialAdmins);
+      if (!id || id.binding !== binding || expired(id) || (id.admin && Number(from) > id.cursor))
+        return reject("403 Forbidden");
       if (stopped || socket.destroyed) return socket.destroy();
       wss.handleUpgrade(req, socket, head, ws => {
         const client = { ws, id, cursor: Number(from), alive: true, sent: 0 };

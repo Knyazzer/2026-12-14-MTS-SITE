@@ -214,6 +214,12 @@ for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 
       await city.fill("Казань");
       await page.getByRole("option", { name: /^Казань/ }).click();
       assert.equal(await city.inputValue(), "Казань");
+      for (const query of ["Орел", "Орёл"]) {
+        await city.fill("");
+        await city.fill(query);
+        await page.getByRole("option", { name: /^Орёл\s/ }).click();
+        assert.equal(await city.inputValue(), "Орёл");
+      }
       await city.fill("Мин");
       await page.getByRole("option", { name: "Минск Республика Беларусь", exact: true }).click();
       assert.equal(await city.inputValue(), "Минск");
