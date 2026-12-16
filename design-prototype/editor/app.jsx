@@ -1159,6 +1159,15 @@ function Settings({ data, mutate, busy, toast }) {
     e.preventDefault();
     if (await mutate("settings", { config: c, version }, "Настройки сохранены")) rev(version + 1);
   }
+  async function addCity(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const { name, country } = Object.fromEntries(new FormData(form));
+    if (await mutate("foreign-city", { name, country, version }, "Город добавлен")) {
+      rev(version + 1);
+      form.reset();
+    }
+  }
   const phase = phaseAt(c);
   return (
     <div className="stack settings">
@@ -1169,6 +1178,32 @@ function Settings({ data, mutate, busy, toast }) {
         {["consent", "rules"].map((kind) => (
           <DocumentUpload key={kind} kind={kind} published={data.documents?.[kind]} mutate={mutate} busy={busy} />
         ))}
+      </section>
+      <section className="paper stack">
+        <h2>Города других стран</h2>
+        <p>Добавленные города появятся в списке при регистрации. В профиле страна будет указана в поле «Регион».</p>
+        <form className="stack" onSubmit={addCity}>
+          <div className="fields">
+            <label>
+              Город
+              <input name="name" required maxLength={80} />
+            </label>
+            <label>
+              Страна
+              <input name="country" required maxLength={80} />
+            </label>
+          </div>
+          <div className="actions">
+            <button type="submit" disabled={busy}>Добавить город</button>
+          </div>
+        </form>
+        {!!data.config.foreignCities?.length && (
+          <ul>
+            {data.config.foreignCities.map(([name, country]) => (
+              <li key={JSON.stringify([name, country])}>{name} · {country}</li>
+            ))}
+          </ul>
+        )}
       </section>
       <form onSubmit={submit} className="stack">
         <section className="paper stack">

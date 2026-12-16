@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chatBlockKey, chatModerator, regions, keyFor, onAir, phaseAt } from "../shared.mjs";
 import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "../answer-draw.mjs";
+import { cityLabel, profileCities } from "../profile-cities.mjs";
 import { binding } from "./auth.mjs";
 import { check, string, credential, configOf, derive, token, digest, unpack } from "./common.mjs";
 
@@ -63,7 +64,7 @@ export async function editor(db, context) {
     await audit("document-" + kind);
     return send({ ok: true });
   }
-  if (post && ["/admin/api/message", "/admin/api/edit", "/admin/api/answer-key", "/admin/api/answer-draw", "/admin/api/settings"].includes(path)) {
+  if (post && ["/admin/api/message", "/admin/api/edit", "/admin/api/answer-key", "/admin/api/answer-draw", "/admin/api/settings", "/admin/api/foreign-city"].includes(path)) {
     if (db.pg) check(key, "Нужен идентификатор команды");
     const replay = await db.previous?.(sid, path, key, b);
     if (replay) return replay;
@@ -197,12 +198,26 @@ export async function editor(db, context) {
     check(row.file, "Файл не найден", 404);
     return send(row.file, row.mime);
   }
-  if (post && path === "/admin/api/settings") {
-    const next = configOf(b.config);
+  if (post && ["/admin/api/settings", "/admin/api/foreign-city"].includes(path)) {
     check(b.version === settings.rev, "Настройки уже изменились. Откройте раздел заново", 409);
+    const foreignCities = config.foreignCities ?? [];
+    let next;
+    if (path === "/admin/api/foreign-city") {
+      const name = cityLabel(string(b.name, 80, 1).replace(/\s+/gu, " "));
+      const country = cityLabel(string(b.country, 80, 1).replace(/\s+/gu, " "));
+      check([name, country].every((label) => /\p{L}/u.test(label) && !/\p{C}/u.test(label)),
+        "Проверьте название города и страны");
+      const matches = (city, place) => keyFor(city) === keyFor(name) && keyFor(place) === keyFor(country);
+      check(!foreignCities.some(([city, place]) => matches(city, place)) &&
+        !profileCities.some((city) => city.region?.district === "" && matches(city.name, city.region.fullname)),
+        "Такой город уже есть в списке", 409);
+      next = { ...config, foreignCities: [...foreignCities, [name, country]] };
+    } else {
+      next = { ...configOf(b.config), foreignCities };
+    }
     const changed = await run("UPDATE settings SET rev=rev+1,data=? WHERE id=1 AND rev=?", JSON.stringify(next), settings.rev);
     check(changed.changes, "Настройки уже изменились", 409);
-    await audit("settings");
+    await audit(path === "/admin/api/foreign-city" ? "foreign-city" : "settings");
     return send({ ok: true });
   }
   if (post && path === "/admin/api/message") {

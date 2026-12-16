@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { defaults } from "./shared.mjs";
 import { command, watch, updateSnapshot } from "./stream";
 const mode = document.querySelector('meta[name="radio-local"]')?.content;
@@ -39,6 +39,10 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
     feed = useRef(),
     saved = useRef(""),
     first = useRef(true);
+  const foreignCities = config.foreignCities;
+  const cities = useMemo(() => foreignCities?.length
+    ? [...CITIES, ...foreignCities.map(([name, country]) => [name, country, ""])]
+    : CITIES, [foreignCities]);
   function apply(data) {
     const c = data.config;
     configure(c);
@@ -103,7 +107,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
         ...x,
         account: user.email.trim().toLowerCase(),
         name: user.first,
-        city: CITIES[user.city]?.[0] || "",
+        city: data.member?.cityName || CITIES[user.city]?.[0] || "",
       })),
     }));
   }
@@ -152,7 +156,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
       ...data,
       kind,
       name: user.first + " " + user.last,
-      city: CITIES[user.city]?.[0] || "",
+      city: cities[user.city]?.[0] || "",
       email: user.email,
     };
     let result;
@@ -168,7 +172,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
     await local("story-like", { story, liked, email: publicPreview ? undefined : user.email });
     await refresh().catch(() => notify("Оценка сохранена. Ожидаем обновления списка"));
   }
-  return { config, documents, memberReady, submit, likeStory };
+  return { config, cities, documents, memberReady, submit, likeStory };
 }
 export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
   const [sent, done] = useState(false),

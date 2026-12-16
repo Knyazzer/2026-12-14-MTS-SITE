@@ -8,11 +8,28 @@ import { join } from "node:path";
 import test from "node:test";
 import { gunzipSync } from "node:zlib";
 import { publicDelivery } from "./editor/delivery.mjs";
+import { command } from "./editor/stream.js";
 import { exportCdn } from "./export-cdn.mjs";
 
 const read = (file) => readFileSync(new URL("./dist/" + file, import.meta.url));
 const { files, critical } = JSON.parse(read("manifest.json"));
 const audio = Object.keys(files).filter((file) => files[file].type.startsWith("audio/"));
+
+test("Добавление города отправляет ключ повтора и сохраняет его при потере ответа", async (t) => {
+  const attempts = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    attempts.push({ url, key: options.headers["Idempotency-Key"], body: options.body });
+    if (attempts.length === 1) throw new TypeError("Connection lost");
+    return new Response('{"ok":true}');
+  });
+  const body = { name: "Алматы", country: "Казахстан", version: 1 };
+  const response = await command("/admin/api/foreign-city", body);
+  assert.equal(response.status, 200);
+  assert.equal(attempts.length, 2);
+  assert.match(attempts[0].key, /^[a-f0-9-]{36}$/);
+  assert.equal(attempts[0].body, JSON.stringify(body));
+  assert.deepEqual(attempts[0], attempts[1]);
+});
 
 test("Публичная сборка содержит файлы по SHA-256 и укладывается в бюджет старта", () => {
   for (const [file, { size, gzip }] of Object.entries(files)) {

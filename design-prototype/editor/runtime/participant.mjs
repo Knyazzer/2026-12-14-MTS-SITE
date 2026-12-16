@@ -1,5 +1,5 @@
 import { randomInt, timingSafeEqual } from "node:crypto";
-import cityDirectory from "russia-cities-data/russia-cities.json" with { type: "json" };
+import { profileCities, cityLabel } from "../profile-cities.mjs";
 import { chatBlockKey, regions, queues, keyFor, phaseAt } from "../shared.mjs";
 import { regionOf } from "../../map-geography.mjs";
 import { topics } from "../../content.js";
@@ -7,12 +7,17 @@ import { storyTextError } from "../../story-text.mjs";
 import { answerRounds } from "../answer-draw.mjs";
 import { allowed, binding } from "./auth.mjs";
 import { check, string, list, token, digest, unpack, mediaOf } from "./common.mjs";
-const profileCities = cityDirectory.toSorted((a, b) => b.population - a.population);
-const cityName = (city) => city.name.replaceAll("ё", "е").replaceAll("Ё", "Е");
+const cityName = (city) => cityLabel(city.name);
 
 export async function participant(db, context) {
   const { get, all, run, insert, rate } = db;
   const { path, post, b, send, publicOrigin, sendParticipantCode, cookie, setCookie, config, key } = context;
+  function cityAt(index) {
+    if (!Number.isSafeInteger(index) || index < 0) return undefined;
+    if (index < profileCities.length) return profileCities[index];
+    const foreign = config.foreignCities?.[index - profileCities.length];
+    return foreign && { name: foreign[0], region: { fullname: foreign[1] } };
+  }
   if (publicOrigin && (path === "/local/check-email" ||
     (path === "/local/entry" && !sendParticipantCode))) {
     return send({ error: "Регистрация и прием заявок пока закрыты" }, undefined, 403);
@@ -28,7 +33,8 @@ export async function participant(db, context) {
   const allowedParticipantEmail = (email) => allowed(config, email);
   async function withProfileCity(member) {
     const saved = await get("SELECT city FROM participant_cities WHERE email=?", member.email);
-    return saved ? { ...member, city: saved.city, cityName: cityName(profileCities[saved.city]) } : member;
+    const city = saved && cityAt(saved.city);
+    return city ? { ...member, city: saved.city, cityName: cityName(city) } : member;
   }
   async function saveProfileCity(email, city) {
     await run("INSERT INTO participant_cities(email,city) VALUES(?,?) ON CONFLICT(email) DO UPDATE SET city=excluded.city",
@@ -77,7 +83,7 @@ export async function participant(db, context) {
       allowedParticipantEmail(email),
       "Адрес отсутствует в списке разрешенных", 403,
     );
-    const city = Number.isSafeInteger(b.city) ? profileCities[b.city] : undefined;
+    const city = cityAt(b.city);
     check(b.city === undefined || Boolean(city));
     const info = {
       email, first: string(b.first, 40, 1), last: string(b.last, 40, 1),
@@ -120,7 +126,7 @@ export async function participant(db, context) {
       return send({ error: "Код не подошел" }, undefined, 401);
     const member = JSON.parse(attempt.profile);
     check(allowedParticipantEmail(member.email), "Адрес отсутствует в списке разрешенных", 403);
-    if (Number.isSafeInteger(member.city) && profileCities[member.city]) await saveProfileCity(member.email, member.city);
+    if (cityAt(member.city)) await saveProfileCity(member.email, member.city);
     await run("DELETE FROM participant_codes WHERE visitor=?", visitorHash);
     const secret = token();
     const seconds = 7 * 86400;
@@ -197,7 +203,7 @@ export async function participant(db, context) {
   check(post && id === visitor, "Обновите страницу участника", 403);
   if (path === "/local/profile-city") {
     check(member, "Войдите с подтвержденной почтой", 401);
-    check(Number.isSafeInteger(b.city) && profileCities[b.city], "Выберите город из списка");
+    check(cityAt(b.city), "Выберите город из списка");
     if (db.pg) {
       check(key, "Нужен идентификатор команды");
       const previous = await db.previous(author, path, key, b);
@@ -323,9 +329,9 @@ export async function participant(db, context) {
   }
   if (kind === "tracks") {
     const city = currentProfile
-      ? Number.isSafeInteger(currentProfile.city) && profileCities[currentProfile.city]
+      ? cityAt(currentProfile.city)
       : Number.isSafeInteger(b.cityId)
-        ? profileCities[b.cityId]
+        ? cityAt(b.cityId)
         : profileCities.find((candidate) => cityName(candidate) === row.city);
     const region = city && regions[regionOf([cityName(city), city.region?.fullname, city.region?.district])];
     check(region, "Укажите в профиле город, для которого определен регион");
