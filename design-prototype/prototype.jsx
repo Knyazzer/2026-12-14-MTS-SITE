@@ -1839,22 +1839,20 @@ function Login() {
               }}
             />
           </Line>
-          {!accountLogin && <button
-            type="button"
-            className="link"
+          {!accountLogin && <Btn
+            soft
             onClick={() => {
               enter("123456");
               error("");
             }}
           >
             Подставить демо-код 123456
-          </button>}
+          </Btn>}
           <ErrorText id="login-code-error" text={err} />
           <Btn type="submit" disabled={busy}>Войти</Btn>
-          <div className="row">
-            <button
-              type="button"
-              className="link"
+          <div className="row loginActions">
+            <Btn
+              soft
               disabled={!!wait || busy}
               onClick={() => {
                 if (accountLogin) return requestCode();
@@ -1864,11 +1862,10 @@ function Login() {
                 notify("Демо-код 123456");
               }}
             >
-              {wait ? "Повтор через " + wait + " с" : accountLogin ? "Отправить код еще раз" : "Показать демо-код"}
-            </button>
-            <button
-              type="button"
-              className="link"
+              {wait ? "Повтор через\u00a0" + wait + "\u00a0с" : accountLogin ? "Отправить код еще раз" : "Показать демо-код"}
+            </Btn>
+            <Btn
+              soft
               onClick={() => {
                 loginStep = null;
                 enter(null);
@@ -1876,7 +1873,7 @@ function Login() {
               }}
             >
               Другая почта
-            </button>
+            </Btn>
           </div>
         </>
       )}
@@ -1886,9 +1883,8 @@ function Login() {
           Техническая поддержка
         </button>
       </small>
-      {!accountLogin && <button
-        type="button"
-        className="link skip"
+      {!accountLogin && <Btn
+        soft
         onClick={() => {
           loginStep = null;
           if (!s.user) identify(sample);
@@ -1897,7 +1893,7 @@ function Login() {
         }}
       >
         Вернуться к демонстрации
-      </button>}
+      </Btn>}
     </form>
   );
 }
