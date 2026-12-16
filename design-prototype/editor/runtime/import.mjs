@@ -17,7 +17,9 @@ const required = {
   log: "at,action,target",
 };
 // Older snapshots predate one or both features. Keep the corresponding target tables empty.
-const tables = { ...required, participant_cities: "email,city", site_documents: "kind,name,file" };
+const tables = { ...required, participant_cities: "email,city", site_documents: "kind,name,file",
+  participant_accounts: "email,profile,password_salt,password_hash,consent_version,consent_at",
+  participant_auth_actions: "hash,email,purpose,data,expires" };
 
 function fingerprint(values) {
   const hash = createHash("sha256");
@@ -33,6 +35,10 @@ function fingerprint(values) {
 async function copyTable(client, source, table, columnList) {
   const columns = columnList.split(",");
   const actual = source.prepare("PRAGMA table_xinfo(" + table + ")").all().map((r) => r.name);
+  if (table === "site_documents" && actual.includes("revision")) {
+    columns.push("revision");
+    columnList = columns.join(",");
+  }
   if (actual.sort().join(",") !== columns.slice().sort().join(",")) {
     throw Error("Несовместимые столбцы SQLite в " + table);
   }
@@ -102,6 +108,13 @@ export async function importSqlite(client, sqlitePath) {
     for (const [table, columns] of Object.entries(tables)) {
       if (names.includes(table)) counts[table] = await copyTable(client, source, table, columns);
     }
+    await client.query(`INSERT INTO participant_accounts(email,profile)
+      SELECT DISTINCT ON (lower(profile::jsonb->>'email')) lower(profile::jsonb->>'email'),profile
+      FROM participant_sessions
+      WHERE profile::jsonb->>'verified'='true' AND profile::jsonb->>'email' LIKE '%@%'
+      ORDER BY lower(profile::jsonb->>'email'),expires DESC,hash
+      ON CONFLICT(email) DO NOTHING`);
+    await client.query("UPDATE site_documents SET revision=encode(sha256(file),'hex') WHERE revision=''");
     if (counts.admin !== 1 || counts.settings !== 1) throw Error("Нет единственной записи администратора или настроек");
     const next = source.prepare("SELECT COALESCE(max(id),0)+1 AS n FROM entries").get().n;
     if (!Number.isSafeInteger(next) || next < 1 || next > 2147483647) throw Error("Недопустимый ID заявки");

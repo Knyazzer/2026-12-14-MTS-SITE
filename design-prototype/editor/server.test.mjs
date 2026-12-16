@@ -183,10 +183,10 @@ test("Публичный сайт и защищенный кабинет с па
 test("Подтвержденные ответы и неизменяемый протокол розыгрыша", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "radio-draw-"));
   const password = randomBytes(8).toString("hex");
-  const codes = new Map();
+  const messages = new Map();
   const server = editorServer(dir, {
     editorPassword: password,
-    sendParticipantCode: async (email, code) => codes.set(email, code),
+    sendParticipantMail: async (email, message) => messages.set(email, message),
   }).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(async () => {
@@ -216,8 +216,8 @@ test("Подтвержденные ответы и неизменяемый пр
   assert.deepEqual(await send("anna", "/local/support-profile"), { account: null });
   await send("anna", "/local/entry", entry, 401);
   await send("anna", "/local/story-like", { story: 1, liked: true }, 401);
-  await send("anna", "/local/account-code", { email: "anna@unlisted.mts.ru" }, 403);
-  assert.equal(codes.size, 0);
+  await send("anna", "/local/account-register", { email: "anna@unlisted.mts.ru" }, 403);
+  assert.equal(messages.size, 0);
   for (const [first, last, email, response] of [
     ["Анна", "Смирнова", "anna@mts.ru", "Ёлка"],
     ["Иван", "Орлов", "ivan@mts.ru", "елка"],
@@ -225,11 +225,12 @@ test("Подтвержденные ответы и неизменяемый пр
   ]) {
     await send(first === "Анна" ? "anna" : email, "/local/state", {});
     const who = first === "Анна" ? "anna" : email;
-    const minsk = first === "Сергей";
-    const city = minsk ? profileCities.findIndex(({ name }) => name === "Минск") : first === "Иван" ? 0 : undefined;
-    await send(who, "/local/account-code", { first, last, email, company: "МТС", city });
-    await send(who, "/local/account-verify", { code: "000000" }, 401);
-    const { member } = await send(who, "/local/account-verify", { code: codes.get(email) });
+    const minsk = first !== "Иван";
+    const city = minsk ? profileCities.findIndex(({ name }) => name === "Минск") : first === "Иван" ? 0 : 1;
+    await send(who, "/local/account-register", { first, last, email, company: "МТС", city, consent: true }, 202);
+    await send(who, "/local/account-complete", { token: "invalid", password: "012345" }, 400);
+    const { token } = messages.get(email);
+    const { member } = await send(who, "/local/account-complete", { token, password: "012345" });
     const { account } = await send(who, "/local/support-profile");
     assert.deepEqual(account, { id: createHash("sha256").update("participant/" + email).digest("hex"),
       name: first + " " + last, email });
@@ -252,10 +253,10 @@ test("Подтвержденные ответы и неизменяемый пр
   const publicConfig = (await send("new-participant", "/local/state")).config;
   assert.deepEqual(publicConfig.foreignCities, [["Алматы", "Казахстан"], ["Ереван", "Армения"]]);
   const foreignEmail = "new@mts.ru";
-  await send("new-participant", "/local/account-code", {
-    first: "Ольга", last: "Смирнова", email: foreignEmail, company: "МТС", city: profileCities.length,
-  });
-  await send("new-participant", "/local/account-verify", { code: codes.get(foreignEmail) });
+  await send("new-participant", "/local/account-register", {
+    first: "Ольга", last: "Смирнова", email: foreignEmail, company: "МТС", city: profileCities.length, consent: true,
+  }, 202);
+  await send("new-participant", "/local/account-complete", { token: messages.get(foreignEmail).token, password: "012345" });
   const foreignMember = (await send("new-participant", "/local/state")).member;
   assert.equal(foreignMember.city, profileCities.length);
   assert.equal(foreignMember.cityName, "Алматы");

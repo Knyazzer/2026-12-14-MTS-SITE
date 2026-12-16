@@ -28,6 +28,8 @@ export function createUniSenderTransport(smtp, backendId, senders) {
         from_name: sender.name || undefined,
         subject,
         body: { plaintext: text, html },
+        track_links: 0,
+        track_read: 0,
         headers: { "X-UNISENDER-GO-Template-Engine": "none" },
         global_metadata: { mts_message_id: messageId },
         inline_attachments: inline.length ? inline : undefined,

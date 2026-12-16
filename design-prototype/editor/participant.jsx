@@ -11,7 +11,10 @@ async function local(path, data, signal) {
   try { r = await command("/local/" + path, data, signal); }
   catch { throw Error("Нет связи с сайтом. Проверьте соединение и попробуйте ещё раз."); }
   const res = await r.json().catch(() => null);
-  if (!r.ok) throw Error(res?.error || (r.status === 413 ? "Файл слишком большой" : "Сервис недоступен. Попробуйте позже."));
+  if (!r.ok) throw Object.assign(
+    Error(res?.error || (r.status === 413 ? "Файл слишком большой" : "Сервис недоступен. Попробуйте позже.")),
+    { code: res?.code, retryAfterSeconds: res?.retryAfterSeconds },
+  );
   if (!res) throw Error("Сайт вернул неполный ответ. Попробуйте позже.");
   return res;
 }
@@ -19,14 +22,9 @@ let currentProfile;
 export async function allowedEmail(email) {
   return local("check-email", { email });
 }
-export function sendAccountCode(profile) {
-  return local("account-code", profile);
-}
-export function mailStatus(job) {
-  return local("mail-status", { job });
-}
-export async function verifyAccountCode(code) {
-  return (await local("account-verify", { code })).member;
+export const accountRequest = (operation, data, signal) => local("account-" + operation, data, signal);
+export function mailStatus(job, signal) {
+  return local("mail-status", { job }, signal);
 }
 export function logoutAccount() {
   return local("account-logout", {});
@@ -180,7 +178,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
     await local("story-like", { story, liked, email: publicPreview ? undefined : user.email });
     await refresh().catch(() => notify("Оценка сохранена. Ожидаем обновления списка"));
   }
-  return { config, cities, documents, memberReady, submit, likeStory };
+  return { config, cities, documents, memberReady, submit, likeStory, refresh };
 }
 export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
   const [sent, done] = useState(false),

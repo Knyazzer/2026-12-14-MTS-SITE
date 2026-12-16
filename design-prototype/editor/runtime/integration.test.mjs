@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { request } from "node:http";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,7 @@ import { connect, diagnostics } from "./services.mjs";
 import { startWorker } from "./mail.mjs";
 import { startRelay } from "./relay.mjs";
 import { startGateway } from "./gateway.mjs";
+import { participantMail } from "../participant-code-mail.mjs";
 
 const origin = "https://mts.test";
 const host = "mts.test";
@@ -36,8 +37,7 @@ async function listen(server) {
   return server.address().port;
 }
 
-function client(port) {
-  const jar = {};
+function client(port, jar = {}) {
   const cookies = () => Object.entries(jar).map(([k, v]) => k + "=" + v).join("; ");
   async function send(path, data, expected = 200, key = randomUUID()) {
     const headers = { host, origin, cookie: cookies(), "idempotency-key": key, "content-type": "application/json" };
@@ -79,9 +79,14 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const source = sqliteStore(dir, origin, editorPassword);
   const bytes = randomBytes(1024);
   const pdf = Buffer.from("%PDF-1.7\n% test\n%%EOF");
+  const legacySession = secret();
+  const legacy = { email: "legacy@mts.ru", first: "Мария", last: "Орлова", city: 1, cityName: "Санкт-Петербург",
+    company: "МТС", verified: true };
   await source.transaction(false, async ({ insert, run }) => {
     run("INSERT INTO site_documents(kind,name,file) VALUES(?,?,?)", "consent", "consent.pdf", pdf);
     run("INSERT INTO participant_cities(email,city) VALUES(?,?)", "first@mts.ru", 1);
+    run("INSERT INTO participant_sessions VALUES(?,?,?)", createHash("sha256").update(legacySession).digest("hex"),
+      JSON.stringify(legacy), Date.now() + 3600000);
     insert({ kind: "cards", status: "pending", author: "fixture", file: bytes, mime: "image/jpeg" });
   });
   source.close();
@@ -105,31 +110,43 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await pool.query("SELECT 1 FROM blocks")).rowCount, 0);
   assert.equal((await pool.query("SELECT 1 FROM event_outbox")).rowCount, 0);
   t.diagnostic("Проверены байты вложения, повторная миграция, запрет DDL и откат записи с outbox");
-  const api = editorServer(null, { publicOrigin: origin, sendParticipantCode: true, store, metrics: deps.metrics });
+  const api = editorServer(null, { publicOrigin: origin, accounts: true, store, metrics: deps.metrics });
   const port = await listen(api);
   cleanups.push(() => api.close());
   const admin = client(port), a = client(port), other = client(port), guest = client(port);
   await admin.send("/admin/api/login", { password: editorPassword });
   assert.deepEqual(await guest.send("/documents/consent.pdf"), pdf);
   await guest.send("/admin/api/documents/rules", pdf, 401);
-  const codes = new Map();
-  const worker = await startWorker({ ...deps, key, send: async (email, code) => codes.set(email, code) });
+  const messages = new Map();
+  const worker = await startWorker({ ...deps, key, send: async (email, message) => {
+    if (email === "smtp-rejected@mts.ru") throw Object.assign(new Error("Fixture delivery rejection"), { responseCode: 550 });
+    messages.set(email, message);
+  } });
   cleanups.push(() => worker.close());
-  async function login(person, email, city) {
+  async function register(person, email, city) {
     await person.state();
-    const job = await person.send("/local/account-code", { email, first: "Тест", last: "Автор", company: "МТС", city }, 202);
-    await until(() => codes.has(email), "mock mail");
+    const form = { email, first: "Тест", last: "Автор", company: "МТС", city, consent: true };
+    const key = randomUUID();
+    const job = await person.send("/local/account-register", form, 202, key);
+    assert.deepEqual(await person.send("/local/account-register", form, 202, key), job);
+    await until(() => messages.has(email), "mock mail");
     await until(async () => (await person.send("/local/mail-status", { job: job.job })).status === "sent", "mail status");
     await guest.state();
     await guest.send("/local/mail-status", { job: job.job }, 404);
-    await person.send("/local/account-verify", { code: "000000" }, 401);
-    const code = codes.get(email);
-    const { member } = await person.send("/local/account-verify", { code });
+    const message = messages.get(email);
+    const letter = participantMail(message, origin);
+    assert.match(letter.text, /#token=/);
+    assert.match(letter.html, /Подтвердить почту/);
+    const token = message.token;
+    assert.equal((await guest.send("/local/account-link", { token })).purpose, "register");
+    assert.equal((await guest.state()).member, null);
+    const { member } = await person.send("/local/account-complete", { token, password: "012345" });
     assert.equal(member.verified, true);
-    await person.send("/local/account-verify", { code }, 401);
+    await person.send("/local/account-complete", { token, password: "012345" }, 400);
   }
-  await login(a, "first@mts.ru");
-  await login(other, "second@mts.ru", 0);
+  await register(a, "first@mts.ru", 0);
+  await register(other, "second@mts.ru", 0);
+  await a.send("/local/account-code", { email: "first@mts.ru" }, 410);
   assert.equal((await a.state()).member.city, 1);
   assert.equal((await other.state()).member.cityName, "Москва");
   const cityKey = randomUUID();
@@ -137,6 +154,49 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   await a.send("/local/profile-city", { city: 1 }, 409, cityKey);
   assert.equal((await a.state()).member.city, 0);
   assert.equal((await pool.query("SELECT 1 FROM mail_jobs WHERE payload IS NOT NULL")).rowCount, 0);
+
+  const oldBrowser = client(port, { radioMember: legacySession });
+  const recoveryBrowser = client(port), newBrowser = client(port);
+  assert.equal((await oldBrowser.state()).member.first, legacy.first);
+  await recoveryBrowser.state();
+  await recoveryBrowser.send("/local/account-login", { email: legacy.email, password: "012345" }, 401);
+  const recovery = await recoveryBrowser.send("/local/account-recover", { email: legacy.email }, 202);
+  assert.deepEqual(await recoveryBrowser.send("/local/account-recover", { email: "nobody@mts.ru" }, 202), recovery);
+  await until(() => messages.get(legacy.email)?.template === "recovery", "mock recovery mail");
+  const { token, quickToken } = messages.get(legacy.email);
+  const recoveryLetter = participantMail(messages.get(legacy.email), origin);
+  assert.match(recoveryLetter.text, /Войти без пароля/);
+  assert.match(recoveryLetter.html, /Сменить пароль/);
+  assert.doesNotMatch(recoveryLetter.text, /одноразовый код|код для входа/i);
+  assert.notEqual(token, quickToken);
+  assert.equal((await a.send("/local/account-link", { token: quickToken })).switchAccount, true);
+  await a.send("/local/account-quick", { token: quickToken }, 409);
+  await newBrowser.send("/local/account-quick", { token: quickToken });
+  assert.equal((await newBrowser.state()).member.email, legacy.email);
+  assert.equal((await oldBrowser.state()).member.email, legacy.email);
+  await newBrowser.send("/local/account-quick", { token: quickToken }, 400);
+  await recoveryBrowser.send("/local/account-reset", { token, password: "012345" });
+  assert.equal((await oldBrowser.state()).member, null);
+  assert.equal((await newBrowser.state()).member, null);
+  assert.equal((await recoveryBrowser.state()).member, null);
+  await until(() => messages.get(legacy.email)?.template === "changed", "mock password notice");
+  const notice = participantMail(messages.get(legacy.email), origin);
+  assert.doesNotMatch(notice.text, /#token=/);
+  await oldBrowser.send("/local/account-login", { email: legacy.email, password: "012345" });
+  await newBrowser.send("/local/account-login", { email: legacy.email, password: "012345" });
+  await newBrowser.send("/local/account-change", { currentPassword: "012345", password: "101234" });
+  assert.equal((await oldBrowser.state()).member, null);
+  assert.equal((await newBrowser.state()).member.email, legacy.email);
+  await oldBrowser.send("/local/account-login", { email: legacy.email, password: "012345" }, 401);
+  await oldBrowser.send("/local/account-login", { email: legacy.email, password: "101234" });
+  assert.equal((await oldBrowser.state()).member.city, legacy.city);
+  const rejected = client(port);
+  await rejected.state();
+  const rejectedJob = await rejected.send("/local/account-register", {
+    email: "smtp-rejected@mts.ru", first: "Тест", last: "Отказ", company: "МТС", city: 0, consent: true,
+  }, 202);
+  await until(async () => (await rejected.send("/local/mail-status", { job: rejectedJob.job })).status === "failed", "SMTP failure");
+  assert.equal((await rejected.state()).member, null);
   const gateway = await startGateway({ ...deps, origin, accounts: true });
   const wsPort = await listen(gateway.server);
   cleanups.push(() => gateway.close());
@@ -206,11 +266,25 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   updateSnapshot(before, [spectator.events().find(e => e.type === "story")]);
   assert.equal(before.stories[0][5], true);
   const pdfKey = randomUUID();
+  const termsBrowser = client(port);
+  await termsBrowser.state();
+  const termsEmail = "terms-fixture@mts.ru";
+  await termsBrowser.send("/local/account-register", { email: termsEmail, first: "Тест",
+    last: "Условия", company: "МТС", city: 0, consent: true }, 202);
+  await until(() => messages.has(termsEmail), "initial terms");
   await admin.send("/admin/api/documents/rules", pdf, 200, pdfKey);
   await admin.send("/admin/api/documents/rules", pdf, 200, pdfKey);
   assert.equal((await pool.query("SELECT 1 FROM log WHERE action='document-rules'")).rowCount, 1);
   await until(() => spectator.events().some(e => e.type === "documents" && e.documents.includes("rules")), "PDF");
   assert.deepEqual(await guest.send("/documents/rules.pdf"), pdf);
+  const termsToken = messages.get(termsEmail).token;
+  const terms = await termsBrowser.send("/local/account-link", { token: termsToken });
+  assert.equal(terms.consentChanged, true);
+  const stale = await termsBrowser.send("/local/account-complete", { token: termsToken, password: "012345" }, 409);
+  assert.equal(stale.code, "AUTH_CONSENT_CHANGED");
+  await termsBrowser.send("/local/account-complete", {
+    token: termsToken, password: "012345", consent: true, consentVersion: terms.consentVersion,
+  });
   const changed = await admin.send("/admin/api/rows?ids=" + story.id);
   assert.equal(changed.rows[0].rev, 1);
   assert.equal(changed.rows[0].storyRank, 1);

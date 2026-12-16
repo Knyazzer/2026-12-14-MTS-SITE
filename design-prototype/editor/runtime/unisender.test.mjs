@@ -26,6 +26,8 @@ test("UniSender backend is selected per message and the inline banner stays link
   assert.equal(options.redirect, "error");
   const { message } = JSON.parse(options.body);
   assert.deepEqual(message.options, { custom_backend_id: 54357 });
+  assert.equal(message.track_links, 0);
+  assert.equal(message.track_read, 0);
   assert.equal(message.from_email, sender.address);
   assert.equal(message.from_name, sender.name);
   assert.deepEqual(message.body, { plaintext: letter.text, html: letter.html });

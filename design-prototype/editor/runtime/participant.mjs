@@ -1,4 +1,4 @@
-import { randomInt, timingSafeEqual } from "node:crypto";
+import { accountAction, accountPaths } from "./account.mjs";
 import { profileCities, cityLabel } from "../profile-cities.mjs";
 import { chatBlockKey, regions, queues, keyFor, phaseAt } from "../shared.mjs";
 import { regionOf } from "../../map-geography.mjs";
@@ -11,7 +11,7 @@ const cityName = (city) => cityLabel(city.name);
 
 export async function participant(db, context) {
   const { get, all, run, insert, rate } = db;
-  const { path, post, b, send, publicOrigin, sendParticipantCode, cookie, setCookie, config, key } = context;
+  const { path, post, b, send, publicOrigin, accounts, cookie, setCookie, config, key } = context;
   function cityAt(index) {
     if (!Number.isSafeInteger(index) || index < 0) return undefined;
     if (index < profileCities.length) return profileCities[index];
@@ -19,7 +19,7 @@ export async function participant(db, context) {
     return foreign && { name: foreign[0], region: { fullname: foreign[1] } };
   }
   if (publicOrigin && (path === "/local/check-email" ||
-    (path === "/local/entry" && !sendParticipantCode))) {
+    (path === "/local/entry" && !accounts))) {
     return send({ error: "Регистрация и прием заявок пока закрыты" }, undefined, 403);
   }
   const visitor = cookie("radioVisitor");
@@ -27,7 +27,7 @@ export async function participant(db, context) {
   const visitorHash = digest(id);
   if (id !== visitor) setCookie("radioVisitor", id, "/local", 86400 * 30);
   const memberHash = digest(cookie("radioMember"));
-  const account = sendParticipantCode && await get(
+  const account = accounts && await get(
     "SELECT profile FROM participant_sessions WHERE hash=? AND expires>?", memberHash, Date.now(),
   );
   const allowedParticipantEmail = (email) => allowed(config, email);
@@ -48,6 +48,14 @@ export async function participant(db, context) {
       id: digest("participant/" + member.email), name: [member.first, member.last].join(" ").trim(), email: member.email,
     } : null });
   }
+  if (accountPaths.has(path)) {
+    check(post, "Метод не поддерживается", 405);
+    return accountAction(db, context, {
+      visitorHash, hasVisitor: id === visitor, member, memberHash, cityAt, saveProfileCity, withProfileCity,
+    });
+  }
+  if (path === "/local/account-code" || path === "/local/account-verify")
+    return send({ error: "Обнови страницу, чтобы войти по почте и паролю" }, undefined, 410);
   const profile = member?.email ?? string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
   const author = member ? digest("participant/" + profile) : digest("visitor/" + id + "/" + profile);
   if (!post && path.startsWith("/local/media/")) {
@@ -75,89 +83,17 @@ export async function participant(db, context) {
     await db.lock("author/" + author);
   }
   if (post && path === "/local/event" && b.name === "map") await db.lock("map/" + author);
-  if (post && path === "/local/mail-status" && db.pg && visitor === id) {
-    check(typeof b.job === "string" && /^[a-f0-9-]{36}$/.test(b.job));
-    return send(await db.status(visitorHash, b.job));
-  }
   const blocked = !!(await get("SELECT 1 FROM blocks WHERE author=?", author));
   const postingChat = post && path === "/local/entry" && b.kind === "chat";
   const chatBlocked = (path === "/local/state" || postingChat) &&
     !!(await get("SELECT 1 FROM blocks WHERE author=?", chatBlockKey(author)));
-  if (post && path === "/local/account-code") {
-    check(sendParticipantCode, "Подтверждение почты пока недоступно", 503);
-    check(id === visitor, "Обновите страницу участника", 403);
-    const email = string(b.email, 160, 3).toLowerCase();
-    check(/^[\p{L}\p{N}._%+'-]+@[a-z\d.-]+\.[a-z]{2,}$/iu.test(email), "Проверьте адрес почты");
-    check(
-      allowedParticipantEmail(email),
-      "Адрес отсутствует в списке разрешенных", 403,
-    );
-    const city = cityAt(b.city);
-    check(b.city === undefined || Boolean(city));
-    const info = {
-      email, first: string(b.first, 40, 1), last: string(b.last, 40, 1),
-      city: b.city ?? null, cityName: city ? cityName(city) : "",
-      company: string(b.company, 120, 1),
-      verified: true,
-    };
-    if (db.pg) check(key, "Нужен идентификатор команды");
-    const replay = await db.previous?.(visitorHash, path, key, b);
-    if (replay) return replay;
-    await rate("account-mail", db.pg ? 3000 : 100, 60000);
-    await rate("account-mail/" + digest(email), 1, 60000);
-    const code = String(randomInt(100000, 1000000));
-    const codeHash = digest(id + "/" + code);
-    const expires = Date.now() + 600000;
-    if (!db.pg) await run("DELETE FROM participant_codes WHERE expires<=?", Date.now());
-    await run(`INSERT INTO participant_codes(visitor,code,profile,expires) VALUES(?,?,?,?)
-      ON CONFLICT(visitor) DO UPDATE SET code=excluded.code,profile=excluded.profile,expires=excluded.expires,attempts=0`,
-      visitorHash, codeHash, JSON.stringify(info), expires);
-    if (db.pg) {
-      const job = await db.enqueue({ visitor: visitorHash, codeHash, email, code, expires });
-      return send({ ok: true, status: "queued", job }, undefined, 202);
-    }
-    try {
-      await sendParticipantCode(email, code);
-    } catch {
-      await run("DELETE FROM participant_codes WHERE visitor=? AND code=?", visitorHash, codeHash);
-      return send({ error: "Не удалось отправить код. Попробуйте позже." }, undefined, 503);
-    }
-    return send({ ok: true });
-  }
-  if (post && path === "/local/account-verify") {
-    check(sendParticipantCode && id === visitor, "Подтверждение почты пока недоступно", 403);
-    await rate("account-verify/" + visitorHash, 10, 60000);
-    const attempt = await get("SELECT * FROM participant_codes WHERE visitor=? AND expires>?" + db.forUpdate, visitorHash, Date.now());
-    check(attempt && attempt.attempts < 5, "Запросите новый код", 401);
-    await run("UPDATE participant_codes SET attempts=attempts+1 WHERE visitor=?", visitorHash);
-    const code = string(b.code, 6, 6);
-    if (!timingSafeEqual(Buffer.from(attempt.code), Buffer.from(digest(id + "/" + code))))
-      return send({ error: "Код не подошел" }, undefined, 401);
-    const member = JSON.parse(attempt.profile);
-    check(allowedParticipantEmail(member.email), "Адрес отсутствует в списке разрешенных", 403);
-    if (cityAt(member.city)) await saveProfileCity(member.email, member.city);
-    await run("DELETE FROM participant_codes WHERE visitor=?", visitorHash);
-    const secret = token();
-    const seconds = 7 * 86400;
-    await run("DELETE FROM participant_sessions WHERE hash=?", memberHash);
-    await run("INSERT INTO participant_sessions VALUES(?,?,?)", digest(secret), attempt.profile, Date.now() + seconds * 1000);
-    setCookie("radioMember", secret, "/local", seconds);
-    if (cookie("radioMember")) await db.emit?.("revoke:" + memberHash, {});
-    return send({ member: await withProfileCity(member) });
-  }
-  if (post && path === "/local/account-logout") {
-    await run("DELETE FROM participant_sessions WHERE hash=?", memberHash);
-    if (cookie("radioMember")) await db.emit?.("revoke:" + memberHash, {});
-    setCookie("radioMember", "", "/local", 0);
-    return send({ ok: true });
-  }
   if (post && path === "/local/check-email") {
     validEmail();
     return send({ ok: true });
   }
   if (path === "/local/state") {
     const { domains, allowed, ...visible } = config;
-    const canParticipate = !sendParticipantCode || Boolean(member);
+    const canParticipate = !accounts || Boolean(member);
     const chat = config.chat && canParticipate
       ? (await all(
            "SELECT id,kind,author,status,data FROM entries WHERE kind='chat' AND status='approved' ORDER BY id DESC LIMIT 100",
@@ -225,7 +161,7 @@ export async function participant(db, context) {
     await saveProfileCity(member.email, b.city);
     return send({ member: await withProfileCity(member) });
   }
-  if (sendParticipantCode) check(member, "Войдите с подтвержденной почтой", 401);
+  if (accounts) check(member, "Войдите с подтвержденной почтой", 401);
   check(!blocked, "Редактор ограничил доступ к отправке", 403);
   if (postingChat) check(!chatBlocked, "Модератор ограничил отправку сообщений в чат", 403);
   if (db.pg && ["/local/entry", "/local/story-like", "/local/event"].includes(path)) {

@@ -60,9 +60,10 @@ import { sound, stopSound, save, share, picture } from "./media";
 import { saveMedia } from "./download";
 import { mix, source } from "./jingle";
 import {
-  accountLogin, allowedEmail, linked, logoutAccount, mailStatus, publicPreview, RequestForm, sendAccountCode,
-  usePortal, verifyAccountCode, cardUrl, event as trackEvent,
+  accountLogin, allowedEmail, linked, logoutAccount, publicPreview, RequestForm,
+  usePortal, cardUrl, event as trackEvent,
 } from "./editor/participant";
+import { AccountGate, PasswordChangeForm, readAccountLink } from "./editor/account";
 import { chatModerator, documentUrl, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
 import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./audioMap";
 import { mapRegionOf, regionOf } from "./map-geography.mjs";
@@ -211,7 +212,8 @@ function App() {
   const [scene, setScene] = state(0),
     [s, set] = state(blank),
     [mapData, setMapData] = state(emptyMap),
-    [screen, change] = state(null),
+    [authLink, setAuthLink] = state(() => accountLogin ? readAccountLink() : null),
+    [screen, change] = state(authLink ? "accountLink" : null),
     [intro, start] = state(true),
     [phase, mode] = state(0),
     [big, grow] = state(false),
@@ -281,8 +283,8 @@ function App() {
     note("");
   };
   const leave = () => {
-    if (screen === "login") return;
-    if (["rules", "consent", "policy", "help", "reset", "logout", "gallery"].includes(screen) && before.current) {
+    if (screen === "login" || screen === "accountLink") return;
+    if (["rules", "consent", "policy", "help", "reset", "logout", "gallery", "password"].includes(screen) && before.current) {
       change(before.current);
       before.current = null;
       return;
@@ -468,6 +470,21 @@ function App() {
     leave,
     visit,
     home,
+    authLink,
+    dismissAuthLink() {
+      setAuthLink(null);
+      if (s.user?.verified) home();
+      else change("login");
+    },
+    finishLogin(member, message) {
+      identify(member);
+      setAuthLink(null);
+      if (loginRound) visit(loginRound);
+      else home();
+      loginRound = null;
+      toTop();
+      setTimeout(() => notify(message), 140);
+    },
     phase,
     phaseTo,
     live,
@@ -1114,9 +1131,11 @@ function Modal({ id }) {
     [confirm, ask] = state(false),
     [closing, hide] = state(false);
   const isDoor = typeof id === "number",
-    [tag, label, sub] = isDoor ? days[id] : labels[id],
+    [tag, label, sub] = isDoor ? days[id]
+      : id === "accountLink" ? ["Радио МТС", "Подтверждение входа"]
+      : id === "password" ? ["Мой профиль", "Смена пароля"] : labels[id],
     title = id === 7 ? "Новогодняя карта" : label,
-    gate = id === "login",
+    gate = id === "login" || id === "accountLink",
     participantGate = gate && accountLogin,
     dismissible = !gate,
     air = id === "air";
@@ -1147,6 +1166,8 @@ function Modal({ id }) {
   });
   const map = {
     login: Login,
+    accountLink: Login,
+    password: PasswordChange,
     review: Review,
     1: Quiz,
     2: Songs,
@@ -1638,265 +1659,163 @@ const defaultCompanies = [
   "МТС Web Services",
   "Другая компания",
 ];
-let draft = accountLogin ? { first: "", last: "", email: "", company: "", city: -1 } : { ...sample },
-  loginStep = null,
-  loginRound = null;
+let draft = { ...sample }, loginStep = null, loginRound = null;
+
+function RegistrationTerms({ checked, change }) {
+  return (
+    <div className="terms">
+      <input type="checkbox" aria-label="Согласен с условиями" checked={!!checked}
+        onChange={(e) => change(e.target.checked)} />
+      <span>
+        Даю{" "}
+        <DocumentLink kind="consent" className="link" inline>согласие на&nbsp;обработку персональных данных</DocumentLink>{" "}
+        и&nbsp;принимаю{" "}
+        <DocumentLink kind="rules" className="link" inline>правила акции</DocumentLink>
+      </span>
+    </div>
+  );
+}
+
+function RegistrationFields({ data, update, demo = false }) {
+  const { portal: { config, cities } } = useDemo();
+  const companies = linked ? [...config.companies.split("\n").map((x) => x.trim())
+    .filter((x) => x && x !== "Другая компания"), "Другая компания"] : defaultCompanies;
+  return (
+    <>
+      <div className="row loginNames">
+        <Line title="Имя">
+          <input maxLength={40} value={data.first} autoComplete="given-name"
+            onChange={(e) => update({ first: e.target.value })} />
+        </Line>
+        <Line title="Фамилия">
+          <input maxLength={40} value={data.last} autoComplete="family-name"
+            onChange={(e) => update({ last: e.target.value })} />
+        </Line>
+      </div>
+      <Line title="Рабочая почта">
+        <input type="email" maxLength={160} value={data.email} placeholder={demo ? undefined : "name@mts.ru"}
+          autoComplete="email" onChange={(e) => update({ email: e.target.value })} />
+        <small>{demo ? "В макете письмо не отправляется. Используй тестовый профиль."
+          : "На этот адрес придет письмо со ссылкой для подтверждения."}</small>
+      </Line>
+      <Suggest label="Компания" placeholder="Начни вводить или выбери" initial={data.company}
+        items={companies.map((x) => [x])} optionLimit={demo ? undefined : companies.length}
+        searchAnywhere={!demo} choose={(i) => update({ company: companies[i] })} />
+      {data.company === "Другая компания" && (
+        <Line title="Название компании">
+          <input maxLength={120} value={data.other || ""} onChange={(e) => update({ other: e.target.value })} />
+        </Line>
+      )}
+      <Suggest label="Город" placeholder="Начни вводить название города" initial={cities[data.city]?.[0] || ""}
+        items={cities} choose={(i) => update({ city: i })} />
+      <RegistrationTerms checked={demo ? data.terms : data.consent}
+        change={(checked) => update(demo ? { terms: checked } : { consent: checked })} />
+    </>
+  );
+}
+
 function Login() {
-  const {
-      go,
-      identify,
-      home,
-      s,
-      visit,
-      notify,
-      portal: { config, cities },
-    } = useDemo(),
-    companies = linked
-      ? [
-          ...config.companies
-            .split("\n")
-            .map((x) => x.trim())
-            .filter(Boolean),
-          "Другая компания",
-        ]
-      : defaultCompanies,
-    [data, edit] = state(draft),
-    [code, enter] = state(loginStep ? "" : null),
-    [mail, setMail] = state(null),
-    [err, error] = state(""),
-    [busy, lock] = state(false),
-    [wait, tick] = state(loginStep ? Math.max(0, Math.ceil((loginStep - Date.now()) / 1000)) : 0);
-  function update(o) {
-    draft = { ...data, ...o };
+  const { go, authLink, dismissAuthLink, finishLogin } = useDemo();
+  if (!accountLogin) return <DemoLogin />;
+  return <AccountGate link={authLink} dismissLink={dismissAuthLink} onLogin={finishLogin}
+    openHelp={() => go("help")} Btn={Btn} Line={Line} ErrorText={ErrorText}
+    Fields={RegistrationFields} Terms={RegistrationTerms} />;
+}
+
+function DemoLogin() {
+  const { go, identify, home, s, visit, notify, portal: { cities } } = useDemo();
+  const [data, edit] = state(draft);
+  const [code, enter] = state(loginStep ? "" : null);
+  const [err, error] = state("");
+  const [busy, lock] = state(false);
+  const [wait, tick] = state(loginStep ? Math.max(0, Math.ceil((loginStep - Date.now()) / 1000)) : 0);
+  const company = data.company === "Другая компания" ? data.other : data.company;
+  effect(() => {
+    if (!wait) return;
+    const timer = setTimeout(() => tick(wait - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [wait]);
+  function update(update) {
+    draft = { ...data, ...update };
     edit(draft);
     error("");
   }
-  effect(() => {
-    if (!wait) return;
-    let t = setTimeout(() => tick(wait - 1), 1000);
-    return () => clearTimeout(t);
-  }, [wait]);
-  const company = data.company === companies.at(-1) ? data.other : data.company;
-  effect(() => {
-    if (code === null || !mail?.job || mail.status !== "queued") return;
-    let timer, stopped = false, tries = 0;
-    function schedule() {
-      timer = setTimeout(async () => {
-        const reply = await mailStatus(mail.job).catch(() => null);
-        if (stopped) return;
-        if (reply && reply.status !== "queued") setMail(reply);
-        else if (++tries < 9) schedule();
-        else setMail({ status: "unknown" });
-      }, Math.min(12000, 1500 * 2 ** tries) + Math.random() * 500);
-    }
-    schedule();
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [mail, code === null]);
-  async function requestCode() {
-    lock(true);
-    try {
-      if (accountLogin) setMail(await sendAccountCode({ first: data.first, last: data.last, email: data.email, company, city: data.city }));
-      else if (linked) await allowedEmail(data.email);
-      error("");
-      loginStep = Date.now() + 60000;
-      tick(60);
-      enter("");
-      document.querySelector("dialog").scrollTop = 0;
-    } catch (e) {
-      error(e.message);
-    } finally {
-      lock(false);
-    }
+  function showCode() {
+    loginStep = Date.now() + 60000;
+    tick(60);
+    enter("");
   }
-  async function next(e) {
+  async function submit(e) {
     e.preventDefault();
     if (busy) return;
     if (code === null) {
-      if (!data.first.trim() || !data.last.trim() || !data.email.trim())
-        return error("Заполни имя, фамилию и почту");
-      if (!data.company || (data.company === companies.at(-1) && !data.other?.trim()))
-        return error("Укажи компанию");
+      if (!data.first.trim() || !data.last.trim() || !data.email.trim()) return error("Заполни имя, фамилию и почту");
+      if (!company?.trim()) return error("Укажи компанию");
       if (!cities[data.city]) return error("Выбери город из списка");
       if (!data.terms) return error("Подтверди согласие");
-      return requestCode();
+      lock(true);
+      try {
+        if (linked) await allowedEmail(data.email);
+        error("");
+        showCode();
+        document.querySelector("dialog").scrollTop = 0;
+      } catch (e) { error(e.message); }
+      finally { lock(false); }
+      return;
     }
-    lock(true);
-    try {
-      if (!accountLogin && code !== "123456") return error("Код не подошел — введи 123456");
-      identify(accountLogin ? await verifyAccountCode(code) : { ...data, company });
-      loginStep = null;
-      if (accountLogin) draft = { first: "", last: "", email: "", company: "", city: -1 };
-      if (loginRound) visit(loginRound);
-      else home();
-      loginRound = null;
-      toTop();
-      setTimeout(() => notify(accountLogin ? "Почта подтверждена" : "Готово, ты вошел в демоверсию"), 140);
-    } catch (e) {
-      error(e.message);
-    } finally {
-      lock(false);
-    }
+    if (code !== "123456") return error("Код не подошел — введи 123456");
+    identify({ ...data, company });
+    loginStep = null;
+    if (loginRound) visit(loginRound);
+    else home();
+    loginRound = null;
+    toTop();
+    setTimeout(() => notify("Готово, ты вошел в демоверсию"), 140);
   }
   return (
-    <form className="stack loginForm" onSubmit={next} autoComplete="off">
-      {code === null ? (
-        <>
-          <div className="row loginNames">
-            <Line title="Имя">
-              <input
-                maxLength={40}
-                value={data.first}
-                placeholder={accountLogin ? "Ольга" : undefined}
-                autoComplete={accountLogin ? "given-name" : undefined}
-                onChange={(e) => update({ first: e.target.value })}
-              />
-            </Line>
-            <Line title="Фамилия">
-              <input
-                maxLength={40}
-                value={data.last}
-                placeholder={accountLogin ? "Смирнова" : undefined}
-                autoComplete={accountLogin ? "family-name" : undefined}
-                onChange={(e) => update({ last: e.target.value })}
-              />
-            </Line>
-          </div>
-          <Line title="Рабочая почта">
-            <input
-              type="email"
-              value={data.email}
-              placeholder={accountLogin ? "name@mts.ru" : undefined}
-              autoComplete={accountLogin ? "email" : undefined}
-              onChange={(e) => update({ email: e.target.value })}
-            />
-            <small>{accountLogin ? "На нее мы отправим код из 6 цифр" :
-              "В макете письмо не отправляется — используй тестовый профиль"}</small>
-          </Line>
-          <Suggest
-            label="Компания"
-            placeholder={accountLogin ? "Начните вводить или выберите" : "Начни вводить название или выбери из списка"}
-            initial={draft.company}
-            items={companies.map((x) => [x])}
-            optionLimit={accountLogin ? companies.length : undefined}
-            searchAnywhere={accountLogin}
-            choose={(i) => update({ company: companies[i] })}
-          />
-          {data.company === companies.at(-1) && (
-            <Line title="Название компании">
-              <input
-                maxLength={120}
-                value={data.other || ""}
-                onChange={(e) => update({ other: e.target.value })}
-              />
-            </Line>
-          )}
-          <Suggest
-            label="Город"
-            placeholder="Начни вводить название города"
-            initial={cities[data.city]?.[0] || ""}
-            items={cities}
-            choose={(i) => update({ city: i })}
-          />
-          <div className="terms">
-            <input
-              type="checkbox"
-              aria-label="Согласен с условиями"
-              checked={!!data.terms}
-              onChange={(e) => update({ terms: e.target.checked })}
-            />
-            <span>
-              Даю{" "}
-              <DocumentLink kind="consent" className="link" inline>
-                согласие на&nbsp;обработку персональных данных
-              </DocumentLink>{" "}
-              и&nbsp;принимаю{" "}
-              <DocumentLink kind="rules" className="link" inline>правила акции</DocumentLink>
-            </span>
-          </div>
-          <ErrorText text={err} />
-          <Btn type="submit" disabled={busy || !data.terms}>Получить код</Btn>
-        </>
-      ) : (
-        <>
-          {accountLogin ? <p role="status">{mail?.status === "queued" ? "Готовим письмо с кодом входа" :
-            ["failed", "expired"].includes(mail?.status) ? "Не удалось отправить письмо — запроси код еще раз" :
-            mail?.status === "unknown" ? "Проверь рабочую почту и запроси код еще раз, если письма нет" :
-            "Введи код из письма на рабочей почте"}</p> :
-            <p>Письмо не&nbsp;отправляется — для&nbsp;входа в&nbsp;демоверсию введи код&nbsp;123456</p>}
-          <Line title="Код входа">
-            <input
-              autoFocus
-              className="code"
-              inputMode="numeric"
-              autoComplete={accountLogin ? "one-time-code" : undefined}
-              placeholder="••••••"
-              aria-invalid={Boolean(err)}
-              aria-describedby={err ? "login-code-error" : undefined}
-              value={code}
-              onChange={(e) => {
-                enter(e.target.value.replace(/\D/g, "").slice(0, 6));
-                error("");
-              }}
-            />
-          </Line>
-          {!accountLogin && <Btn
-            soft
-            onClick={() => {
-              enter("123456");
-              error("");
-            }}
-          >
-            Подставить демо-код 123456
-          </Btn>}
-          <ErrorText id="login-code-error" text={err} />
-          <Btn type="submit" disabled={busy}>Войти</Btn>
-          <div className="row loginActions">
-            <Btn
-              soft
-              disabled={!!wait || busy}
-              onClick={() => {
-                if (accountLogin) return requestCode();
-                loginStep = Date.now() + 60000;
-                tick(60);
-                enter("");
-                notify("Демо-код 123456");
-              }}
-            >
-              {wait ? "Повтор через\u00a0" + wait + "\u00a0с" : accountLogin ? "Отправить код еще раз" : "Показать демо-код"}
-            </Btn>
-            <Btn
-              soft
-              onClick={() => {
-                loginStep = null;
-                enter(null);
-                error("");
-              }}
-            >
-              Другая почта
-            </Btn>
-          </div>
-        </>
-      )}
+    <form className="stack loginForm" onSubmit={submit} autoComplete="off">
+      {code === null ? <>
+        <RegistrationFields data={data} update={update} demo />
+        <ErrorText text={err} />
+        <Btn type="submit" disabled={busy || !data.terms}>Получить код</Btn>
+      </> : <>
+        <p>Письмо не&nbsp;отправляется — для&nbsp;входа в&nbsp;демоверсию введи код&nbsp;123456</p>
+        <Line title="Код входа">
+          <input autoFocus className="code" inputMode="numeric" placeholder="••••••"
+            aria-invalid={Boolean(err)} aria-describedby={err ? "login-code-error" : undefined} value={code}
+            onChange={(e) => { enter(e.target.value.replace(/\D/g, "").slice(0, 6)); error(""); }} />
+        </Line>
+        <Btn soft onClick={() => { enter("123456"); error(""); }}>Подставить демо-код 123456</Btn>
+        <ErrorText id="login-code-error" text={err} />
+        <Btn type="submit" disabled={busy}>Войти</Btn>
+        <div className="row loginActions">
+          <Btn soft disabled={!!wait || busy} onClick={() => { showCode(); notify("Демо-код 123456"); }}>
+            {wait ? "Повтор через\u00a0" + wait + "\u00a0с" : "Показать демо-код"}
+          </Btn>
+          <Btn soft onClick={() => { loginStep = null; enter(null); error(""); }}>Другая почта</Btn>
+        </div>
+      </>}
       <small className="loginHelp">
         Не получается войти?{" "}
-        <button type="button" className="link" onClick={() => go("help")}>
-          Техническая поддержка
-        </button>
+        <button type="button" className="link" onClick={() => go("help")}>Техническая поддержка</button>
       </small>
-      {!accountLogin && <Btn
-        soft
-        onClick={() => {
-          loginStep = null;
-          if (!s.user) identify(sample);
-          home();
-          toTop();
-        }}
-      >
+      <Btn soft onClick={() => { loginStep = null; if (!s.user) identify(sample); home(); toTop(); }}>
         Вернуться к демонстрации
-      </Btn>}
+      </Btn>
     </form>
   );
 }
+
+function PasswordChange() {
+  const { leave, notify, portal, s } = useDemo();
+  if (!s.user?.verified) return <ErrorText text="Войди, чтобы сменить пароль." />;
+  return <PasswordChangeForm Btn={Btn} ErrorText={ErrorText} onSuccess={() => {
+    portal.refresh().catch(() => {});
+    leave();
+    setTimeout(() => notify("Пароль изменен"), 140);
+  }} />;
+}
+
 function Profile() {
   const { s, go, portal: { cities } } = useDemo();
   const { first, last, company, city, email } = s.user;
@@ -1927,6 +1846,7 @@ function Profile() {
           Мои открытки · {s.cards.length}
         </Btn>
       )}
+      {accountLogin && <Btn soft onClick={() => go("password")}>Сменить пароль</Btn>}
       <div className="row">
         <Btn onClick={() => go("help")}>
           Поддержка

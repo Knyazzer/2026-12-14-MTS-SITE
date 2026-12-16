@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
-import nodemailer from "nodemailer";
 import { WebSocketServer } from "ws";
 import { body, readBody, check, digest } from "./runtime/common.mjs";
 import { readCookie } from "./runtime/auth.mjs";
@@ -12,7 +11,9 @@ import { participant } from "./runtime/participant.mjs";
 import { editor } from "./runtime/editor.mjs";
 import { publishChanges } from "./runtime/events.mjs";
 import { admission } from "./runtime/admission.mjs";
-import { participantCodeMail, participantMailFonts } from "./participant-code-mail.mjs";
+import { participantMailFonts } from "./participant-code-mail.mjs";
+import { accountLinkPath } from "./account-contract.mjs";
+import { createMailSender } from "./runtime/mail.mjs";
 import { phaseAt, siteDocuments, documentUrl, maxDocumentBytes } from "./shared.mjs";
 import { publicDelivery } from "./delivery.mjs";
 const root = fileURLToPath(new URL(".", import.meta.url));
@@ -60,12 +61,13 @@ function previewSocket(server, publicOrigin) {
   };
 }
 
-export function editorServer(folder, { publicOrigin, editorPassword, sendParticipantCode, store, metrics } = {}) {
+export function editorServer(folder, { publicOrigin, editorPassword, sendParticipantMail,
+  accounts = Boolean(sendParticipantMail), store, metrics } = {}) {
   if (publicOrigin) {
     const url = new URL(publicOrigin);
     check(url.protocol === "https:" && url.origin === publicOrigin, "Нужен канонический HTTPS-адрес");
   }
-  const deliver = publicOrigin && publicDelivery(Boolean(sendParticipantCode));
+  const deliver = publicOrigin && publicDelivery(accounts);
   const database = store ?? sqliteStore(folder, publicOrigin, editorPassword);
   const admit = admission(metrics);
   const mediaLog = new Map();
@@ -75,6 +77,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
       resource = path.split("?", 1)[0],
       post = req.method === "POST",
       origin = publicOrigin || "http://127.0.0.1:" + server.address().port;
+    const home = resource === "/" || (accounts && resource === accountLinkPath);
     const uploadDocument = post && Object.hasOwn(documentUploadRoutes, path) && documentUploadRoutes[path];
     let mediaOperation = !post && resource.startsWith("/local/media/") ? "card_download"
       : !post && resource.startsWith("/admin/media/") ? "editor_media_download"
@@ -117,14 +120,14 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     res.setHeader(
       "Content-Security-Policy",
-      resource === "/"
+      home
         ? "frame-ancestors 'none'; base-uri 'none';"
         : "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'",
     );
     try {
       check(req.headers.host === new URL(origin).host, "Запрос не с адреса сайта", 403);
       check(post || req.method === "GET" || req.method === "HEAD", "Метод не поддерживается", 405);
-      if (deliver && !post && (resource === "/" || resource.startsWith("/assets/"))) {
+      if (deliver && !post && (home || resource.startsWith("/assets/"))) {
         return deliver(req, res, resource);
       }
       if (!post && path === "/healthz") {
@@ -141,10 +144,10 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         let [file, type] = publicFiles[path];
         return send(readFileSync(join(root, file)), type);
       }
-      if (!post && path === "/") {
+      if (!post && home) {
         const site = readFileSync(join(root, "../../RadioMTS-design.html"), "utf8")
           .replace("<head>", '<head><meta name="radio-local" content="1">')
-          .replace("<head>", sendParticipantCode ? '<head><meta name="radio-accounts" content="email">' : "<head>")
+          .replace("<head>", accounts ? '<head><meta name="radio-accounts" content="email">' : "<head>")
           .replace("connect-src data: blob:", "connect-src 'self' data: blob:")
           .replace("media-src data: blob:", "media-src https: data: blob:")
           .replace("frame-src 'self' https://broadcast.comdi.com", "frame-src 'self' https:");
@@ -184,12 +187,12 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
             else if (b.kind === "greetings" && b.media) mediaOperation = "greeting_upload";
           }
         }
-        const read = !post || path === "/local/state" || path === "/local/mail-status";
+        const read = !post || ["/local/state", "/local/mail-status", "/local/account-link"].includes(path);
         const result = await database.transaction(read, async (db) => {
           const settings = await db.get("SELECT * FROM settings WHERE id=1");
           const config = JSON.parse(settings.data);
           const context = {
-            settings, config, b, post, root, uploadDocument, publicOrigin, sendParticipantCode,
+            settings, config, b, post, root, uploadDocument, publicOrigin, accounts, sendParticipantMail, metrics,
             path: post ? path : resource, query: new URLSearchParams(path.split("?")[1]),
             key: req.headers["idempotency-key"],
             send: (content, type, code = 200) => ({ content, type, code }),
@@ -208,7 +211,8 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         // Neither the acknowledgement nor a session cookie may escape a rolled-back transaction.
         if (result.code < 300) {
           for (const value of cookies) res.appendHeader("Set-Cookie", value);
-          if (preview && !read && !["/local/event", "/local/account-code"].includes(path)) preview.invalidate();
+          if (preview && !read && !["/local/event", "/local/account-register", "/local/account-recover", "/local/account-resend"].includes(path))
+            preview.invalidate();
         }
         send(result.content, result.type, result.code);
       } finally {
@@ -218,9 +222,11 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
     } catch (e) {
       const status = e.http || (["55P03", "57014", "53300", "ECONNREFUSED", "40P01"].includes(e.code) ? 503 : 500);
       if (res.headersSent || res.destroyed) return;
-      if (status === 429 || status === 503) res.setHeader("Retry-After", "3");
+      if (status === 429 || status === 503) res.setHeader("Retry-After", String(e.retryAfter || 3));
       if (status >= 500) console.error("API error", status, e.code ?? e.name);
-      send({ error: e.http ? e.message : "Не удалось выполнить операцию" }, undefined, status);
+      send({ error: e.http ? e.message : "Не удалось выполнить операцию",
+        ...(e.publicCode ? { code: e.publicCode } : {}), ...(e.retryAfter ? { retryAfterSeconds: e.retryAfter } : {}),
+      }, undefined, status);
     }
   });
   if (!store) {
@@ -246,17 +252,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const publicOrigin = process.env.MTS_PUBLIC_ORIGIN;
   const smtp = process.env.MTS_PARTICIPANT_SMTP_URL;
   const from = process.env.MTS_PARTICIPANT_MAIL_FROM;
-  const transport = smtp && from ? nodemailer.createTransport({
-    url: smtp, requireTLS: true, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
-  }) : null;
+  const sendParticipantMail = smtp && from && createMailSender(smtp, from, publicOrigin || "http://127.0.0.1:" + port);
   editorServer(folder, {
     publicOrigin,
     editorPassword: process.env.MTS_EDITOR_PASSWORD,
-    sendParticipantCode: transport
-      ? (to, code) => transport.sendMail({
-          from, to: { address: to, name: "" }, ...participantCodeMail(code, publicOrigin),
-        })
-      : undefined,
+    sendParticipantMail,
   }).listen(port, publicOrigin ? "0.0.0.0" : "127.0.0.1", () =>
     console.log("Кабинет редактора «Радио МТС» запущен"),
   );
