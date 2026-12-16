@@ -1,4 +1,5 @@
 import { linked, event as trackEvent } from "./editor/participant";
+import { keepPrepositions } from "./editor/shared.mjs";
 import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import {
   ArrowLeft,
@@ -59,7 +60,7 @@ export const effects = [
   ["Волшебство", 5],
   ["Хруст бенгальского огня"],
   ["Новогодний обратный отсчёт"],
-  ["Хоровое «С Новым годом!»"],
+  ["Хоровое «С Новым годом!»"],
 ];
 const effectURL = (i) => ART[(effects[i][1] ? "snd/e" + effects[i][1] : "map-demo/fx" + (i + 1)) + ".mp3"];
 const track = (region, final) => (final ? "mix" : "base") + region;
@@ -178,7 +179,7 @@ function Rating({ region, votes }) {
           </li>
         ))}
       </ol>
-      <small>Деморейтинг · Всего голосов — {rows.reduce((n, x) => n + x.count, 0)}</small>
+      <small>Деморейтинг · Всего голосов&nbsp;— {rows.reduce((n, x) => n + x.count, 0)}</small>
     </section>
   );
 }
@@ -294,7 +295,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
                     </strong>
                   </>
                 ) : (
-                  <small>Выбери город из списка, чтобы проголосовать</small>
+                  <small>Выбери город из списка, чтобы проголосовать</small>
                 )}
               </div>
             </div>
@@ -429,12 +430,12 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
                 {enabled ? (
                   <>
                     <Volume2 />
-                    Наведи курсор или нажми на регион
+                    Наведи курсор или нажми на регион
                   </>
                 ) : (
                   <>
                     <VolumeX />
-                    Нажми на регион, чтобы включить звук
+                    Нажми на регион, чтобы включить звук
                   </>
                 )}
               </small>
@@ -443,14 +444,14 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
           {voting ? (
             <>
               <small className="center">
-                Демокарта · Города распределены по округам до сверки со справочником МТС
+                Демокарта · Города распределены по округам до сверки со справочником МТС
               </small>
             </>
           ) : (
             <>
               <Rating votes={votes} region={region} />
               <Btn soft onClick={home}>
-                К календарю
+                К календарю
               </Btn>
             </>
           )}
@@ -461,14 +462,14 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
         <>
           <div className="spread">
             <button className="link back7" onClick={() => jump("map")}>
-              <ArrowLeft />К карте
+              <ArrowLeft />К карте
             </button>
             <strong>
               {place[0]} · {hometown}
             </strong>
           </div>
           <div>
-            <h3>Какой звук добавить в трек?</h3>
+            <h3>Какой звук добавить в трек?</h3>
             <p className="muted">Нажми ▶, чтобы послушать. Отметь один вариант.</p>
           </div>
           <div className="effects7" role="group" aria-label="15 звуков настроения">
@@ -504,7 +505,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
       {step === "confirm" && (
         <>
           <button className="link back7" onClick={() => jump("sounds")}>
-            <ArrowLeft />К звукам
+            <ArrowLeft />К звукам
           </button>
           <h3>Подтвердить выбор?</h3>
           <div className="box spread">
@@ -523,7 +524,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
               {active ? <Square /> : <Play />}
             </button>
           </div>
-          <p>У тебя один голос. После подтверждения изменить город и звук уже не получится.</p>
+          <p>У тебя один голос. После подтверждения изменить город и звук уже не получится.</p>
           <Btn onClick={submit}>Подтвердить голос</Btn>
           <Btn soft onClick={() => jump("sounds")}>
             Изменить выбор
@@ -542,14 +543,14 @@ export function TraditionForm({ demo, Btn, Owner, Line }) {
     [text, type] = useState(mine?.text || ""),
     [err, error] = useState("");
   const locked = mine && mine.status !== "На проверке";
-  if (!live) return <p>Сбор традиций проходит только во время прямого эфира 23 декабря.</p>;
+  if (!live) return <p>Сбор традиций проходит только во время прямого эфира 23 декабря.</p>;
   if (mine && (!editing || locked))
     return (
       <div className="stack">
         <h3>Твоя традиция</h3>
         <div className="box">
           <p>{mine.text}</p>
-          <strong role="status">{mine.status}</strong>
+          <strong role="status">{keepPrepositions(mine.status)}</strong>
         </div>
         {!locked && (
           <Btn
@@ -563,13 +564,13 @@ export function TraditionForm({ demo, Btn, Owner, Line }) {
             Изменить
           </Btn>
         )}
-        <Btn onClick={demo.home}>К эфиру</Btn>
+        <Btn onClick={demo.home}>К эфиру</Btn>
       </div>
     );
   async function submit(e) {
     e.preventDefault();
     if (text.trim().length < 5) return error("Опиши традицию чуть подробнее");
-    if (offline) return error("Нет связи. Текст сохранён в форме");
+    if (offline) return error("Нет связи. Текст сохранён в форме");
     if (linked) {
       try {
         await demo.portal.submit("traditions", { text, edit: mine?.id });
@@ -596,7 +597,7 @@ export function TraditionForm({ demo, Btn, Owner, Line }) {
   }
   return (
     <form className="stack" onSubmit={submit}>
-      <p>Расскажи, как вы встречаете Новый год. Ведущие прочитают выбранные истории в эфире.</p>
+      <p>Расскажи, как вы встречаете Новый год. Ведущие прочитают выбранные истории в эфире.</p>
       <Owner />
       <Line title="Любимая новогодняя традиция">
         <textarea
@@ -609,7 +610,7 @@ export function TraditionForm({ demo, Btn, Owner, Line }) {
             error("");
           }}
         />
-        <small>{text.length} из 300</small>
+        <small>{text.length} из 300</small>
       </Line>
       {err && (
         <p className="error" role="alert">
@@ -648,7 +649,7 @@ export function MapEditor({ demo, Btn, Line }) {
     const file = pending[key];
     setMapData((old) => ({ ...old, files: { ...old.files, [key]: file } }));
     stage({ ...pending, [key]: null });
-    notify("Запись заменена только в макете");
+    notify("Запись заменена только в макете");
   }
   function moderate(account, status) {
     setMapData((old) => ({
@@ -659,7 +660,7 @@ export function MapEditor({ demo, Btn, Line }) {
   return (
     <div className="stack">
       <p>
-        Демопульт. Все изменения видны только в этой вкладке до перезагрузки. В рейтинг добавлены тестовые
+        Демопульт. Все изменения видны только в этой вкладке до перезагрузки. В рейтинг добавлены тестовые
         голоса.
       </p>
       <Line title="Регион">
@@ -710,7 +711,7 @@ export function MapEditor({ demo, Btn, Line }) {
                 stage({ ...pending, [key]: ok ? file : null });
               }}
             />
-            {pending[key] && <Btn onClick={() => apply(key)}>Применить в макете</Btn>}
+            {pending[key] && <Btn onClick={() => apply(key)}>Применить в макете</Btn>}
             {files[key] && (
               <button
                 className="link"
@@ -752,11 +753,11 @@ export function MapEditor({ demo, Btn, Line }) {
         }
       >
         <Download />
-        Голоса в макете · {votes.length}
+        Голоса в макете · {votes.length}
       </Btn>
       <h3>Традиции · 23 декабря</h3>
       {!traditions.length && (
-        <p className="muted">Отправь традицию в сцене прямого эфира. Она появится здесь для проверки.</p>
+        <p className="muted">Отправь традицию в сцене прямого эфира. Она появится здесь для проверки.</p>
       )}
       {traditions.map((t) => (
         <section className="box stack" key={t.account}>
@@ -767,7 +768,7 @@ export function MapEditor({ demo, Btn, Line }) {
           <Line title="Решение редактора">
             <select value={t.status} onChange={(e) => moderate(t.account, e.target.value)}>
               {["На проверке", "В эфир", "Отклонено"].map((v) => (
-                <option key={v}>{v}</option>
+                <option key={v} value={v}>{keepPrepositions(v)}</option>
               ))}
             </select>
           </Line>

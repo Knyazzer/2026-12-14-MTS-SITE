@@ -71,6 +71,10 @@ export const keyFor = (value) =>
     .replace(/[«»“”"]/g, "")
     .trim()
     .replace(/\s+/g, " ");
+const spaceAfterPreposition =
+  /(?<![\p{L}\p{N}-])(без|благодаря|близ|в|вблизи|вдоль|взамен|вместо|вне|внутри|во|возле|вокруг|вопреки|вроде|вслед|для|до|за|из|из-за|из-под|к|ко|кроме|между|мимо|на|над|насч[её]т|напротив|о|об|обо|около|от|ото|перед|по|под|помимо|после|посреди|при|про|против|ради|с|сквозь|со|согласно|среди|у|через)[ \t]+(?=[\p{L}\p{N}«„“‘'\[(])/giu;
+export const keepPrepositions = (text) =>
+  typeof text === "string" ? text.replace(spaceAfterPreposition, "$1\u00a0") : text;
 export const trackTitle = (value) => value.trim().replace(/^.+?\s+[‐‑‒–—―−-]+\s+/, "");
 export const trackKey = (value) => keyFor(trackTitle(value));
 export function topTracks(rows, region = "", approvedOnly = false) {

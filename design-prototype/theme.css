@@ -417,7 +417,7 @@ h2,
 }
 .advent h1 {
   width: max-content;
-  font-size: clamp(30px, calc(var(--c) * 0.4), 64px);
+  font-size: clamp(40px, calc(var(--c) * 0.55), 82px);
   letter-spacing: 0.005em;
   margin: 4px 0 10px;
   text-shadow: 0 2px 24px #3c28a038;
@@ -2305,9 +2305,6 @@ dialog .toast {
   .videoBox .cinema {
     width: 48%;
   }
-  .advent h1 {
-    font-size: calc(var(--c) * 0.385);
-  }
 }
 @media (max-width: 1000px) {
   .layout {
@@ -2327,7 +2324,7 @@ dialog .toast {
     gap: 15px;
   }
   .advent h1 {
-    font-size: 5vw;
+    font-size: clamp(38px, 7.3vw, 68px);
     margin: 0;
   }
   .board {
@@ -2402,7 +2399,7 @@ dialog .toast {
     gap: 0;
   }
   .advent h1 {
-    font-size: clamp(20px, 6.6vw, 32px);
+    font-size: clamp(28px, 8.2vw, 44px);
     width: auto;
   }
   .layout main {
@@ -2828,9 +2825,6 @@ dialog {
   }
 }
 @media (max-width: 360px) {
-  .advent h1 {
-    font-size: 6.25vw;
-  }
   .layout header {
     gap: 6px;
   }
