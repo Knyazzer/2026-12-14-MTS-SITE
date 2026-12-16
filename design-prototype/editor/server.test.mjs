@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { editorServer } from "./server.mjs";
 import { answerSnapshot, eligibleAnswers } from "./answer-draw.mjs";
 import { regions, defaults, phaseAt, topTracks, csv, queues, maxDocumentBytes } from "./shared.mjs";
+import { profileCities } from "./profile-cities.mjs";
 
 test("Публичный сайт и защищенный кабинет с паролем из шести знаков", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "radio-preview-"));
@@ -224,7 +225,8 @@ test("Подтвержденные ответы и неизменяемый пр
   ]) {
     await send(first === "Анна" ? "anna" : email, "/local/state", {});
     const who = first === "Анна" ? "anna" : email;
-    const city = first === "Иван" ? 0 : undefined;
+    const minsk = first === "Сергей";
+    const city = minsk ? profileCities.findIndex(({ name }) => name === "Минск") : first === "Иван" ? 0 : undefined;
     await send(who, "/local/account-code", { first, last, email, company: "МТС", city });
     await send(who, "/local/account-verify", { code: "000000" }, 401);
     const { member } = await send(who, "/local/account-verify", { code: codes.get(email) });
@@ -232,7 +234,9 @@ test("Подтвержденные ответы и неизменяемый пр
     assert.deepEqual(account, { id: createHash("sha256").update("participant/" + email).digest("hex"),
       name: first + " " + last, email });
     assert.equal(member.city, city ?? null);
-    assert.equal((await send(who, "/local/state", {})).member.city, city ?? null);
+    const session = (await send(who, "/local/state", {})).member;
+    assert.equal(session.city, city ?? null);
+    if (minsk) assert.equal(session.cityName, "Минск");
     await send(who, "/local/entry", { ...entry, text: response });
     await send(who, "/local/entry", { ...entry, text: response }, 422);
   }

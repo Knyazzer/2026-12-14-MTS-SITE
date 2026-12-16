@@ -2,6 +2,7 @@ const fs = require("fs"),
   path = require("path"),
   es = require("esbuild");
 const { comdi } = require("./media-config.mjs");
+const { profileCities, cityLabel } = require("./editor/profile-cities.mjs");
 const widget = fs.existsSync(".env.local")
   ? require("node:util").parseEnv(fs.readFileSync(".env.local", "utf8"))
   : {};
@@ -34,16 +35,13 @@ for (const entry of fs.readdirSync("assets", { recursive: true })) {
     if (mime) files[key] = { mime, bytes: fs.readFileSync(name) };
   }
 }
-const cityLabel = (label) => label.replaceAll("ё", "е").replaceAll("Ё", "Е");
-const cities = require("russia-cities-data/russia-cities.json")
-  .sort((a, b) => b.population - a.population)
-  .map((x) => [
-    cityLabel(x.name),
-    cityLabel(x.region?.fullname || x.name),
-    cityLabel(x.region?.district || "Центральный"),
-    x.coords.lat,
-    x.coords.lon,
-  ]);
+const cities = profileCities.map((city) => [
+  cityLabel(city.name),
+  cityLabel(city.region?.fullname || city.name),
+  cityLabel(city.region?.district ?? "Центральный"),
+  city.coords?.lat ?? null,
+  city.coords?.lon ?? null,
+]);
 const bundle = (supportModule = "") => es.buildSync({
   entryPoints: ["prototype.jsx"],
   bundle: true,

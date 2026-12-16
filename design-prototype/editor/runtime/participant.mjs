@@ -1,5 +1,5 @@
 import { randomInt, timingSafeEqual } from "node:crypto";
-import cityDirectory from "russia-cities-data/russia-cities.json" with { type: "json" };
+import { profileCities, cityLabel } from "../profile-cities.mjs";
 import { chatBlockKey, regions, queues, keyFor, phaseAt } from "../shared.mjs";
 import { regionOf } from "../../map-geography.mjs";
 import { topics } from "../../content.js";
@@ -7,8 +7,7 @@ import { storyTextError } from "../../story-text.mjs";
 import { answerRounds } from "../answer-draw.mjs";
 import { allowed, binding } from "./auth.mjs";
 import { check, string, list, token, digest, unpack, mediaOf } from "./common.mjs";
-const profileCities = cityDirectory.toSorted((a, b) => b.population - a.population);
-const cityName = (city) => city.name.replaceAll("ё", "е").replaceAll("Ё", "Е");
+const cityName = (city) => cityLabel(city.name);
 
 export async function participant(db, context) {
   const { get, all, run, insert, rate } = db;
