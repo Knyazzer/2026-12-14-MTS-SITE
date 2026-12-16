@@ -34,13 +34,14 @@ export function event(name, value = "") {
   if (linked) local("event", { name, value: String(value), email: currentProfile }).catch(() => {});
 }
 const status = { pending: "На проверке", approved: "Одобрено", rejected: "Отклонено", aired: "В эфире" };
-export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
+export function usePortal(user, mode, patch, setMapData, notify, syncMember, resetAdvent) {
   const [config, configure] = useState(defaults),
     [documents, setDocuments] = useState([]),
     [memberReady, setMemberReady] = useState(!accountLogin),
     last = useRef(),
     feed = useRef(),
     saved = useRef(""),
+    resetAt = useRef(null),
     first = useRef(true);
   const foreignCities = config.foreignCities;
   const cities = useMemo(() => foreignCities?.length
@@ -68,7 +69,11 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
       first.current = false;
       event("visit");
     }
-    const next = JSON.stringify([data.mine, data.stories, data.chat, data.blocked, data.chatBlocked, user.email]);
+    if (resetAt.current?.email === user.email && resetAt.current.value !== data.adventReset) {
+      resetAdvent(user.email);
+    }
+    resetAt.current = { email: user.email, value: data.adventReset };
+    const next = JSON.stringify([data.mine, data.stories, data.chat, data.blocked, data.chatBlocked, user.email, data.adventReset]);
     if (saved.current === next) return;
     saved.current = next;
     const filter = (k) =>

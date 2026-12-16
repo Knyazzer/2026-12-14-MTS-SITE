@@ -249,7 +249,17 @@ function App() {
     note(m);
     timer.current = setTimeout(() => note(""), 3000);
   };
-  const portal = usePortal(s.user, mode, patch, setMapData, notify, (member) => identify(member || sample));
+  function resetAdvent(email) {
+    session.current++;
+    setScene((value) => value + 1);
+    setJobError(false);
+    patch({
+      visited: [], done: [], songs: [], stories: [], guesses: {}, cards: [], cardTimes: [],
+      quiz: null, forecasts: {}, lastForecastStation: undefined, mix: null, job: null, jobMessage: undefined,
+    });
+    setMapData((old) => ({ ...old, votes: old.votes.filter((vote) => vote.account !== norm(email)) }));
+  }
+  const portal = usePortal(s.user, mode, patch, setMapData, notify, (member) => identify(member || sample), resetAdvent);
   function stop() {
     radio.stop();
     stopSound();

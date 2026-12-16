@@ -547,6 +547,9 @@ button.aired {
   display: block;
   font-weight: 500;
 }
+.userActions {
+  margin-top: 8px;
+}
 .userIdentity span,
 .userFacts dt {
   color: var(--muted);

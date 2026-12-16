@@ -333,6 +333,32 @@ test("Подтвержденные ответы и неизменяемый пр
   assert.deepEqual(publishedStory, [
     "Анна Смирнова · Санкт-Петербург", adminStory.text, 1, submittedStory.id, "Победа команды", false,
   ]);
+  const reset = { email: "ivan@mts.ru", confirmed: true };
+  await send("guest", "/admin/api/user-reset-advent", reset, 401);
+  await send("ivan@mts.ru", "/admin/api/user-reset-advent", reset, 401);
+  await admin("user-reset-advent", { ...reset, confirmed: false }, 422);
+  const ivan = (path, data, status) => send(reset.email, "/local/" + path, data, status);
+  await ivan("event", { name: "quiz", value: "1" });
+  await ivan("event", { name: "map", value: "0,1" });
+  const chat = await ivan("entry", { kind: "chat", text: "Сообщение для проверки" });
+  const ivanStory = await ivan("entry", {
+    kind: "stories", category: "Победа команды", text: "Подготовили новогоднюю открытку для коллег всей командой.",
+  });
+  await admin("edit", { id: ivanStory.id, rev: 0, action: "status", status: "approved" });
+  await send("anna", "/local/story-like", { story: ivanStory.id, liked: true });
+  await admin("user-reset-advent", reset);
+  const resetState = await ivan("state", {});
+  assert.match(resetState.adventReset, /^[a-f0-9]{64}$/);
+  assert.deepEqual(resetState.mine, []);
+  assert.equal(resetState.member.email, reset.email);
+  assert.equal(resetState.member.cityName, "Санкт-Петербург");
+  assert.ok(resetState.chat.some((item) => item.id === chat.id));
+  assert.deepEqual(resetState.stories, [[...publishedStory.slice(0, 2), 0, ...publishedStory.slice(3)]]);
+  assert.equal((await admin("state")).rows.some((row) => row.id === ivanStory.id), false);
+  assert.deepEqual((await admin("answer-draw/8")).candidates, candidates);
+  await ivan("event", { name: "map", value: "0,2" });
+  const secondTrack = await ivan("entry", song);
+  assert.notEqual(secondTrack.id, northwestTrack.id);
   await send("anna", "/local/account-logout", {});
   assert.deepEqual(await send("anna", "/local/support-profile"), { account: null });
   await send("anna", "/local/entry", { ...entry, round: 9 }, 401);

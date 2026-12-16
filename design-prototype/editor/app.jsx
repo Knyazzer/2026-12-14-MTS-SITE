@@ -209,7 +209,7 @@ function Panel() {
       channel.close();
     };
   }, [user?.login]);
-  async function mutate(action, fields = {}, msg = "") {
+  async function mutate(action, fields = {}, msg = "", onError = toast) {
     if (inFlight.current) return false;
     inFlight.current = true;
     lock(true);
@@ -221,7 +221,7 @@ function Panel() {
     } catch (e) {
       if (e.status === 401) leave();
       else {
-        toast(e.message);
+        onError(e.message);
         await refresh();
       }
       return false;
@@ -954,6 +954,8 @@ function Queue(props) {
 }
 function Users({ onSessionExpired, mutate, busy }) {
   const [email, setEmail] = state("");
+  const [resetUser, selectResetUser] = state(null);
+  const [resetError, setResetError] = state("");
   const [request, setRequest] = state({ page: 1, search: "" });
   const [result, setResult] = state(null);
   const heading = ref(null);
@@ -985,6 +987,13 @@ function Users({ onSessionExpired, mutate, busy }) {
     await mutate("user-role", { email, action }, message);
     setResult(null);
     setRequest((current) => ({ ...current }));
+  }
+  function closeReset(event) {
+    if (busy) {
+      event?.preventDefault();
+      return;
+    }
+    selectResetUser(null);
   }
   return (
     <section className="stack usersPanel" aria-labelledby="users-title">
@@ -1023,6 +1032,13 @@ function Users({ onSessionExpired, mutate, busy }) {
                 <strong>{name || email}</strong>
                 {name && <span>{email}</span>}
                 {migrated && <small>Аккаунт перенесён</small>}
+                <div className="userActions">
+                  <button disabled={busy} onClick={() => {
+                    setResetError("");
+                    selectResetUser({ email, name });
+                  }}
+                    aria-label={`Сбросить прогресс в окошках у ${email}`}>Сбросить прогресс в окошках</button>
+                </div>
               </div>
               <dl className="userFacts">
                 <div><dt>Компания</dt><dd>{company || "—"}</dd></div>
@@ -1050,6 +1066,22 @@ function Users({ onSessionExpired, mutate, busy }) {
             Далее <ChevronRight aria-hidden="true" />
           </button>
         </div>
+      )}
+      {resetUser && (
+        <Modal title="Сбросить прогресс в окошках?" close={closeReset}>
+          <p><b>{resetUser.name || resetUser.email}</b>{resetUser.name && <> · {resetUser.email}</>}</p>
+          <p>Будут удалены результаты и выборы в окошках, предложенные треки, истории, включая опубликованные, открытки, голоса, лайки и ответы. Аккаунт, сообщения чата и протоколы завершённых розыгрышей сохранятся.</p>
+          {resetError && <p role="alert">{resetError}</p>}
+          <div className="actions">
+            <button autoFocus disabled={busy} onClick={closeReset}>Отмена</button>
+            <button className="primary" disabled={busy} onClick={async () => {
+              setResetError("");
+              if (await mutate("user-reset-advent", { email: resetUser.email, confirmed: true }, "Прогресс в окошках сброшен", setResetError)) {
+                selectResetUser(null);
+              }
+            }}>Сбросить прогресс</button>
+          </div>
+        </Modal>
       )}
     </section>
   );

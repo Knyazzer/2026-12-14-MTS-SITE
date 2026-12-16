@@ -5,7 +5,7 @@ import { chatBlockKey, chatModerator, regions, keyFor, onAir, phaseAt } from "..
 import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "../answer-draw.mjs";
 import { profileCities, profileCityAt } from "../profile-cities.mjs";
 import { adminRevocation, binding, participantAuthor, readAdminSession } from "./auth.mjs";
-import { check, string, configOf, digest, unpack } from "./common.mjs";
+import { check, string, configOf, digest, token, unpack } from "./common.mjs";
 
 export async function editor(db, context) {
   const { get, all, run, insert } = db;
@@ -19,6 +19,45 @@ export async function editor(db, context) {
     return send({ login: admin?.member.email ?? null });
   check(admin, "Войдите на сайт с аккаунтом администратора", 401);
   const sid = admin.hash;
+  if (post && path === "/admin/api/user-reset-advent") {
+    await db.lock("admin-roles");
+    check(await authenticate(), "Войдите на сайт с аккаунтом администратора", 401);
+    const email = string(b.email, 160, 3).toLowerCase();
+    check(b.confirmed === true, "Подтвердите сброс прогресса");
+    if (db.pg) check(key, "Нужен идентификатор команды");
+    const replay = await db.previous?.(sid, path, key, b);
+    if (replay) return replay;
+    check(await get("SELECT 1 FROM participant_accounts WHERE email=?", email), "Аккаунт не найден", 404);
+    const author = participantAuthor(email);
+    for (const round of answerRounds) await db.lock("round/" + round, true);
+    await db.lock("author/" + author);
+    const reader = digest("story-like/" + email);
+    // Lock affected stories in the same order used for each individual like.
+    await all(`SELECT id FROM entries WHERE kind='stories' AND
+      (author=? OR id IN (SELECT story FROM story_likes WHERE author=?)) ORDER BY id${db.forUpdate}`, author, reader);
+    const unliked = await all("DELETE FROM story_likes WHERE author=? RETURNING story", reader);
+    const removed = await all(`DELETE FROM entries WHERE author=?
+      AND kind IN ('tracks','stories','cards','traditions','answers') RETURNING id,kind,status`, author);
+    await run(`DELETE FROM events WHERE author=? AND name IN
+      ('quiz','forecast','forecastCategory','forecastSave','receiver','jingle','jingleSave','map','adventReset')`, author);
+    await run("INSERT INTO events VALUES(?,?,?,?)", author, "adventReset", token(), Date.now());
+    await audit("advent-reset");
+    if (db.emit) {
+      for (const item of removed) {
+        if (item.kind === "stories" && item.status === "approved") {
+          await db.emit("public", { type: "hideStory", id: item.id });
+        }
+      }
+      for (const { story } of unliked) {
+        const row = await get(`SELECT COUNT(l.author) AS n FROM entries e
+          LEFT JOIN story_likes l ON l.story=e.id WHERE e.id=? AND e.status='approved' GROUP BY e.id`, story);
+        if (row) await db.emit("public", { type: "likes", id: story, count: Number(row.n), _reader: reader, liked: false });
+      }
+      await db.emit("user:" + author, { type: "mine" });
+      await db.emit("admin", { type: "update" });
+    }
+    return send({ ok: true });
+  }
   if (post && path === "/admin/api/user-role") {
     await db.lock("admin-roles");
     const actor = await authenticate();
@@ -135,10 +174,10 @@ export async function editor(db, context) {
   }
   async function statistics() {
     const events = await all(
-      "SELECT name,value,COUNT(*) n,COUNT(DISTINCT author) people FROM events GROUP BY name,value",
+      "SELECT name,value,COUNT(*) n,COUNT(DISTINCT author) people FROM events WHERE name<>'adventReset' GROUP BY name,value",
     );
     const metrics = await get(
-      "SELECT COUNT(DISTINCT author) total, COUNT(DISTINCT CASE WHEN created>? THEN author END) today,COUNT(DISTINCT CASE WHEN name='jingle' THEN author END) makers,COUNT(DISTINCT CASE WHEN name IN ('forecast','forecastCategory') THEN author END) listeners FROM events",
+      "SELECT COUNT(DISTINCT author) total, COUNT(DISTINCT CASE WHEN created>? THEN author END) today,COUNT(DISTINCT CASE WHEN name='jingle' THEN author END) makers,COUNT(DISTINCT CASE WHEN name IN ('forecast','forecastCategory') THEN author END) listeners FROM events WHERE name<>'adventReset'",
       Date.now() - 86400000,
     );
     return { events, metrics };
