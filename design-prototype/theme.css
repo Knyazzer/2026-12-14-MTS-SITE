@@ -610,7 +610,10 @@ aside {
   align-items: start;
   gap: 4px;
 }
-.videoDetails small,
+.videoDetails {
+  min-width: 0;
+  gap: 10px;
+}
 .radio small {
   font-size: 12px;
   letter-spacing: 0.08em;
@@ -623,14 +626,15 @@ aside {
 .chatTitle strong {
   font: 500 clamp(17px, 1.5vw, 24px)/1.12 Wide;
 }
-.videoDetails span,
+.videoDetails strong {
+  overflow-wrap: anywhere;
+}
 .radio span {
   font-size: 14px;
   color: var(--mut);
   line-height: 1.2;
 }
 .videoDetails .button {
-  margin-top: 6px;
   max-width: 100%;
 }
 .cinema {
@@ -773,13 +777,6 @@ aside {
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-}
-.expanded .videoDetails .button {
-  margin: 0;
-}
-.expanded .videoDetails small,
-.expanded .videoDetails span {
-  display: none;
 }
 .live main {
   grid-template-columns: minmax(0, 1fr) calc(var(--c) * 7.14);
@@ -1131,8 +1128,11 @@ dialog::-webkit-scrollbar {
   min-height: 232px;
   padding-bottom: 74px;
   background:
-    url(asset:img/kv/snow.webp) center calc(100% + 30px) / 130% auto no-repeat,
+    var(--banner-snow, url(asset:img/kv/snow.webp)) center calc(100% + 30px) / 130% auto no-repeat,
     linear-gradient(105deg, #c9b5f2, #b9c6f6);
+}
+.activity .snow {
+  --banner-snow: url(asset:img/kv/air-snow.webp);
 }
 .snow small {
   display: inline-block;
@@ -2255,12 +2255,8 @@ dialog .toast {
   .videoBox .cinema {
     width: 53%;
   }
-  .videoDetails span {
-    display: none;
-  }
   .videoDetails .button {
     padding-inline: 12px;
-    margin-top: 3px;
   }
   .volume input {
     width: 76px;

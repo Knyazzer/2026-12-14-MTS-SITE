@@ -592,9 +592,12 @@ function HomePage() {
             <div className="panel videoBox">
               <Broadcast />
               <div className="videoDetails">
-                <small>Видеоэфир</small>
-                <strong>{live ? "Прямой эфир" : after ? "Запись эфира" : config.header}</strong>
-                <span>Ведущие, гости и приветы коллег</span>
+                <strong>
+                  Видеотрансляция —{" "}
+                  {new Date(config.date + "T00:00:00+03:00").toLocaleDateString("ru-RU", {
+                    day: "numeric", month: "long", timeZone: "Europe/Moscow",
+                  }).replace(" ", "\u00a0")}
+                </strong>
                 <Btn onClick={() => go("air")}>
                   <Mic />
                   Хочу в эфир
