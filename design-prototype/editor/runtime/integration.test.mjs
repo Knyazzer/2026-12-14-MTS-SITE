@@ -187,9 +187,9 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   await until(() => messages.get(legacy.email)?.template === "recovery", "mock recovery mail");
   const { token, quickToken } = messages.get(legacy.email);
   const recoveryLetter = participantMail(messages.get(legacy.email), origin);
-  assert.match(recoveryLetter.text, /Войти без пароля/);
+  assert.match(recoveryLetter.text, /Войти без\s+пароля/);
   assert.match(recoveryLetter.html, /Сменить пароль/);
-  assert.doesNotMatch(recoveryLetter.text, /одноразовый код|код для входа/i);
+  assert.doesNotMatch(recoveryLetter.text, /одноразовый код|код для\s+входа/i);
   assert.notEqual(token, quickToken);
   assert.equal((await a.send("/local/account-link", { token: quickToken })).switchAccount, true);
   await a.send("/local/account-quick", { token: quickToken }, 409);
