@@ -1,4 +1,6 @@
 import { quizNoteTitles, quizResults, backgrounds, captions, forecastStations } from "./content";
+import { save } from "./download";
+export { save };
 let current;
 export function stopSound() {
   const old = current;
@@ -29,15 +31,6 @@ export async function sound(url, loop = false, ended = () => {}) {
     current = null;
     throw error;
   }
-}
-export function save(url, name) {
-  const link = document.createElement("a");
-  link.download = name;
-  link.href = url;
-  link.hidden = true;
-  document.body.append(link);
-  link.click();
-  link.remove();
 }
 export async function share(url, name, notify) {
   try {

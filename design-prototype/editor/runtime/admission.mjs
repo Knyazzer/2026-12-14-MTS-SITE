@@ -3,11 +3,12 @@ import { check, digest } from "./common.mjs";
 // Separate capacity for large bodies, analytics, login, snapshots and business writes.
 // Shed excess work before opening a database transaction or buffering a request body.
 export function admission(metrics) {
-  const capacity = { uploads: 3, events: 8, accounts: 40, commands: 96, editor: 8, reads: 160 };
+  const capacity = { uploads: 3, media: 12, events: 8, accounts: 40, commands: 96, editor: 8, reads: 160 };
   const counts = {};
   return (req) => {
     const path = req.url;
-    const lane = path.startsWith("/admin/") ? "editor" : path === "/local/event" ? "events"
+    const lane = /^\/(?:local|admin)\/media\//.test(path) ? "media"
+      : path.startsWith("/admin/") ? "editor" : path === "/local/event" ? "events"
       : path.startsWith("/local/account-") ? "accounts" : path === "/local/state" ? "reads"
       : path === "/local/entry" && !(Number(req.headers["content-length"]) <= 80000) ? "uploads" : "commands";
     counts[lane] ??= 0;

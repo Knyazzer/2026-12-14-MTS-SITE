@@ -68,6 +68,7 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
   const deliver = publicOrigin && publicDelivery(Boolean(sendParticipantCode));
   const database = store ?? sqliteStore(folder, publicOrigin, editorPassword);
   const admit = admission(metrics);
+  const mediaLog = new Map();
   let preview, previousPhase;
   const server = createServer(async (req, res) => {
     const path = req.url,
@@ -75,15 +76,39 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
       post = req.method === "POST",
       origin = publicOrigin || "http://127.0.0.1:" + server.address().port;
     const uploadDocument = post && Object.hasOwn(documentUploadRoutes, path) && documentUploadRoutes[path];
+    let mediaOperation = !post && resource.startsWith("/local/media/") ? "card_download"
+      : !post && resource.startsWith("/admin/media/") ? "editor_media_download"
+      : !post && Object.hasOwn(documentRoutes, resource) ? "document_download"
+      : uploadDocument ? "document_upload"
+      : post && resource === "/local/entry" && !(Number(req.headers["content-length"]) <= 80000) ? "entry_upload"
+      : null;
     const send = (content, type = "application/json; charset=utf-8", code = 200) => {
+      if (ArrayBuffer.isView(content)) res.setHeader("Content-Length", content.byteLength);
       res.writeHead(code, { "Content-Type": type });
       res.end(req.method === "HEAD" ? undefined : type.startsWith("application/json") ? JSON.stringify(content) : content);
     };
     const start = performance.now();
+    const recordMedia = (outcome) => {
+      if (!mediaOperation) return;
+      const duration = (performance.now() - start) / 1000;
+      metrics?.observe("media_" + mediaOperation + "_seconds", duration);
+      metrics?.inc("media_" + mediaOperation + "_" + outcome);
+      if (outcome === "ok") return;
+      const bucket = mediaOperation + "/" + outcome;
+      const now = Date.now();
+      if (now - (mediaLog.get(bucket) ?? 0) < 60000) return;
+      mediaLog.set(bucket, now);
+      console.warn(JSON.stringify({ event: "media_transfer_failed", operation: mediaOperation, outcome,
+        durationMs: Math.round(duration * 1000) }));
+    };
     res.once("finish", () => {
+      recordMedia(res.statusCode < 400 ? "ok" : "http_" + res.statusCode);
       metrics?.observe(post && resource !== "/local/state" ? "write_seconds" : "read_seconds",
         (performance.now() - start) / 1000);
       metrics?.inc("http_" + Math.floor(res.statusCode / 100) + "xx");
+    });
+    res.once("close", () => {
+      if (!res.writableFinished) recordMedia("aborted");
     });
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -152,7 +177,13 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
           // Buffer outside the transaction and recheck the session before publishing.
           const file = await readBody(req, maxDocumentBytes);
           b = { file, filename: req.headers["x-document-name"] };
-        } else if (post) b = await body(req);
+        } else if (post) {
+          b = await body(req);
+          if (path === "/local/entry") {
+            if (b.kind === "cards") mediaOperation = "card_upload";
+            else if (b.kind === "greetings" && b.media) mediaOperation = "greeting_upload";
+          }
+        }
         const read = !post || path === "/local/state" || path === "/local/mail-status";
         const result = await database.transaction(read, async (db) => {
           const settings = await db.get("SELECT * FROM settings WHERE id=1");
@@ -181,11 +212,12 @@ export function editorServer(folder, { publicOrigin, editorPassword, sendPartici
         }
         send(result.content, result.type, result.code);
       } finally {
-        release();
+        if (res.writableEnded && !res.writableFinished && !res.destroyed) res.once("close", release);
+        else release();
       }
     } catch (e) {
       const status = e.http || (["55P03", "57014", "53300", "ECONNREFUSED", "40P01"].includes(e.code) ? 503 : 500);
-      if (res.headersSent) return;
+      if (res.headersSent || res.destroyed) return;
       if (status === 429 || status === 503) res.setHeader("Retry-After", "3");
       if (status >= 500) console.error("API error", status, e.code ?? e.name);
       send({ error: e.http ? e.message : "Не удалось выполнить операцию" }, undefined, status);

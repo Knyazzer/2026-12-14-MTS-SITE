@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { defaults } from "../shared.mjs";
+import { editorServer } from "../server.mjs";
+import { digest } from "./common.mjs";
+import { saveMedia } from "../../download.js";
+
+test("Личная открытка доступна после нового запроса состояния только ее владельцу", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE settings(id INTEGER, data TEXT);
+    CREATE TABLE runtime_state(id INTEGER, cursor INTEGER);
+    CREATE TABLE participant_sessions(hash TEXT, profile TEXT, expires INTEGER);
+    CREATE TABLE participant_cities(email TEXT, city INTEGER);
+    CREATE TABLE site_documents(kind TEXT);
+    CREATE TABLE blocks(author TEXT);
+    CREATE TABLE story_likes(story INTEGER, author TEXT);
+    CREATE TABLE entries(id INTEGER, kind TEXT, author TEXT, status TEXT, data TEXT, file BLOB, mime TEXT);
+    INSERT INTO runtime_state VALUES (1,0);
+  `);
+  db.prepare("INSERT INTO settings VALUES (1,?)").run(JSON.stringify({ ...defaults, domains: "mts.ru" }));
+  for (const login of ["owner", "other", "expired"]) {
+    db.prepare("INSERT INTO participant_sessions VALUES (?,?,?)").run(digest(login),
+      JSON.stringify({ email: login + "@mts.ru", verified: true }),
+      login === "expired" ? Date.now() - 60000 : Date.now() + 60000);
+  }
+  const jpeg = Buffer.alloc(20, 0xff);
+  jpeg[1] = 0xd8;
+  const add = db.prepare("INSERT INTO entries VALUES (?,?,?,'pending',?,?,?)");
+  add.run(1, "cards", digest("participant/owner@mts.ru"), '{"created":1000}', jpeg, "image/jpeg");
+  add.run(2, "cards", digest("participant/owner@mts.ru"), '{"created":2000}', null, null);
+  add.run(3, "greetings", digest("participant/owner@mts.ru"), "{}", jpeg, "image/jpeg");
+  db.prepare("UPDATE entries SET file=zeroblob(30*1024*1024), mime='audio/wav' WHERE id=3").run();
+  const counters = [];
+  const server = editorServer("", {
+    sendParticipantCode() { assert.fail("Mail must not be sent"); },
+    store: { transaction: (_read, fn) => fn({
+      get: (sql, ...args) => db.prepare(sql).get(...args),
+      all: (sql, ...args) => db.prepare(sql).all(...args),
+      sampleExpr: () => "1=1",
+      lock() {}, rate() {}, forUpdate: "",
+      insert: ({ kind, author, status, file = null, mime = null, ...fields }) =>
+        Number(db.prepare("INSERT INTO entries VALUES (NULL,?,?,?,?,?,?)")
+          .run(kind, author, status, JSON.stringify(fields), file, mime).lastInsertRowid),
+    }) },
+    metrics: { inc: (name) => counters.push(name), observe() {} },
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const get = (path, member, method = "GET") => fetch(origin + path, {
+    method, headers: member ? { cookie: "radioMember=" + member } : {},
+  });
+  const state = await (await get("/local/state", "owner")).json();
+  assert.deepEqual(state.mine.filter((item) => item.kind === "cards").map((item) => [item.id, item.hasMedia]),
+    [[2, false], [1, true]]);
+  assert.ok(state.mine.every((item) => !("file" in item) && !("media" in item)));
+  const response = await get("/local/media/1", "owner");
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.get("content-type"), "image/jpeg");
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), jpeg);
+  const head = await get("/local/media/1", "owner", "HEAD");
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  for (const login of [undefined, "expired"]) assert.equal((await get("/local/media/1", login)).status, 401);
+  assert.equal((await get("/local/media/1", "other")).status, 404);
+  assert.equal((await get("/local/media/2", "owner")).status, 404);
+  assert.equal((await get("/local/media/3", "owner")).status, 404);
+  const submit = (body) => fetch(origin + "/local/entry", {
+    method: "POST",
+    headers: { origin, "content-type": "application/json",
+      cookie: "radioMember=owner; radioVisitor=" + "a".repeat(64) },
+    body: JSON.stringify(body),
+  });
+  const base = { kind: "greetings", text: "С Новым годом", to: "Команде МТС" };
+  const wav = Buffer.alloc(20);
+  wav.write("RIFF", 0);
+  wav.write("WAVE", 8);
+  const capped = await submit({ ...base, media: "data:audio/wav;base64," + wav.toString("base64") });
+  assert.equal(capped.status, 409);
+  assert.match((await capped.json()).error, /текстовый привет/);
+  assert.equal((await submit(base)).status, 200);
+  const invalid = await submit({ kind: "cards", text: "Открытка", media: "data:image/jpeg;base64,AAAA" });
+  assert.equal(invalid.status, 422);
+  assert.ok(counters.includes("media_card_download_ok"));
+  assert.ok(counters.includes("media_card_download_http_404"));
+  assert.ok(counters.includes("media_greeting_upload_http_409"));
+  assert.ok(counters.includes("media_card_upload_http_422"));
+});
+
+test("Скачивание сообщает об истекшей сессии, отсутствии файла и сбое соединения", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 401 }));
+  await assert.rejects(saveMedia("/local/media/1", "Открытка.jpg"), /Войдите снова/);
+  fetch.mock.mockImplementation(async () => new Response(null, { status: 404 }));
+  await assert.rejects(saveMedia("/local/media/1", "Открытка.jpg"), /Файл недоступен/);
+  fetch.mock.mockImplementation(async () => { throw new TypeError("fetch failed"); });
+  await assert.rejects(saveMedia("/local/media/1", "Открытка.jpg"), /Проверьте соединение/);
+});
