@@ -720,7 +720,7 @@ function Calendar() {
   }
   return (
     <section className="advent">
-      <h1>Новогодняя распаковка</h1>
+      <h1>Новогодняя<br />распаковка</h1>
       <p>Заходи каждый день и открывай новое окошко!</p>
       <div
         className="feature"
