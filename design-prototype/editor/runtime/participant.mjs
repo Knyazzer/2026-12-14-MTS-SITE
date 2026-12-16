@@ -73,10 +73,9 @@ export async function participant(db, context) {
     );
   }
   if (post && path === "/local/entry" && b.kind === "answers") await db.lock("round/" + b.round, true);
-  if (post && ["/local/entry", "/local/profile-city", "/local/story-like"].includes(path)) {
+  if (post && ["/local/entry", "/local/profile-city", "/local/story-like", "/local/event"].includes(path)) {
     await db.lock("author/" + author);
   }
-  if (post && path === "/local/event" && b.name === "map") await db.lock("map/" + author);
   const blocked = !!(await get("SELECT 1 FROM blocks WHERE author=?", author));
   const postingChat = post && path === "/local/entry" && b.kind === "chat";
   const chatBlocked = (path === "/local/state" || postingChat) &&
@@ -139,11 +138,14 @@ export async function participant(db, context) {
     });
     const documents = (await all("SELECT kind FROM site_documents")).map((row) => row.kind);
     const viewer = member ? await memberView(member) : null;
+    const adventReset = member && (await get(
+      "SELECT value FROM events WHERE author=? AND name='adventReset' LIMIT 1", author,
+    ))?.value;
     if (viewer?.admin) {
       // Upgrade existing participant sessions whose cookie was scoped to /local.
       writeMemberCookie(setCookie, memberSecret, Math.max(0, Math.ceil((session.expires - Date.now()) / 1000)));
     }
-    return send({ config: visible, phase: phaseAt(config), chat, blocked, chatBlocked, mine, stories, documents,
+    return send({ config: visible, phase: phaseAt(config), chat, blocked, chatBlocked, mine, stories, documents, adventReset,
       member: viewer,
       stream: await context.stream(binding(id, member ? memberHash : "")) });
   }

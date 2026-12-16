@@ -21,6 +21,7 @@ test("Личная открытка доступна после нового з�
     CREATE TABLE blocks(author TEXT);
     CREATE TABLE story_likes(story INTEGER, author TEXT);
     CREATE TABLE entries(id INTEGER, kind TEXT, author TEXT, status TEXT, data TEXT, file BLOB, mime TEXT);
+    CREATE TABLE events(author TEXT, name TEXT, value TEXT, created INTEGER);
     INSERT INTO runtime_state VALUES (1,0);
   `);
   db.prepare("INSERT INTO settings VALUES (1,?)").run(JSON.stringify({ ...defaults, domains: "mts.ru" }));
