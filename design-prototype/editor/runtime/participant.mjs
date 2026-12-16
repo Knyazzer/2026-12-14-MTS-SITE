@@ -50,6 +50,15 @@ export async function participant(db, context) {
   }
   const profile = member?.email ?? string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
   const author = member ? digest("participant/" + profile) : digest("visitor/" + id + "/" + profile);
+  if (!post && path.startsWith("/local/media/")) {
+    check(member?.verified, "Войди по рабочей почте, чтобы скачать открытку", 401);
+    const value = path.slice("/local/media/".length);
+    const card = Number(value);
+    check(/^\d+$/.test(value) && Number.isSafeInteger(card), "Открытка недоступна", 404);
+    const row = await get("SELECT file FROM entries WHERE id=? AND author=? AND kind='cards' AND mime='image/jpeg'", card, author);
+    check(row?.file, "Открытка недоступна", 404);
+    return send(row.file, "image/jpeg");
+  }
   const visitorStoryReader = publicOrigin ? digest("story-reader/" + id) : author;
   const storyReader = member ? digest("story-like/" + profile) : visitorStoryReader;
   function validEmail() {
@@ -167,21 +176,24 @@ export async function participant(db, context) {
           }))
       : [];
     const mine = publicOrigin && !member ? [] : (await all(
-      "SELECT id,kind,status,data,author FROM entries WHERE author=? AND kind!='chat' ORDER BY id DESC",
+      "SELECT id,kind,status,data,author,(kind='cards' AND file IS NOT NULL AND mime='image/jpeg') AS has_media FROM entries WHERE author=? AND kind!='chat' ORDER BY id DESC",
       author,
     ))
-      .map(unpack)
-      .map(({ id, kind, status, text, region, category, round, created, consent }) => ({
-        id,
-        kind,
-        status,
-        text,
-        region,
-        category,
-        round,
-        created,
-        ...(kind === "stories" ? { consent: consent === true } : {}),
-      }));
+      .map((row) => {
+        const { id, kind, status, text, region, category, round, created, consent } = unpack(row);
+        return {
+          id,
+          kind,
+          status,
+          text,
+          region,
+          category,
+          round,
+          created,
+          ...(kind === "stories" ? { consent: consent === true } : {}),
+          ...(kind === "cards" ? { hasMedia: Boolean(row.has_media) } : {}),
+        };
+      });
     const stories = (await all(
       `SELECT e.id,e.data,COUNT(l.author) AS likes,
         MAX(CASE WHEN l.author IN (?,?) THEN 1 ELSE 0 END) AS liked
@@ -316,6 +328,15 @@ export async function participant(db, context) {
     });
   if (kind === "greetings") {
     check(row.text || row.file, "Напишите привет или приложите запись");
+    if (row.file) {
+      // The author transaction lock also covers the quota check.
+      const { bytes } = await get(
+        "SELECT COALESCE(SUM(length(file)),0) AS bytes FROM entries WHERE kind='greetings' AND author=? AND file IS NOT NULL",
+        author,
+      );
+      check(Number(bytes) + row.file.length <= 30 * 1024 * 1024,
+        "Исчерпан лимит для аудиозаписей. Можно отправить текстовый привет.", 409);
+    }
     Object.assign(row, { to: string(b.to, 140, 1), consent: b.consent === true });
   }
   if (kind === "stories") {

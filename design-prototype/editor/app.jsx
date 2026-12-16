@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { useState as state, useEffect as effect, useRef as ref } from "react";
+import { saveMedia } from "../download";
 import {
   Check,
   ChevronDown,
@@ -425,6 +426,8 @@ function Composer({ mutate, busy, enabled }) {
   );
 }
 function Card({ item: x, data, rows, mutate, busy, show }) {
+  const [downloading, setDownloading] = state(false);
+  const [mediaError, setMediaError] = state("");
   const chat = x.kind === "chat",
     generalBlock = chat && data.blocked.includes(x.author),
     blocked = data.blocked.includes(chat ? chatBlockKey(x.author) : x.author),
@@ -521,20 +524,22 @@ function Card({ item: x, data, rows, mutate, busy, show }) {
               }
             />
           )}
-          <a
-            href={media}
-            download={
-              "radio-" +
-              x.id +
-              "." +
-              ({ "image/jpeg": "jpg", "audio/wav": "wav", "audio/webm": "webm", "audio/mp4": "m4a" }[
-                x.mime
-              ] || (x.fixture === "card" ? "webp" : "mp3"))
-            }
-          >
+          <a href={media} aria-disabled={downloading} onClick={async (event) => {
+            event.preventDefault();
+            if (downloading) return;
+            setMediaError("");
+            setDownloading(true);
+            const extension = { "image/jpeg": "jpg", "audio/wav": "wav", "audio/webm": "webm", "audio/mp4": "m4a" }[
+              x.mime
+            ] || (x.fixture === "card" ? "webp" : "mp3");
+            try { await saveMedia(media, `radio-${x.id}.${extension}`); }
+            catch (error) { setMediaError(error.message); }
+            finally { setDownloading(false); }
+          }}>
             <Download />
             Скачать {x.kind === "cards" ? "открытку" : "запись"}
           </a>
+          {mediaError && <p role="alert">{mediaError}</p>}
         </div>
       )}
       <div className="actions">

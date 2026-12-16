@@ -66,7 +66,8 @@ function mediaOf(kind, url) {
   const file = Buffer.from(m[2], "base64"),
     mime = m[1],
     sig = file.subarray(0, 12);
-  check(file.length > 16 && file.length <= 6 * 1024 * 1024, "Проверьте размер файла");
+  check(file.length <= 6 * 1024 * 1024, "Файл больше 6 МБ. Выберите файл меньшего размера", 413);
+  check(file.length > 16, "Файл пуст или поврежден");
   const valid = {
     "image/jpeg": sig.readUIntBE(0, 3) === 0xffd8ff,
     "audio/wav": sig.toString().startsWith("RIFF") && sig.toString().endsWith("WAVE"),
@@ -77,7 +78,7 @@ function mediaOf(kind, url) {
   check(
     valid[mime] &&
       ((kind === "cards" && mime === "image/jpeg") || (kind === "greetings" && mime.startsWith("audio/"))),
-    "Проверьте формат и размер файла",
+    "Файл поврежден или его формат не поддерживается",
   );
   return { file, mime };
 }

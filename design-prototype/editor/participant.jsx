@@ -5,10 +5,14 @@ const mode = document.querySelector('meta[name="radio-local"]')?.content;
 export const linked = Boolean(mode);
 export const publicPreview = mode === "public-preview";
 export const accountLogin = document.querySelector('meta[name="radio-accounts"]')?.content === "email";
+export const cardUrl = (id) => "/local/media/" + id;
 async function local(path, data, signal) {
-  const r = await command("/local/" + path, data, signal);
-  let res = await r.json();
-  if (!r.ok) throw Error(res.error);
+  let r;
+  try { r = await command("/local/" + path, data, signal); }
+  catch { throw Error("Нет связи с сайтом. Проверьте соединение и попробуйте ещё раз."); }
+  const res = await r.json().catch(() => null);
+  if (!r.ok) throw Error(res?.error || (r.status === 413 ? "Файл слишком большой" : "Сервис недоступен. Попробуйте позже."));
+  if (!res) throw Error("Сайт вернул неполный ответ. Попробуйте позже.");
   return res;
 }
 let currentProfile;
@@ -74,6 +78,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
     const songs = filter("tracks"),
       stories = filter("stories"),
       traditions = filter("traditions"),
+      cards = filter("cards").filter((card) => card.hasMedia),
       guesses = {};
     filter("answers").forEach((x) => (guesses[x.round] ??= []).push({ ...x, time: time(x.created) }));
     const posts = data.chat.map((x) => ({
@@ -89,6 +94,8 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
       stories,
       guesses,
       posts,
+      ...(accountLogin ? { cards: cards.map((card) => cardUrl(card.id)),
+        cardTimes: cards.map((card) => time(card.created)) } : {}),
       blocked: data.blocked,
       chatBlocked: data.chatBlocked,
       publishedStories: data.stories,
@@ -97,6 +104,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
           ...old.done,
           ...(songs.length ? [2] : []),
           ...(stories.length ? [4] : []),
+          ...(accountLogin && cards.length ? [6] : []),
           ...Object.keys(guesses).map(Number),
         ]),
       ],

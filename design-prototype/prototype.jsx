@@ -57,10 +57,11 @@ import {
   messages,
 } from "./content";
 import { sound, stopSound, save, share, picture } from "./media";
+import { saveMedia } from "./download";
 import { mix, source } from "./jingle";
 import {
   accountLogin, allowedEmail, linked, logoutAccount, mailStatus, publicPreview, RequestForm, sendAccountCode,
-  usePortal, verifyAccountCode, event as trackEvent,
+  usePortal, verifyAccountCode, cardUrl, event as trackEvent,
 } from "./editor/participant";
 import { chatModerator, documentUrl, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
 import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./audioMap";
@@ -343,30 +344,39 @@ function App() {
   };
   const create = async (photo, bg, tx, fail) => {
     const token = session.current;
-    patch({ job: "В очереди" });
+    patch({ job: "В очереди", jobMessage: "" });
     await sleep(1300);
     if (token !== session.current) return;
     patch({ job: "Рисуем открытку…" });
     await sleep(2100);
     if (token !== session.current) return;
+    let objectUrl;
     try {
       if (fail) throw Error();
-      let file = await picture(6, { photo, bg, tx });
+      if (photo instanceof File) objectUrl = URL.createObjectURL(photo);
+      let file = await picture(6, { photo: objectUrl || photo, bg, tx });
       if (token !== session.current) return;
-      if (linked) await portal.submit("cards", { text: captions[tx], media: file });
+      if (linked) {
+        const { id } = await portal.submit("cards", { text: captions[tx], media: file });
+        if (accountLogin) file = cardUrl(id);
+      }
       if (token !== session.current) return;
       setJobError(false);
       patch((old) => ({
         job: null,
-        cards: [file, ...old.cards],
-        cardTimes: [stamp(), ...old.cardTimes],
+        cards: old.cards.includes(file) ? old.cards : [file, ...old.cards],
+        cardTimes: old.cards.includes(file) ? old.cardTimes : [stamp(), ...old.cardTimes],
         done: [...new Set([...old.done, 6])],
       }));
       notify("Открытка готова и сохранена в профиле");
-    } catch {
-      patch({ job: "Ошибка" });
+    } catch (error) {
+      if (token !== session.current) return;
+      const message = error.message || "Не удалось создать открытку. Попробуй ещё раз.";
+      patch({ job: "Ошибка", jobMessage: message });
       setJobError(false);
-      notify("Не удалось создать открытку. Попробуй еще раз");
+      notify(message);
+    } finally {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     }
   };
   const modal = screen || (!s.user ? "login" : null);
@@ -1829,22 +1839,20 @@ function Login() {
               }}
             />
           </Line>
-          {!accountLogin && <button
-            type="button"
-            className="link"
+          {!accountLogin && <Btn
+            soft
             onClick={() => {
               enter("123456");
               error("");
             }}
           >
             Подставить демо-код 123456
-          </button>}
+          </Btn>}
           <ErrorText id="login-code-error" text={err} />
           <Btn type="submit" disabled={busy}>Войти</Btn>
-          <div className="row">
-            <button
-              type="button"
-              className="link"
+          <div className="row loginActions">
+            <Btn
+              soft
               disabled={!!wait || busy}
               onClick={() => {
                 if (accountLogin) return requestCode();
@@ -1854,11 +1862,10 @@ function Login() {
                 notify("Демо-код 123456");
               }}
             >
-              {wait ? "Повтор через " + wait + " с" : accountLogin ? "Отправить код еще раз" : "Показать демо-код"}
-            </button>
-            <button
-              type="button"
-              className="link"
+              {wait ? "Повтор через\u00a0" + wait + "\u00a0с" : accountLogin ? "Отправить код еще раз" : "Показать демо-код"}
+            </Btn>
+            <Btn
+              soft
               onClick={() => {
                 loginStep = null;
                 enter(null);
@@ -1866,7 +1873,7 @@ function Login() {
               }}
             >
               Другая почта
-            </button>
+            </Btn>
           </div>
         </>
       )}
@@ -1876,9 +1883,8 @@ function Login() {
           Техническая поддержка
         </button>
       </small>
-      {!accountLogin && <button
-        type="button"
-        className="link skip"
+      {!accountLogin && <Btn
+        soft
         onClick={() => {
           loginStep = null;
           if (!s.user) identify(sample);
@@ -1887,7 +1893,7 @@ function Login() {
         }}
       >
         Вернуться к демонстрации
-      </button>}
+      </Btn>}
     </form>
   );
 }
@@ -2654,13 +2660,24 @@ function Jingle() {
 }
 
 function Gallery({ embedded = false }) {
-  const { s, visit, after } = useDemo(),
-    [focus, select] = state(null);
+  const { s, visit, after, notify } = useDemo(),
+    [focus, select] = state(null),
+    [busy, setBusy] = state(false);
+  async function download(file, name) {
+    setBusy(true);
+    try {
+      await saveMedia(file, name);
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
   if (focus)
     return (
       <div className="stack">
         <img className="postcard" src={focus} alt="Твоя открытка" />
-        <Btn onClick={() => save(focus, "Открытка.jpg")}>
+        <Btn disabled={busy} onClick={() => download(focus, "Открытка.jpg")}>
           <Download />
           Сохранить
         </Btn>
@@ -2676,12 +2693,12 @@ function Gallery({ embedded = false }) {
           <h4>Мои открытки · {s.cards.length} из 5</h4>
           <div className="thumbs">
             {s.cards.map((file, i) => (
-              <div key={i}>
+              <div key={file}>
                 <button aria-label={"Посмотреть открытку " + (i + 1)} onClick={() => select(file)}>
-                  <img alt="" src={file} />
+                  <img alt="" loading="lazy" src={file} />
                 </button>
                 <small>{s.cardTimes[i]} МСК</small>
-                <button className="link" onClick={() => save(file, "Открытка-" + (i + 1) + ".jpg")}>
+                <button className="link" disabled={busy} onClick={() => download(file, "Открытка-" + (i + 1) + ".jpg")}>
                   Скачать
                 </button>
               </div>
@@ -2695,7 +2712,7 @@ function Gallery({ embedded = false }) {
         ) : (
           <>
             {s.job === "Ошибка" ? (
-              <ErrorText text="Не удалось сделать открытку. Попытка сохранена." />
+              <ErrorText text={s.jobMessage} />
             ) : (
               !s.cards.length && <p>Здесь появятся готовые открытки.</p>
             )}
@@ -2706,17 +2723,25 @@ function Gallery({ embedded = false }) {
   );
 }
 function Cards() {
-  const { s, patch, create, jobError, home, setJobError, after } = useDemo(),
+  const { s, patch, create, jobError, home, setJobError, after, notify } = useDemo(),
     [photo, usePhoto] = state(""),
     [bg, background] = state(0),
     [tx, title] = state(0),
     [yes, agree] = state(false),
     [err, error] = state(""),
     [count, previous] = state(s.cards.length),
-    upload = ref();
+    [downloading, setDownloading] = state(false),
+    upload = ref(),
+    selectedFile = ref(),
+    loadVersion = ref(0);
+  effect(() => () => { loadVersion.current++; }, []);
+  effect(() => () => {
+    if (photo.startsWith("blob:")) URL.revokeObjectURL(photo);
+  }, [photo]);
   const fail = s.job === "Ошибка";
   async function load(f) {
     if (!f) return;
+    const version = ++loadVersion.current;
     if (f.size > 10485760 || !["image/jpeg", "image/png"].includes(f.type))
       return error("Выбери фото JPEG или PNG до 10 МБ");
     const url = URL.createObjectURL(f);
@@ -2724,16 +2749,25 @@ function Cards() {
       const im = new Image();
       im.src = url;
       await im.decode();
+      if (im.naturalWidth * im.naturalHeight > 40000000)
+        throw Error("Фото больше 40 мегапикселей. Выбери снимок меньшего размера.");
+      if (loadVersion.current !== version) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      selectedFile.current = f;
       usePhoto(url);
       error("");
-    } catch {
-      error("Не удалось открыть снимок. Попробуй другое фото.");
+    } catch (failure) {
+      URL.revokeObjectURL(url);
+      if (loadVersion.current === version)
+        error(failure instanceof DOMException ? "Не удалось открыть снимок. Попробуй другое фото." : failure.message);
     }
   }
   function make(backup = false) {
     if (!photo) return error("Добавь фотографию");
     if (!yes) return error("Подтверди использование фото в макете");
-    create(photo, bg, tx, !backup && jobError);
+    create(selectedFile.current || photo, bg, tx, !backup && jobError);
     document.querySelector("dialog").scrollTop = 0;
   }
   if (s.job && !fail)
@@ -2749,7 +2783,12 @@ function Cards() {
       <div className="stack success">
         <h3>Открытка готова!</h3>
         <img src={s.cards[0]} className="postcard" alt="Готовая открытка" />
-        <Btn onClick={() => save(s.cards[0], "Открытка.jpg")}>
+        <Btn disabled={downloading} onClick={async () => {
+          setDownloading(true);
+          try { await saveMedia(s.cards[0], "Открытка.jpg"); }
+          catch (error) { notify(error.message); }
+          finally { setDownloading(false); }
+        }}>
           <Download />
           Сохранить
         </Btn>
@@ -2757,6 +2796,8 @@ function Cards() {
           soft
           onClick={() => {
             previous(s.cards.length);
+            loadVersion.current++;
+            selectedFile.current = null;
             usePhoto("");
             agree(false);
           }}
@@ -2785,7 +2826,7 @@ function Cards() {
         <>
           {fail && (
             <div className="box stack">
-              <ErrorText text="Генерация не удалась. Попытка сохранена." />
+              <ErrorText text={s.jobMessage} />
               {photo ? (
                 <div className="row">
                   <Btn onClick={() => make()}>Повторить</Btn>
@@ -2826,6 +2867,8 @@ function Cards() {
           <button
             className="link demoPhoto"
             onClick={() => {
+              loadVersion.current++;
+              selectedFile.current = null;
               usePhoto(ART["img/studio.webp"]);
               error("");
             }}
