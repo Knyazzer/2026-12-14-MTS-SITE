@@ -30,7 +30,7 @@ import {
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 import { command, watch, rankStories } from "./stream";
-const sidebarSections = ["tracks", "stories", "chat", "users", "stats", "settings"];
+const sidebarSections = [...queues, "users", "mail", "stats", "settings"];
 const chatStates = { all: "Все", approved: "В чате", rejected: "Удалённые", pending: "Ожидают публикации" };
 const localTime = (ts) =>
   new Date(ts).toLocaleString("ru-RU", {
@@ -154,19 +154,22 @@ function Panel() {
   effect(start, []);
   effect(() => {
     if (!user?.login || tab !== "stats") return;
-    let active = true;
+    let active = true, updating = false;
     async function update() {
-      if (document.hidden) return;
+      if (document.hidden || updating) return;
+      updating = true;
       try {
         const stats = await api("statistics");
-        if (active) set((old) => old && { ...old, ...stats });
+        if (active) set((old) => old && { ...old, ...stats, statsStale: false });
       } catch (error) {
         if (active && error.status === 401) leave();
-      }
+        else if (active) set((old) => old && { ...old, statsStale: true });
+      } finally { updating = false; }
     }
     update();
     const timer = setInterval(update, 15000);
-    return () => { active = false; clearInterval(timer); };
+    document.addEventListener("visibilitychange", update);
+    return () => { active = false; clearInterval(timer); document.removeEventListener("visibilitychange", update); };
   }, [tab, user?.login]);
   effect(() => {
     if (!user?.login) return;
@@ -305,6 +308,8 @@ function Panel() {
             <Stats {...props} />
           ) : tab === "users" ? (
             <Users onSessionExpired={leave} mutate={mutate} busy={busy} />
+          ) : tab === "mail" ? (
+            <MailDiagnostics onSessionExpired={leave} />
           ) : tab === "settings" ? (
             <Settings {...props} />
           ) : (
@@ -1086,12 +1091,74 @@ function Users({ onSessionExpired, mutate, busy }) {
     </section>
   );
 }
+const mailTemplates = { register: "Подтверждение почты", recovery: "Восстановление", changed: "Смена пароля", legacy: "Код входа" };
+const mailStates = { queued: "В очереди", sending: "Передаём провайдеру", sent: "Принято провайдером", failed: "Ошибка отправки", expired: "Срок отправки истёк" };
+const deliveryStates = { accepted: "UniSender принял", sent: "UniSender отправил", delivered: "Принято сервером получателя",
+  soft_bounced: "Доставка задерживается", hard_bounced: "Письмо отклонено сервером получателя" };
+const mailReasons = { permanent_unavailable: "Адрес постоянно недоступен", temporary_unavailable: "Адрес временно недоступен",
+  unsubscribed: "Получатель отписан", invalid: "Некорректный адрес", complained: "Ранее была жалоба на спам",
+  blocked: "Адрес заблокирован провайдером", recipient_rejected: "Провайдер отклонил получателя", rate_limit: "Лимит провайдера",
+  replaced: "Заменено новым письмом", unconfirmed: "Не получена квитанция", timeout: "Истёк срок задания", retry: "Запланирован повтор" };
+
+function MailDiagnostics({ onSessionExpired }) {
+  const [query, edit] = state("");
+  const [data, set] = state(null);
+  const [loading, pending] = state(false);
+  const [error, fail] = state("");
+  async function load(id = "") {
+    pending(true);
+    fail("");
+    try { set(await api("mail" + (id ? "?id=" + encodeURIComponent(id) : ""))); }
+    catch (problem) {
+      if (problem.status === 401) onSessionExpired();
+      else fail(problem.message || "Не удалось получить журнал писем");
+    } finally { pending(false); }
+  }
+  effect(() => { load(); }, []);
+  return (
+    <section className="stack">
+      <h1>Почта</h1>
+      <form className="paper mailSearch" role="search" onSubmit={(event) => { event.preventDefault(); load(query.trim()); }}>
+        <label className="line">Идентификатор письма или запроса
+          <input type="search" value={query} maxLength={64} onChange={(event) => edit(event.target.value)} />
+        </label>
+        <button className="primary" disabled={loading}>{query.trim() ? "Найти" : "Обновить"}</button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+      {loading && <p role="status">Проверяем журнал…</p>}
+      {data && !data.managed && <p>Почтовая очередь доступна на стенде с PostgreSQL.</p>}
+      {data?.managed && !data.jobs.length && !loading && <p>Писем по запросу нет.</p>}
+      {data?.jobs.map((job) => {
+        const reason = job.provider_reason || job.reason;
+        return <article className="paper stack mailTrace" key={job.id}>
+          <div className="between"><strong>{mailTemplates[job.template] || job.template}</strong><time>{localTime(Number(job.created))} МСК</time></div>
+          <p>{deliveryStates[job.provider_status] || mailStates[job.state]} · Попыток отправки {job.attempts}</p>
+          {reason && <p>{mailReasons[reason] || reason}{mailReasons[reason] && <small> · {reason}</small>}</p>}
+          <dl>
+            <dt>Задание</dt><dd><code>{job.id}</code></dd>
+            {job.request_id && <><dt>Запрос сайта</dt><dd><code>{job.request_id}</code></dd></>}
+            {job.provider_job_id && <><dt>UniSender Job ID</dt><dd><code>{job.provider_job_id}</code></dd></>}
+            {job.provider_http && <><dt>Ответ UniSender API</dt><dd>HTTP {job.provider_http}{job.provider_code !== null ? ` · код ${job.provider_code}` : ""}</dd></>}
+            {job.recipient_smtp_code && <><dt>Код SMTP</dt><dd>{job.recipient_smtp_code}</dd></>}
+            {job.provider_at && <><dt>Событие доставки</dt><dd>{localTime(Number(job.provider_at))} МСК</dd></>}
+            {job.finished_at && <><dt>Обработка очереди</dt><dd>{localTime(Number(job.finished_at))} МСК</dd></>}
+          </dl>
+        </article>;
+      })}
+    </section>
+  );
+}
+
 function Stats({ rows, data, jump }) {
   const [region, select] = state("");
-  const { metrics, events } = data;
-  const total = (n) => events.filter((x) => x.name === n).reduce((a, x) => a + x.n, 0);
+  const [archive, showArchive] = state(false);
+  const { metrics, historicalEvents, updatedAt, statsStale } = data;
+  const events = archive ? historicalEvents ?? [] : data.events;
+  const actualRows = rows.filter((item) => !item.sample);
+  const total = (n) => events.filter((x) => x.name === n).reduce((a, x) => a + Number(x.n), 0);
   const panels = [
-    ["Типажи теста", "quiz", quizResults.map((result) => result.name), 0, "Прошли тест — " + total("quiz")],
+    ["Типажи теста", "quiz", quizResults.map((result) => result.name), 0,
+      "Прохождений — " + total("quiz") + (archive ? "" : " · Участников — " + metrics.quiz_people)],
     [
       "Частоты BRAIN",
       "forecast",
@@ -1099,9 +1166,9 @@ function Stats({ rows, data, jump }) {
       0,
       "Открыли — " +
         total("receiver") +
-        " · Получили прогноз — " +
-        metrics.listeners +
-        " · Скачали — " +
+        " · Прогнозов — " + total("forecast") +
+        (archive ? "" : " · Участников — " + metrics.listeners) +
+        " · Запросили скачивание — " +
         total("forecastSave"),
     ],
     ...(total("forecastCategory")
@@ -1120,9 +1187,8 @@ function Stats({ rows, data, jump }) {
       i === 0
         ? "Собрали — " +
           total("jingle") +
-          " · Участников — " +
-          metrics.makers +
-          " · Скачали — " +
+          (archive ? "" : " · Участников — " + metrics.makers) +
+          " · Запросили скачивание — " +
           total("jingleSave")
         : "",
     ]),
@@ -1131,21 +1197,28 @@ function Stats({ rows, data, jump }) {
   return (
     <div className="stack">
       <h1>Статистика</h1>
-      {rows.some((x) => x.sample) && (
-        <small>В количестве заявок и рейтингах учтены примеры. Их можно отключить в меню.</small>
-      )}
+      <p className="hint" role={statsStale ? "status" : undefined}>
+        {statsStale && "Обновить статистику не удалось. "}Последний срез {localTime(updatedAt)} МСК
+      </p>
       <div className="numbers">
         {[
-          [metrics.total, "Вошли на сайт"],
-          [metrics.today, "Были за сутки"],
-          [total("forecast") + total("forecastCategory"), "Предсказания"],
-          ...queues.map((k) => [rows.filter((x) => x.kind === k).length, sections[k], k]),
-        ].map(([n, label, key]) => (
-          <button key={label} disabled={!key} onClick={() => jump(key)} className="paper">
+          [metrics.registered, "Аккаунты", "users"],
+          [metrics.active, "Активные за 24 часа"],
+          [metrics.logins, "Успешные входы"],
+          [metrics.historical_authors, "Авторы архивных событий"],
+          ...queues.map((k) => [actualRows.filter((x) => x.kind === k).length, sections[k], k]),
+        ].map(([n, label, key]) => key ? (
+          <button key={label} onClick={() => jump(key)} className="paper">
             <strong>{n}</strong>
             <span>{label}</span>
           </button>
+        ) : (
+          <div key={label} className="paper"><strong>{n}</strong><span>{label}</span></div>
         ))}
+      </div>
+      <div className="pills" aria-label="Источник событий">
+        <button aria-pressed={!archive} onClick={() => showArchive(false)}>События аккаунтов</button>
+        <button aria-pressed={archive} onClick={() => showArchive(true)}>Архив событий</button>
       </div>
       <div className="chartsGrid">
         {panels.map(([title, event, labels, col, note]) => (
@@ -1154,7 +1227,7 @@ function Stats({ rows, data, jump }) {
             {labels.map((label, i) => {
               const n = events
                 .filter((x) => x.name === event && +x.value.split(",")[col] === i)
-                .reduce((a, x) => a + x.n, 0);
+                .reduce((a, x) => a + Number(x.n), 0);
               const pct = Math.round((100 * n) / (total(event) || 1));
               return (
                 <div key={i} className="metric">
@@ -1173,7 +1246,7 @@ function Stats({ rows, data, jump }) {
         ))}
       </div>
       <h2>Топ-10 треков по стране и регионам</h2>
-      <Leaders country rows={rows} region={region} chooseRegion={select} />
+      <Leaders country rows={actualRows} region={region} chooseRegion={select} />
     </div>
   );
 }

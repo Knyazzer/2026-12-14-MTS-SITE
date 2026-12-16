@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
@@ -13,8 +14,11 @@ import { publishChanges } from "./runtime/events.mjs";
 import { admission } from "./runtime/admission.mjs";
 import { participantMailFonts } from "./participant-code-mail.mjs";
 import { accountLinkPath } from "./account-contract.mjs";
+import { answerRounds } from "./answer-draw.mjs";
 import { createMailSender } from "./runtime/mail.mjs";
-import { adminPreviewPath, phaseAt, siteDocuments, documentUrl, maxDocumentBytes } from "./shared.mjs";
+import { applyMailDelivery, mailWebhookPath, readMailDelivery } from "./runtime/mail-webhook.mjs";
+import { operationFor, operationId, stage } from "./runtime/operations.mjs";
+import { adminPreviewPath, phaseAt, queues, siteDocuments, documentUrl, maxDocumentBytes } from "./shared.mjs";
 import { publicDelivery, withAdminPreview } from "./delivery.mjs";
 const root = fileURLToPath(new URL(".", import.meta.url));
 const documentMime = "application/pdf";
@@ -65,7 +69,7 @@ function previewSocket(server, publicOrigin, authorizeAdmin) {
 }
 
 export function editorServer(folder, { publicOrigin, sendParticipantMail,
-  accounts = Boolean(sendParticipantMail), store, metrics, initialAdmins = new Set() } = {}) {
+  accounts = Boolean(sendParticipantMail), store, metrics, initialAdmins = new Set(), mailWebhookKey } = {}) {
   if (publicOrigin) {
     const url = new URL(publicOrigin);
     check(url.protocol === "https:" && url.origin === publicOrigin, "Нужен канонический HTTPS-адрес");
@@ -99,12 +103,23 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
       : uploadDocument ? "document_upload"
       : post && resource === "/local/entry" && !(Number(req.headers["content-length"]) <= 80000) ? "entry_upload"
       : null;
+    let operation = operationFor(resource, mediaOperation);
+    const requestId = operation ? randomUUID() : null;
+    const submittedTrace = req.headers["x-interaction-id"];
+    const interactionId = typeof submittedTrace === "string" && operationId.test(submittedTrace) ? submittedTrace : undefined;
+    let failureCode;
+    const start = performance.now();
+    const trace = (step, result, detail = {}, log = true) => stage(metrics, operation, step, result, {
+      requestId, interactionId, durationMs: Math.round(performance.now() - start), ...detail,
+    }, log);
+    if (requestId) res.setHeader("X-Request-ID", requestId);
+    const mailSubmission = post && ["account_register", "account_resend", "account_recover"].includes(operation);
+    if (mailSubmission) trace("received", "started");
     const send = (content, type = "application/json; charset=utf-8", code = 200) => {
       if (ArrayBuffer.isView(content)) res.setHeader("Content-Length", content.byteLength);
       res.writeHead(code, { "Content-Type": type });
       res.end(req.method === "HEAD" ? undefined : type.startsWith("application/json") ? JSON.stringify(content) : content);
     };
-    const start = performance.now();
     const recordMedia = (outcome) => {
       if (!mediaOperation) return;
       const duration = (performance.now() - start) / 1000;
@@ -116,16 +131,29 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
       if (now - (mediaLog.get(bucket) ?? 0) < 60000) return;
       mediaLog.set(bucket, now);
       console.warn(JSON.stringify({ event: "media_transfer_failed", operation: mediaOperation, outcome,
-        durationMs: Math.round(duration * 1000) }));
+        requestId, durationMs: Math.round(duration * 1000) }));
     };
     res.once("finish", () => {
-      recordMedia(res.statusCode < 400 ? "ok" : "http_" + res.statusCode);
+      const status = res.statusCode;
+      const outcome = status < 400 ? "ok" : "http_" + status;
+      recordMedia(outcome);
+      const requestSize = mediaOperation && req.complete ? Number(req.headers["content-length"]) : undefined;
+      const responseSize = mediaOperation && req.method !== "HEAD" ? Number(res.getHeader("Content-Length")) : undefined;
+      const requestBytes = Number.isSafeInteger(requestSize) && requestSize >= 0 ? requestSize : undefined;
+      const responseBytes = Number.isSafeInteger(responseSize) && responseSize >= 0 ? responseSize : undefined;
+      if (requestBytes) metrics?.bytes?.(mediaOperation, "in", requestBytes);
+      if (responseBytes) metrics?.bytes?.(mediaOperation, "out", responseBytes);
+      const log = status >= 500 || mediaOperation !== null || (post && resource !== "/local/state");
+      trace("http", outcome, { status, code: failureCode, requestBytes, responseBytes }, log);
       metrics?.observe(post && resource !== "/local/state" ? "write_seconds" : "read_seconds",
         (performance.now() - start) / 1000);
       metrics?.inc("http_" + Math.floor(res.statusCode / 100) + "xx");
     });
     res.once("close", () => {
-      if (!res.writableFinished) recordMedia("aborted");
+      if (!res.writableFinished) {
+        recordMedia("aborted");
+        trace("http", "aborted");
+      }
     });
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -147,6 +175,22 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
       if (!post && path === "/healthz") {
         await database.ready();
         return send({ ok: true });
+      }
+      if (path === mailWebhookPath) {
+        check(mailWebhookKey && store, "Маршрут недоступен", 404);
+        if (!post) return send({ ok: true });
+        check(req.headers["content-type"]?.split(";")[0] === "application/json", "Нужен JSON", 415);
+        const release = admit(req);
+        try {
+          const events = readMailDelivery(await readBody(req, 1024 * 1024), mailWebhookKey);
+          const changes = await database.transaction(false, (db) => applyMailDelivery(db, events));
+          for (const change of changes) stage(metrics, "mail_" + change.template, "delivery", change.provider_status, {
+            requestId: change.request_id, jobId: change.id, providerJobId: change.provider_job_id,
+            reason: change.provider_reason, smtpCode: change.recipient_smtp_code, providerAt: Number(change.provider_at),
+            durationMs: Math.max(0, Number(change.provider_at) - Number(change.created)),
+          });
+          return send({ ok: true });
+        } finally { release(); }
       }
       if (!post && Object.hasOwn(participantMailFonts, path)) {
         res.setHeader("Access-Control-Allow-Origin", "*");
@@ -173,6 +217,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
           return send(deliver?.adminPreview ?? withAdminPreview(localSite()), "text/html; charset=utf-8");
         }
         const cookies = [];
+        const queuedMail = [];
         if (!post && Object.hasOwn(documentRoutes, resource)) {
           const kind = documentRoutes[resource];
           const document = await database.transaction(true, (db) =>
@@ -192,16 +237,18 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
           if (path === "/local/entry") {
             if (b.kind === "cards") mediaOperation = "card_upload";
             else if (b.kind === "greetings" && b.media) mediaOperation = "greeting_upload";
+            if (queues.includes(b.kind)) operation = mediaOperation ?? "entry_" + b.kind;
+            if (b.kind === "answers" && answerRounds.includes(b.round)) operation += "_" + b.round;
           }
         }
-        const read = !post || ["/local/state", "/local/mail-status", "/local/account-link"].includes(path);
+        const read = !post || ["/local/state", "/local/mail-status", "/local/account-link", "/local/telemetry"].includes(path);
         const result = await database.transaction(read, async (db) => {
           const settings = await db.get("SELECT * FROM settings WHERE id=1");
           const config = JSON.parse(settings.data);
           const context = {
             settings, config, b, post, root, uploadDocument, publicOrigin, accounts, sendParticipantMail, metrics, initialAdmins,
             path: post ? path : resource, query: new URLSearchParams(path.split("?")[1]),
-            key: req.headers["idempotency-key"],
+            key: req.headers["idempotency-key"], requestId, trace, queuedMail,
             send: (content, type, code = 200) => ({ content, type, code }),
             cookie: (name) => readCookie(req.headers, name),
             setCookie: (name, value, dir, seconds) => cookies.push(
@@ -217,6 +264,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
         });
         // Neither the acknowledgement nor a session cookie may escape a rolled-back transaction.
         if (result.code < 300) {
+          for (const job of queuedMail) trace("queued", "ok", job);
           for (const value of cookies) res.appendHeader("Set-Cookie", value);
           if (preview && !read && !["/local/event", "/local/account-register", "/local/account-recover", "/local/account-resend"].includes(path))
             preview.invalidate();
@@ -228,6 +276,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
       }
     } catch (e) {
       const status = e.http || (["55P03", "57014", "53300", "ECONNREFUSED", "40P01"].includes(e.code) ? 503 : 500);
+      failureCode = e.publicCode;
       if (res.headersSent || res.destroyed) return;
       if (status === 429 || status === 503) res.setHeader("Retry-After", String(e.retryAfter || 3));
       if (status >= 500) console.error("API error", status, e.code ?? e.name);

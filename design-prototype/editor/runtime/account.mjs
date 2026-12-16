@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { accountPasswordPattern, accountTokenPattern } from "../account-contract.mjs";
-import { allowed, writeMemberCookie } from "./auth.mjs";
+import { allowed, participantAuthor, writeMemberCookie } from "./auth.mjs";
 import { check, deriveAsync, digest, string, token } from "./common.mjs";
 
 export const accountPaths = new Set([
@@ -35,13 +35,14 @@ function invalidLink() {
 }
 function emailInput(value) {
   const email = string(value, 160, 3).toLowerCase();
-  check(/^[\p{L}\p{N}._%+'-]+@[a-z\d.-]+\.[a-z]{2,}$/iu.test(email), "Проверь адрес почты");
+  if (!/^[\p{L}\p{N}._%+'-]+@[a-z\d.-]+\.[a-z]{2,}$/iu.test(email))
+    accountError(400, "AUTH_EMAIL_INVALID", "Проверь адрес почты");
   return email;
 }
 
 export async function accountAction(db, context, identity) {
   const { get, all, run, lock, rate } = db;
-  const { path, b, send, accounts, sendParticipantMail, cookie, setCookie, config, key } = context;
+  const { path, b, send, accounts, sendParticipantMail, cookie, setCookie, config, key, requestId, trace, queuedMail } = context;
   const { visitorHash, hasVisitor, member, memberHash, cityAt, saveProfileCity, memberView } = identity;
   const mayUse = (email) => allowed(config, email);
   const lockAccount = (email) => lock("account/" + digest(email));
@@ -71,15 +72,23 @@ export async function accountAction(db, context, identity) {
     return row;
   }
   async function deliver(email, proof, message, expires) {
-    if (db.pg) return db.enqueue({ visitor: visitorHash, proof, email, message, expires });
-    await sendParticipantMail(email, message, randomUUID());
+    trace("validated", "ok", { template: message.template });
+    if (db.pg) {
+      const job = await db.enqueue({ visitor: visitorHash, proof, email, message, expires, requestId });
+      queuedMail.push({ jobId: job, template: message.template });
+      return job;
+    }
+    const jobId = randomUUID();
+    const callback = (step, result, durationMs, detail) => trace(step, result, { jobId, durationMs, ...detail });
+    const receipt = await sendParticipantMail(email, message, jobId, undefined, callback);
+    trace("submission", "accepted", { jobId, providerJobId: receipt?.jobId });
   }
   async function throttle(email) {
     await rate("account-mail", db.pg ? 3000 : 100, 60000);
     const wait = await db.mailRate(digest(email), visitorHash);
     if (wait) accountError(429, "AUTH_MAIL_RATE_LIMITED", "Новое письмо пока нельзя запросить.", wait);
   }
-  async function startSession(profile, replaceOwn = true) {
+  async function startSession(profile, { replaceOwn = true, login = false } = {}) {
     if (replaceOwn && cookie("radioMember")) {
       await run("DELETE FROM participant_sessions WHERE hash=?", memberHash);
       await db.emit?.("revoke:" + memberHash, {});
@@ -87,6 +96,7 @@ export async function accountAction(db, context, identity) {
     const secret = token();
     await run("INSERT INTO participant_sessions(hash,profile,expires) VALUES(?,?,?)",
       digest(secret), JSON.stringify(profile), Date.now() + sessionSeconds * 1000);
+    if (login) await run("INSERT INTO events VALUES(?,?,?,?)", participantAuthor(profile.email), "login", "", Date.now());
     writeMemberCookie(setCookie, secret, sessionSeconds);
     return send({ member: await memberView(profile) });
   }
@@ -98,9 +108,10 @@ export async function accountAction(db, context, identity) {
     await run("SAVEPOINT password_notice");
     try {
       await deliver(email, digest(token()), { template: "changed" }, Date.now() + 86400000);
-    } catch {
+    } catch (error) {
       await run("ROLLBACK TO SAVEPOINT password_notice");
       context.metrics?.inc("mail_password_notice_failed");
+      trace("queued", "failed", { template: "changed", code: error.publicCode });
     }
     await run("RELEASE SAVEPOINT password_notice");
   }
@@ -131,6 +142,7 @@ export async function accountAction(db, context, identity) {
       await throttle(email);
       if (!account || !mayUse(email)) {
         await db.assertMailCapacity?.();
+        trace("validated", "no_message");
         return mailAccepted();
       }
       // On SQLite, retain the previous links after a failed direct submission.
@@ -152,7 +164,7 @@ export async function accountAction(db, context, identity) {
       return mailAccepted();
     }
 
-    check(mayUse(email), "Этот адрес не входит в список разрешённых. Проверь рабочую почту.", 403);
+    if (!mayUse(email)) accountError(403, "AUTH_ADDRESS_NOT_ALLOWED", "Этот адрес не входит в список разрешённых. Проверь рабочую почту.");
     if (account) accountError(409, "EMAIL_ALREADY_REGISTERED", "Эта почта уже зарегистрирована. Войди или восстанови доступ.");
     await throttle(email);
     let data;
@@ -195,7 +207,7 @@ export async function accountAction(db, context, identity) {
     const latest = await findAccount(email);
     check(latest?.password_hash === account.password_hash, "Проверь почту и пароль", 401);
     await db.forget?.("password-email/" + digest(email));
-    return startSession(JSON.parse(latest.profile));
+    return startSession(JSON.parse(latest.profile), { login: true });
   }
 
   if (path === "/local/account-change") {
@@ -214,7 +226,7 @@ export async function accountAction(db, context, identity) {
       await get("SELECT 1 FROM participant_sessions WHERE hash=? AND expires>?", memberHash, Date.now()),
       "Данные входа изменились. Войди снова", 401);
     await updatePassword(member.email, record);
-    return startSession(JSON.parse(saved.profile), false);
+    return startSession(JSON.parse(saved.profile), { replaceOwn: false });
   }
 
   if (path === "/local/account-link") {
@@ -258,7 +270,7 @@ export async function accountAction(db, context, identity) {
   if (!saved) invalidLink();
   if (purpose === "quick") {
     await run("DELETE FROM participant_auth_actions WHERE hash=?", link.hash);
-    return startSession(JSON.parse(saved.profile));
+    return startSession(JSON.parse(saved.profile), { login: true });
   }
   await updatePassword(link.email, record);
   if (member?.email === link.email) writeMemberCookie(setCookie);

@@ -585,6 +585,38 @@ button.aired {
 .answerProof {
   font-family: monospace;
 }
+.drawWinner {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border-inline-start: 3px solid var(--red);
+  border-radius: 8px;
+  background: var(--bg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .drawReveal { animation: reveal-winner 300ms ease-out both; }
+  @keyframes reveal-winner {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+.mailSearch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.mailSearch label { flex: 1 1 240px; }
+.mailTrace { overflow-wrap: anywhere; }
+.mailTrace dl {
+  display: grid;
+  grid-template-columns: minmax(100px, max-content) minmax(0, 1fr);
+  gap: 5px 12px;
+  font-size: 14px;
+  margin: 0;
+}
+.mailTrace dt { color: var(--muted); }
+.mailTrace dd { margin: 0; }
 .media {
   gap: 18px;
 }
@@ -672,7 +704,7 @@ button.aired {
   grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
   gap: 10px;
 }
-.numbers button {
+.numbers .paper {
   align-items: flex-start;
   flex-direction: column;
   padding: 17px;

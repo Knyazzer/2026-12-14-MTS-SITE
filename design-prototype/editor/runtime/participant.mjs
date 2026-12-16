@@ -1,12 +1,13 @@
 import { accountAction, accountPaths } from "./account.mjs";
 import { profileCities, profileCityAt } from "../profile-cities.mjs";
 import { chatBlockKey, regions, queues, keyFor, phaseAt } from "../shared.mjs";
-import { regionOf } from "../../map-geography.mjs";
+import { mapRegionOf, regionOf } from "../../map-geography.mjs";
 import { topics } from "../../content.js";
 import { storyTextError } from "../../story-text.mjs";
 import { answerRounds } from "../answer-draw.mjs";
 import { binding, hasAdminRole, participantAuthor, readMemberSession, writeMemberCookie } from "./auth.mjs";
 import { check, string, list, token, digest, unpack, mediaOf } from "./common.mjs";
+import { isBrowserMeasurement, stage } from "./operations.mjs";
 
 export async function participant(db, context) {
   const { get, all, run, insert, rate } = db;
@@ -73,7 +74,7 @@ export async function participant(db, context) {
     );
   }
   if (post && path === "/local/entry" && b.kind === "answers") await db.lock("round/" + b.round, true);
-  if (post && ["/local/entry", "/local/profile-city", "/local/story-like", "/local/event"].includes(path)) {
+  if (post && ["/local/entry", "/local/profile-city", "/local/story-like", "/local/event", "/local/map-vote"].includes(path)) {
     await db.lock("author/" + author);
   }
   const blocked = !!(await get("SELECT 1 FROM blocks WHERE author=?", author));
@@ -83,6 +84,13 @@ export async function participant(db, context) {
   if (post && path === "/local/check-email") {
     validEmail();
     return send({ ok: true });
+  }
+  if (!post && path === "/local/map-results") {
+    check(member?.verified, "Войдите с подтверждённой почтой", 401);
+    check(phaseAt(config) >= 7 || config.preview, "Звуковая карта пока закрыта", 409);
+    await rate("map-results/" + author, 30, 60000);
+    const totals = await all("SELECT region,fx,COUNT(*) AS count FROM map_votes GROUP BY region,fx");
+    return send({ totals: totals.map((row) => ({ ...row, count: Number(row.count) })) });
   }
   if (path === "/local/state") {
     const { domains, allowed, ...visible } = config;
@@ -145,11 +153,19 @@ export async function participant(db, context) {
       // Upgrade existing participant sessions whose cookie was scoped to /local.
       writeMemberCookie(setCookie, memberSecret, Math.max(0, Math.ceil((session.expires - Date.now()) / 1000)));
     }
-    return send({ config: visible, phase: phaseAt(config), chat, blocked, chatBlocked, mine, stories, documents, adventReset,
+    const mapVote = member ? await get("SELECT city,region,fx FROM map_votes WHERE author=?", author) ?? null : null;
+    return send({ config: visible, phase: phaseAt(config), chat, blocked, chatBlocked, mine, stories, documents, adventReset, mapVote,
       member: viewer,
       stream: await context.stream(binding(id, member ? memberHash : "")) });
   }
   check(post && id === visitor, "Обновите страницу участника", 403);
+  if (path === "/local/telemetry") {
+    check(member?.verified, "Войдите с подтверждённой почтой", 401);
+    check(isBrowserMeasurement(b), "Некорректное измерение");
+    await rate("telemetry/" + author, 120, 60000);
+    stage(context.metrics, b.operation, "browser", b.result, { interactionId: b.id, durationMs: b.durationMs }, b.result !== "ok");
+    return send({ ok: true });
+  }
   if (path === "/local/profile-city") {
     check(member, "Войдите с подтверждённой почтой", 401);
     check(cityAt(b.city), "Выберите город из списка");
@@ -165,10 +181,23 @@ export async function participant(db, context) {
   if (accounts) check(member, "Войдите с подтверждённой почтой", 401);
   check(!blocked, "Редактор ограничил доступ к отправке", 403);
   if (postingChat) check(!chatBlocked, "Модератор ограничил отправку сообщений в чат", 403);
-  if (db.pg && ["/local/entry", "/local/story-like", "/local/event"].includes(path)) {
+  if (db.pg && ["/local/entry", "/local/story-like", "/local/event", "/local/map-vote"].includes(path)) {
     check(key, "Нужен идентификатор команды");
     const previous = await db.previous(path === "/local/story-like" ? storyReader : author, path, key, b);
     if (previous) return previous;
+  }
+  if (path === "/local/map-vote") {
+    check(member?.verified, "Войдите с подтверждённой почтой", 401);
+    const saved = await get("SELECT city,region,fx FROM map_votes WHERE author=?", author);
+    if (saved) return send({ vote: saved });
+    check(config.preview || phaseAt(config) === 7, "Голосование уже закрыто или ещё не началось", 409);
+    const city = cityAt(b.city);
+    const region = city && mapRegionOf([city.name, city.region?.fullname, city.region?.district]);
+    check(region != null && Number.isSafeInteger(b.fx) && b.fx >= 0 && b.fx < 15, "Выберите город и звук из списка");
+    await rate("map-vote/" + author, 20, 60000);
+    await run("INSERT INTO map_votes(author,city,region,fx) VALUES(?,?,?,?)", author, b.city, region, b.fx);
+    await db.emit?.("user:" + author, { type: "mine" });
+    return send({ vote: { city: b.city, region, fx: b.fx } });
   }
   if (path === "/local/story-like") {
     check(Number.isSafeInteger(b.story) && typeof b.liked === "boolean");
@@ -195,6 +224,7 @@ export async function participant(db, context) {
   }
   await rate((path === "/local/event" ? "events/" : "participant/") + author, 200, 60000);
   if (path === "/local/event") {
+    if (publicOrigin && b.name === "map") return send({ error: "Обновите страницу карты" }, undefined, 410);
     check(
       [
         "visit",

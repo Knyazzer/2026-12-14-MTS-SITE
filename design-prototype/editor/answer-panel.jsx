@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { answerSnapshot, eligibleAnswers } from "./answer-draw.mjs";
+import { startInteraction } from "../telemetry";
 
 const supportedMP4 = () => ["video/mp4;codecs=avc1.42001f", "video/mp4"]
   .find((type) => globalThis.MediaRecorder?.isTypeSupported(type));
@@ -22,7 +23,6 @@ function paint(canvas, draw, elapsed) {
   } else {
     text("Победитель", 42, 242, 35);
     text(draw.winner.first + " " + draw.winner.last, 42, 320, 52);
-    text(draw.winner.email, 42, 371, 31);
     text("Номер участника в протоколе: " + (draw.winnerIndex + 1), 42, 426, 25);
   }
   text("SHA-256 " + draw.hash, 42, 497, 17);
@@ -80,6 +80,7 @@ export function AnswerPanel({ round, rows, data, mutate, busy, toast }) {
   const [draft, edit] = useState(null);
   const [recording, setRecording] = useState(false);
   const [video, setVideo] = useState("");
+  const [reveal, setReveal] = useState(false);
   const canvas = useRef(null);
   const controller = useRef(null);
   const item = data.answerRounds?.find((row) => row.round === round);
@@ -94,6 +95,7 @@ export function AnswerPanel({ round, rows, data, mutate, busy, toast }) {
 
   async function saveVideo(finalDraw) {
     if (!type || controller.current || !canvas.current) return;
+    const measurement = startInteraction("draw_video");
     const active = new AbortController();
     controller.current = active;
     setRecording(true);
@@ -105,7 +107,9 @@ export function AnswerPanel({ round, rows, data, mutate, busy, toast }) {
       link.href = url;
       link.download = filename;
       link.click();
+      measurement.finish();
     } catch {
+      measurement.finish(active.signal.aborted ? "cancelled" : "failed");
       if (!active.signal.aborted) toast("Результат сохранён. Запись MP4 можно повторить.");
     } finally {
       controller.current = null;
@@ -115,12 +119,13 @@ export function AnswerPanel({ round, rows, data, mutate, busy, toast }) {
 
   async function runDraw() {
     try {
+      setReveal(true);
       const snapshot = new TextEncoder().encode(answerSnapshot(round, correct, candidates));
       const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", snapshot))]
         .map((byte) => byte.toString(16).padStart(2, "0")).join("");
-      const result = await mutate("answer-draw", { round, correct, hash }, "Результат розыгрыша сохранён");
-      if (result?.winner) await saveVideo(result);
+      if (!await mutate("answer-draw", { round, correct, hash }, "Результат розыгрыша сохранён")) setReveal(false);
     } catch {
+      setReveal(false);
       toast("Не удалось запустить розыгрыш. Обновите кабинет.");
     }
   }
@@ -140,14 +145,16 @@ export function AnswerPanel({ round, rows, data, mutate, busy, toast }) {
       </form>
       {draw ? (
         <div className="stack">
-          <strong>Победитель · {draw.winner.first} {draw.winner.last}</strong>
-          <span>{draw.winner.email}</span>
-          <small>№{draw.winnerIndex + 1} из {draw.count} · {new Date(draw.at).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })} МСК</small>
+          <div className={"drawWinner" + (reveal ? " drawReveal" : "")} role="status" aria-atomic="true">
+            <strong>Победитель · {draw.winner.first} {draw.winner.last}</strong>
+            <span>{draw.winner.email}</span>
+            <small>№{draw.winnerIndex + 1} из {draw.count} · {new Date(draw.at).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })} МСК</small>
+          </div>
           <small className="answerProof">SHA-256 {draw.hash}</small>
           <div className="line">
             <a href={"/admin/api/answer-draw/" + round} download={"protokol-okoshko-" + round + ".json"}>Скачать протокол</a>
-            {video ? <a href={video} download={filename}>Скачать MP4</a> : (
-              <button type="button" disabled={!type || recording} onClick={() => saveVideo(draw)}>
+            {video ? <a href={video} download={filename}>Скачать MP4</a> : type && (
+              <button type="button" disabled={recording} onClick={() => saveVideo(draw)}>
                 {recording ? "Записываем MP4…" : "Скачать запись MP4"}
               </button>
             )}
@@ -157,12 +164,12 @@ export function AnswerPanel({ round, rows, data, mutate, busy, toast }) {
         <div className="stack">
           <span>Участников с верным ответом и подтверждённой почтой: {candidates.length}</span>
           {!drawOpen && <small>Розыгрыш откроется после завершения приёма ответов.</small>}
-          <button type="button" className="primary" disabled={busy || recording || !drawOpen || !type || !candidates.length || (draft !== null && draft !== correct)} onClick={runDraw}>
+          <button type="button" className="primary" disabled={busy || !drawOpen || !candidates.length || (draft !== null && draft !== correct)} onClick={runDraw}>
             Провести розыгрыш
           </button>
         </div>
       )}
-      {!type && <small>Для записи MP4 откройте кабинет в браузере с поддержкой записи H.264 в MP4.</small>}
+      {draw && !type && <small>Выгрузка MP4 доступна в браузере с поддержкой записи H.264.</small>}
       <canvas ref={canvas} width="960" height="540" hidden={!recording} aria-label="Запись розыгрыша" />
     </section>
   );

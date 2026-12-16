@@ -29,7 +29,7 @@ async function start() {
   if (role === "api") {
     const server = editorServer(null, {
       store: postgresStore({ ...deps, key }), metrics: deps.metrics,
-      publicOrigin: origin, accounts, initialAdmins,
+      publicOrigin: origin, accounts, initialAdmins, mailWebhookKey: env.MTS_UNISENDER_WEBHOOK_KEY,
     });
     service = { server, close: () => new Promise(resolve => server.close(resolve)) };
   } else if (role === "gateway") service = await startGateway({ ...deps, origin, accounts, initialAdmins });

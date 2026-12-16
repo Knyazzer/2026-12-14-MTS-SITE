@@ -58,6 +58,7 @@ import {
 } from "./content";
 import { sound, stopSound, save, share, picture } from "./media";
 import { saveMedia } from "./download";
+import { startInteraction } from "./telemetry";
 import { mix, source } from "./jingle";
 import {
   accountLogin, adminPreview, allowedEmail, linked, logoutAccount, publicPreview, RequestForm,
@@ -321,8 +322,10 @@ function App() {
   }, []);
   const complete = (n, o = {}) => patch((old) => ({ ...o, done: [...new Set([...old.done, n])] }));
   const visit = (n) => {
+    const trace = startInteraction("door_" + n);
     patch((old) => ({ visited: [...new Set([...old.visited, n])] }));
     go(n);
+    if (trace.id) requestAnimationFrame(() => requestAnimationFrame(() => trace.finish()));
   };
   const phaseTo = (v, open = null) => {
     stop();
@@ -357,20 +360,19 @@ function App() {
   };
   const create = async (photo, bg, tx, fail) => {
     const token = session.current;
-    patch({ job: "В очереди", jobMessage: "" });
-    await sleep(1300);
-    if (token !== session.current) return;
-    patch({ job: "Рисуем открытку…" });
-    await sleep(2100);
-    if (token !== session.current) return;
+    const measurement = startInteraction("card_ready");
+    const generation = startInteraction("card_generate", measurement.id);
+    patch({ job: "Готовим открытку…", jobMessage: "" });
     let objectUrl;
     try {
       if (fail) throw Error();
       if (photo instanceof File) objectUrl = URL.createObjectURL(photo);
       let file = await picture(6, { photo: objectUrl || photo, bg, tx });
+      generation.finish();
       if (token !== session.current) return;
       if (linked) {
-        const { id } = await portal.submit("cards", { text: captions[tx], media: file });
+        patch({ job: "Сохраняем открытку в профиле…" });
+        const { id } = await portal.submit("cards", { text: captions[tx], media: file }, measurement.id);
         if (accountLogin) file = cardUrl(id);
       }
       if (token !== session.current) return;
@@ -381,14 +383,21 @@ function App() {
         cardTimes: old.cards.includes(file) ? old.cardTimes : [stamp(), ...old.cardTimes],
         done: [...new Set([...old.done, 6])],
       }));
-      notify("Открытка готова и сохранена в профиле");
+      measurement.finish();
+      notify(accountLogin ? "Открытка готова и сохранена в профиле" : "Открытка готова");
     } catch (error) {
       if (token !== session.current) return;
+      generation.finish("failed");
+      measurement.finish("failed");
       const message = error.message || "Не удалось создать открытку. Попробуй ещё раз.";
       patch({ job: "Ошибка", jobMessage: message });
       setJobError(false);
       notify(message);
     } finally {
+      if (token !== session.current) {
+        generation.finish("cancelled");
+        measurement.finish("cancelled");
+      }
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     }
   };
@@ -1901,6 +1910,7 @@ function Quiz() {
     [busy, lock] = state(false);
   async function answer(idx) {
     if (busy) return;
+    const measurement = step === 4 ? startInteraction("quiz_result") : null;
     lock(true);
     let list = [...picks];
     list[step] = idx;
@@ -1919,6 +1929,7 @@ function Quiz() {
     trackEvent("quiz", quiz);
     complete(1, { quiz });
     show(6);
+    measurement?.finish();
   }
   if (step === -1)
     return (
@@ -1932,9 +1943,12 @@ function Quiz() {
     const i = s.quiz;
     const result = quizResults[i];
     async function saveResult() {
+      const measurement = startInteraction("quiz_download");
       try {
         save(await picture(1, { i }), `${result.name}.png`);
+        measurement.finish();
       } catch {
+        measurement.finish("failed");
         notify("Не удалось сохранить открытку. Попробуй ещё раз.");
       }
     }
@@ -2169,6 +2183,7 @@ function Forecast() {
   function catchForecast() {
     const i = needle;
     if (tuningTimer.current || (after && !s.forecasts[i])) return;
+    const measurement = startInteraction("forecast_result");
     setBusy(true);
     tuningTimer.current = setTimeout(() => {
       tuningTimer.current = null;
@@ -2181,13 +2196,17 @@ function Forecast() {
       }
       pick(i);
       setBusy(false);
+      measurement.finish();
     }, short() ? 100 : 1150);
   }
   async function saveForecast() {
+    const measurement = startInteraction("forecast_download");
     try {
       save(await picture(3, { i: index, text: prediction }), "Прогноз.png");
       trackEvent("forecastSave");
+      measurement.finish();
     } catch {
+      measurement.finish("failed");
       notify("Не удалось сохранить карточку. Попробуй ещё раз.");
     }
   }
@@ -2536,6 +2555,7 @@ function Jingle() {
     }
   }
   async function make(report = true) {
+    const measurement = startInteraction("jingle_generate");
     lock(true);
     stop();
     audio.current?.pause();
@@ -2544,12 +2564,15 @@ function Jingle() {
       let url = await mix(picks);
       if (!mounted.current) {
         URL.revokeObjectURL(url);
+        measurement.finish("cancelled");
         return;
       }
       result(url);
       if (report) trackEvent("jingle", picks);
       complete(5, { mix: picks });
+      measurement.finish();
     } catch {
+      measurement.finish("failed");
       if (mounted.current) notify("Не удалось собрать джингл. Попробуй ещё раз");
     } finally {
       if (mounted.current) lock(false);
@@ -2595,8 +2618,15 @@ function Jingle() {
           <div className="row">
             <Btn
               onClick={() => {
-                trackEvent("jingleSave");
-                save(file, "Джингл.wav");
+                const measurement = startInteraction("jingle_download");
+                try {
+                  save(file, "Джингл.wav");
+                  trackEvent("jingleSave");
+                  measurement.finish();
+                } catch {
+                  measurement.finish("failed");
+                  notify("Не удалось сохранить джингл. Попробуй ещё раз.");
+                }
               }}
             >
               Скачать
@@ -2693,9 +2723,12 @@ function Cards() {
   const fail = s.job === "Ошибка";
   async function load(f) {
     if (!f) return;
+    const measurement = startInteraction("card_prepare");
     const version = ++loadVersion.current;
-    if (f.size > 10485760 || !["image/jpeg", "image/png"].includes(f.type))
+    if (f.size > 10485760 || !["image/jpeg", "image/png"].includes(f.type)) {
+      measurement.finish("failed");
       return error("Выбери фото JPEG или PNG до 10 МБ");
+    }
     const url = URL.createObjectURL(f);
     try {
       const im = new Image();
@@ -2705,12 +2738,15 @@ function Cards() {
         throw Error("Фото больше 40 мегапикселей. Выбери снимок меньшего размера.");
       if (loadVersion.current !== version) {
         URL.revokeObjectURL(url);
+        measurement.finish("cancelled");
         return;
       }
       selectedFile.current = f;
       usePhoto(url);
       error("");
+      measurement.finish();
     } catch (failure) {
+      measurement.finish(loadVersion.current === version ? "failed" : "cancelled");
       URL.revokeObjectURL(url);
       if (loadVersion.current === version)
         error(failure instanceof DOMException ? "Не удалось открыть снимок. Попробуй другое фото." : failure.message);
@@ -2853,7 +2889,7 @@ function Cards() {
           </label>
           <small>
             {linked
-              ? "Демо без ИИ. Готовая открытка сохранится в локальном кабинете. Используй демофото."
+              ? "Готовая открытка сохранится в твоём профиле."
               : "Демо без ИИ. Снимок остаётся на устройстве до перезагрузки."}
           </small>
           <ErrorText text={err} />

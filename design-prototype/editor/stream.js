@@ -1,10 +1,11 @@
 // Retry a lost HTTP acknowledgement with exactly the same id and body.
-export async function command(url, data, signal) {
+export async function command(url, data, signal, interactionId) {
   const pdf = typeof File !== "undefined" && data instanceof File;
-  const reliable = pdf || /\/(profile-city|entry|story-like|event|account-register|account-resend|account-recover|message|edit|settings|foreign-city|answer-key|answer-draw|user-role|user-reset-advent)$/.test(url);
+  const reliable = pdf || /\/(profile-city|entry|story-like|event|map-vote|account-register|account-resend|account-recover|message|edit|settings|foreign-city|answer-key|answer-draw|user-role|user-reset-advent)$/.test(url);
   const headers = pdf ? { "Content-Type": "application/pdf", "X-Document-Name": encodeURIComponent(data.name) }
     : { "Content-Type": "application/json" };
   if (reliable) headers["Idempotency-Key"] = crypto.randomUUID();
+  if (interactionId) headers["X-Interaction-ID"] = interactionId;
   const options = { method: "POST", headers, body: pdf ? data : JSON.stringify(data) };
   const send = () => fetch(url, { ...options, signal: signal ?? AbortSignal.timeout(15000) });
   try {

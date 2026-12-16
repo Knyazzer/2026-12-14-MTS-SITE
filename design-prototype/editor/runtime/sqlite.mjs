@@ -5,11 +5,13 @@ import { join } from "node:path";
 import { examples } from "../fixtures.mjs";
 import { defaults } from "../shared.mjs";
 import { check, digest } from "./common.mjs";
+import { participantAuthor } from "./auth.mjs";
 
 export function sqliteStore(folder, publicOrigin) {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   check((statSync(folder).mode & 0o077) === 0, "Нужна личная папка для базы");
   const db = new DatabaseSync(join(folder, "radio.sqlite"));
+  db.function("participant_author", { deterministic: true }, participantAuthor);
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=2000;
  CREATE TABLE IF NOT EXISTS admin(id INTEGER PRIMARY KEY CHECK(id=1), login TEXT NOT NULL,salt TEXT NOT NULL,hash BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
@@ -37,6 +39,7 @@ export function sqliteStore(folder, publicOrigin) {
  CREATE TABLE IF NOT EXISTS story_likes(story INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,author TEXT NOT NULL,PRIMARY KEY(story,author));
  CREATE TABLE IF NOT EXISTS blocks(author TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS events(author TEXT, name TEXT, value TEXT, created INTEGER);
+ CREATE TABLE IF NOT EXISTS map_votes(author TEXT PRIMARY KEY, city INTEGER NOT NULL, region INTEGER NOT NULL, fx INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, data TEXT,rev INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS log(at INTEGER, action TEXT, target INTEGER);`);
   const run = (q, ...a) => db.prepare(q).run(...a),

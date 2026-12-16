@@ -50,14 +50,20 @@ function useRegistrationStatus(pending) {
     let active = true;
     let timer;
     let attempts = 0;
+    let confirmed = false;
     const controller = new AbortController();
     const poll = async () => {
       let data;
       try { data = await mailStatus(job, controller.signal); } catch {}
       if (!active) return;
-      if (data && data.status !== "queued") setReply({ job, status: data.status });
-      else if (++attempts >= 12) setReply({ job, status: "unknown" });
-      else timer = setTimeout(poll, 1000 * (data?.nextCheckAfterSeconds || 4));
+      if (data && data.status !== "queued") {
+        setReply({ job, status: data.status });
+        if (!["sent", "soft_bounced"].includes(data.status)) return;
+        confirmed = true;
+      }
+      if (++attempts >= 16) {
+        if (!confirmed) setReply({ job, status: "unknown" });
+      } else timer = setTimeout(poll, 1000 * (confirmed ? 8 : data?.nextCheckAfterSeconds || 4));
     };
     timer = setTimeout(poll, 1800);
     return () => { active = false; clearTimeout(timer); controller.abort(); };
@@ -78,7 +84,11 @@ function PasswordInput({ title = "Пароль", value, change, existing = false
 
 const waitText = {
   queued: "Готовим письмо со ссылкой.",
-  sent: "Письмо отправлено. Открой рабочую почту и нажми «Подтвердить почту». Если письма нет, проверь папку «Спам».",
+  sent: "Почтовый сервис принял письмо. Проверь рабочую почту и папку «Спам».",
+  delivered: "Почтовый сервер принял письмо. Открой письмо и нажми «Подтвердить почту».",
+  soft_bounced: "Доставка задерживается. Почтовый сервис повторит попытку.",
+  undelivered: "Почтовый сервер отклонил письмо. Передай номер письма в поддержку.",
+  address_rejected: "Почтовый сервис отклонил адрес. Проверь его или передай номер письма в поддержку.",
   failed: "Не удалось отправить письмо. Попробуй ещё раз.",
   unknown: "Пока не удалось подтвердить отправку. Проверь рабочую почту. Если письма нет, запроси новое письмо.",
   expired: "Срок отправки истёк. Запроси новое письмо.",
@@ -271,9 +281,12 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
         {action?.purpose !== "reset" && action?.switchAccount && <Btn soft disabled={busy} onClick={backToLogin}>Остаться в текущем аккаунте</Btn>}
       </>}
       {view === "waiting" && <>
-        <p role={["failed", "expired"].includes(status) ? "alert" : "status"}>
+        <p role={["failed", "expired", "undelivered", "address_rejected"].includes(status) ? "alert" : "status"}>
           {pending.kind === "recover" ? neutral : waitText[status] || waitText.queued}
         </p>
+        {pending.job && ["failed", "undelivered", "unknown", "soft_bounced", "address_rejected"].includes(status) && (
+          <small>Номер письма <span style={{ overflowWrap: "anywhere" }}>{pending.job}</span></small>
+        )}
         <div className="row loginActions">
           <Btn soft disabled={busy || seconds > 0} onClick={() => {
             const operation = pending.kind === "recover" ? "recover" : "resend";

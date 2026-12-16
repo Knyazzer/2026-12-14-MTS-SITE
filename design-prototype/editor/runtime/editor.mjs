@@ -6,6 +6,8 @@ import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "..
 import { profileCities, profileCityAt } from "../profile-cities.mjs";
 import { adminRevocation, binding, participantAuthor, readAdminSession } from "./auth.mjs";
 import { check, string, configOf, digest, token, unpack } from "./common.mjs";
+import { operationId } from "./operations.mjs";
+import { uniSenderJobId } from "./unisender.mjs";
 
 export async function editor(db, context) {
   const { get, all, run, insert } = db;
@@ -40,6 +42,7 @@ export async function editor(db, context) {
       AND kind IN ('tracks','stories','cards','traditions','answers') RETURNING id,kind,status`, author);
     await run(`DELETE FROM events WHERE author=? AND name IN
       ('quiz','forecast','forecastCategory','forecastSave','receiver','jingle','jingleSave','map','adventReset')`, author);
+    await run("DELETE FROM map_votes WHERE author=?", author);
     await run("INSERT INTO events VALUES(?,?,?,?)", author, "adventReset", token(), Date.now());
     await audit("advent-reset");
     if (db.emit) {
@@ -144,6 +147,18 @@ export async function editor(db, context) {
     });
     return send({ users, total, page, pages });
   }
+  if (!post && path === "/admin/api/mail") {
+    if (!db.pg) return send({ managed: false, jobs: [] });
+    const term = (query.get("id") ?? "").trim();
+    check(!term || uniSenderJobId.test(term), "Введите идентификатор письма или запроса");
+    const localId = operationId.test(term);
+    const where = localId ? " WHERE id=? OR request_id=? OR provider_job_id=?" : term ? " WHERE provider_job_id=?" : "";
+    const params = localId ? [term, term, term] : term ? [term] : [];
+    const jobs = await all(`SELECT id,request_id,template,state,reason,created,finished_at,attempts,
+      provider_job_id,provider_status,provider_reason,provider_http,provider_code,provider_at,recipient_smtp_code
+      FROM mail_jobs${where} ORDER BY created DESC,id DESC LIMIT 25`, ...params);
+    return send({ managed: true, jobs });
+  }
   async function decorateStories(rows) {
     const byId = new Map(rows.filter((r) => r.kind === "stories").map((r) => [r.id, r]));
     if (!byId.size) return;
@@ -173,14 +188,26 @@ export async function editor(db, context) {
     return send({ rows: items });
   }
   async function statistics() {
-    const events = await all(
-      "SELECT name,value,COUNT(*) n,COUNT(DISTINCT author) people FROM events WHERE name<>'adventReset' GROUP BY name,value",
-    );
-    const metrics = await get(
-      "SELECT COUNT(DISTINCT author) total, COUNT(DISTINCT CASE WHEN created>? THEN author END) today,COUNT(DISTINCT CASE WHEN name='jingle' THEN author END) makers,COUNT(DISTINCT CASE WHEN name IN ('forecast','forecastCategory') THEN author END) listeners FROM events WHERE name<>'adventReset'",
-      Date.now() - 86400000,
-    );
-    return { events, metrics };
+    const updatedAt = Date.now();
+    const accountAuthor = db.pg ? "encode(sha256(convert_to('participant/' || email,'UTF8')),'hex')" : "participant_author(email)";
+    const authors = `WITH authors AS MATERIALIZED (SELECT ${accountAuthor} AS author FROM participant_accounts)`;
+    const from = `FROM events e LEFT JOIN authors a ON a.author=e.author AND e.name<>'map' WHERE e.name<>'adventReset'`;
+    const grouped = await all(`${authors} SELECT e.name,e.value,a.author IS NOT NULL AS enrolled,COUNT(*) n,COUNT(DISTINCT e.author) people
+      ${from} GROUP BY e.name,e.value,a.author IS NOT NULL`);
+    const activity = await get(`${authors} SELECT
+      COUNT(DISTINCT CASE WHEN e.created>? AND a.author IS NOT NULL THEN e.author END) AS active,
+      COUNT(CASE WHEN e.name='login' AND a.author IS NOT NULL THEN 1 END) AS logins,
+      COUNT(DISTINCT CASE WHEN e.name='login' AND a.author IS NOT NULL THEN e.author END) AS login_people,
+      COUNT(DISTINCT CASE WHEN a.author IS NULL THEN e.author END) AS historical_authors,
+      COUNT(DISTINCT CASE WHEN e.name='quiz' AND a.author IS NOT NULL THEN e.author END) AS quiz_people,
+      COUNT(DISTINCT CASE WHEN e.name='jingle' AND a.author IS NOT NULL THEN e.author END) AS makers,
+      COUNT(DISTINCT CASE WHEN e.name='forecast' AND a.author IS NOT NULL THEN e.author END) AS listeners ${from}`, updatedAt - 86400000);
+    const accounts = await get("SELECT COUNT(*) AS registered,COUNT(*)-COUNT(consent_at) AS migrated FROM participant_accounts");
+    const votes = await all("SELECT region,fx,COUNT(*) AS n FROM map_votes GROUP BY region,fx");
+    const events = grouped.filter((row) => row.enrolled);
+    const historicalEvents = grouped.filter((row) => !row.enrolled);
+    for (const vote of votes) events.push({ name: "map", value: `${vote.region},${vote.fx}`, n: Number(vote.n), people: Number(vote.n) });
+    return { events, historicalEvents, metrics: { ...activity, ...accounts }, updatedAt };
   }
   const counts = () => db.pg ? db.statistics(statistics) : statistics();
   if (!post && path === "/admin/api/statistics") return send(await counts());

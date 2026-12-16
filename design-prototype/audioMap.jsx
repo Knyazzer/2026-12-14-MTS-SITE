@@ -1,4 +1,4 @@
-import { linked, event as trackEvent } from "./editor/participant";
+import { accountLogin, linked } from "./editor/participant";
 import { keepPrepositions } from "./editor/shared.mjs";
 import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import {
@@ -156,9 +156,12 @@ function usePlayback({ stop, notify, mapData }) {
   };
 }
 
-function Rating({ region, votes }) {
-  const [full, show] = useState(false),
-    rows = ranking(region, votes);
+function Rating({ region, votes, totals }) {
+  const [full, show] = useState(false);
+  const rows = totals ? effects.map(([label], id) => ({
+    id, label, count: totals.find((item) => item.region === region && item.fx === id)?.count ?? 0,
+  })).sort((a, b) => b.count - a.count || a.id - b.id) : ranking(region, votes);
+  if (totals && !rows[0].count) return <p className="muted">В этом регионе пока нет голосов.</p>;
   return (
     <section className="rating7">
       <div className="spread">
@@ -179,7 +182,7 @@ function Rating({ region, votes }) {
           </li>
         ))}
       </ol>
-      <small>Деморейтинг · Всего голосов&nbsp;— {rows.reduce((n, x) => n + x.count, 0)}</small>
+      <small>{totals ? "Голосов в регионе" : "Деморейтинг · Всего голосов"} — {rows.reduce((n, x) => n + x.count, 0)}</small>
     </section>
   );
 }
@@ -195,14 +198,36 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
     });
     return () => request.abort();
   }, [attempt]);
-  const { s, mapData, setMapData, live, after, complete, notify, offline, home } = demo;
+  const { s, mapData, setMapData, live, after, complete, notify, offline, home, portal } = demo;
+  const [confirmed, confirm] = useState(null);
+  const [totals, setTotals] = useState(null);
+  const [totalsError, setTotalsError] = useState(false);
+  const [resultAttempt, retryResults] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const account = s.user.email.trim().toLowerCase(),
     votes = mapData.votes.filter(validMapVote),
-    vote = votes.find((v) => v.account === account);
+    vote = confirmed ?? votes.find((v) => v.account === account);
   const published = live || after,
     voting = !published && !vote;
-  const [city, setCity] = useState(vote?.city ?? s.user.city),
-    own = mapRegionOf(CITIES[city]);
+  useEffect(() => {
+    if (!accountLogin || voting) return;
+    const request = new AbortController();
+    setTotalsError(false);
+    fetch("/local/map-results", { cache: "no-store", signal: AbortSignal.any([request.signal, AbortSignal.timeout(6000)]) })
+      .then((response) => {
+        if (!response.ok) throw Error();
+        return response.json();
+      }).then(({ totals: data }) => {
+        if (!request.signal.aborted) setTotals(data);
+      }).catch(() => {
+        if (!request.signal.aborted) setTotalsError(true);
+      });
+    return () => request.abort();
+  }, [voting, published, resultAttempt]);
+  const [selectedCity, setCity] = useState(s.user.city);
+  const city = vote?.city ?? selectedCity;
+  const own = mapRegionOf(CITIES[city]);
   const [region, select] = useState(own ?? 7),
     [final, version] = useState(published),
     [step, stage] = useState("map"),
@@ -240,18 +265,26 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
       onPointerLeave: cancel,
     };
   }
-  function submit() {
-    if (!voting || pending.current || own === null || fx === null) return;
-    if (offline) return notify("Нет связи. Голос не принят. Повтори отправку");
+  async function submit() {
+    if (!voting) return setSubmitError("Голосование завершено.");
+    if (pending.current || own === null || fx === null) return;
+    if (offline) return setSubmitError("Нет связи. Проверь подключение и повтори отправку.");
     pending.current = true;
-    const entry = { account, region: own, city, fx };
-    setMapData((old) =>
-      old.votes.some((x) => x.account === account && validMapVote(x)) ? old : { ...old, votes: [...old.votes, entry] },
-    );
-    trackEvent("map", [own, fx]);
-    complete(7);
-    select(own);
-    jump("map");
+    setBusy(true);
+    setSubmitError("");
+    try {
+      const entry = accountLogin ? await portal.voteMap(city, fx) : { region: own, city, fx };
+      if (!accountLogin) setMapData((old) => ({ ...old, votes: [...old.votes, { ...entry, account }] }));
+      confirm(entry);
+      complete(7);
+      select(entry.region);
+      jump("map");
+    } catch (error) {
+      setSubmitError(error.message || "Не удалось сохранить голос. Попробуй ещё раз.");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
   }
   function sample(i) {
     if (active === "fx" + i) silence(true);
@@ -443,13 +476,15 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
           </div>
           {voting ? (
             <>
-              <small className="center">
+              {!accountLogin && <small className="center">
                 Демокарта · Города распределены по округам до сверки со справочником МТС
-              </small>
+              </small>}
             </>
           ) : (
             <>
-              <Rating votes={votes} region={region} />
+              {totalsError && <p role="alert">Не удалось загрузить итоги. <button className="link" onClick={() => retryResults(value => value + 1)}>Повторить</button></p>}
+              {accountLogin && !totals && !totalsError && <p role="status">Загружаем голоса…</p>}
+              {(!accountLogin || totals) && <Rating votes={votes} region={region} totals={totals} />}
               <Btn soft onClick={home}>
                 К календарю
               </Btn>
@@ -504,7 +539,7 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
       )}
       {step === "confirm" && (
         <>
-          <button className="link back7" onClick={() => jump("sounds")}>
+          <button className="link back7" disabled={busy} onClick={() => jump("sounds")}>
             <ArrowLeft />К звукам
           </button>
           <h3>Подтвердить выбор?</h3>
@@ -525,8 +560,9 @@ export function AudioMap({ demo, Btn, Suggest, Wave }) {
             </button>
           </div>
           <p>У тебя один голос. После подтверждения изменить город и звук уже не получится.</p>
-          <Btn onClick={submit}>Подтвердить голос</Btn>
-          <Btn soft onClick={() => jump("sounds")}>
+          {submitError && <p role="alert">{submitError}</p>}
+          <Btn disabled={busy} onClick={submit}>{busy ? "Сохраняем голос…" : "Подтвердить голос"}</Btn>
+          <Btn soft disabled={busy} onClick={() => jump("sounds")}>
             Изменить выбор
           </Btn>
         </>

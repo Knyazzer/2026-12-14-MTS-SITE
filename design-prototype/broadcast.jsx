@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { RefreshCw, LoaderCircle } from "lucide-react";
 import { radioStream } from "./media-config.mjs";
+import { startInteraction } from "./telemetry";
 
 const initialRadioVolume = 40;
 
@@ -9,11 +10,14 @@ const initialRadioVolume = 40;
 export function useRadioStream() {
   const audio = useRef(null),
     timeout = useRef(),
+    trace = useRef(),
     previousLevel = useRef(initialRadioVolume);
   const [level, setLevel] = useState(initialRadioVolume),
     [status, setStatus] = useState("idle");
   function release() {
     clearTimeout(timeout.current);
+    trace.current?.finish("cancelled");
+    trace.current = null;
     const old = audio.current;
     audio.current = null;
     if (!old) return;
@@ -51,12 +55,14 @@ export function useRadioStream() {
   }
   function start(url = radioStream) {
     release();
+    trace.current = startInteraction("radio_start");
     const player = new Audio();
     audio.current = player;
     const whenCurrent = (callback) => () => {
       if (audio.current === player) callback();
     };
     const fail = whenCurrent(() => {
+      trace.current?.finish("failed");
       release();
       setStatus("error");
     });
@@ -67,6 +73,7 @@ export function useRadioStream() {
     });
     player.onplaying = whenCurrent(() => {
       clearTimeout(timeout.current);
+      trace.current?.finish();
       setStatus("playing");
     });
     player.onwaiting = buffer;
@@ -129,18 +136,28 @@ export function ComdiPlayer({ isolate = false }) {
 
 function ConnectedPlayer({ isolate }) {
   const player = useRef(null),
+    trace = useRef(null),
     [status, change] = useState("loading"),
     [attempt, retry] = useState(0);
   useLayoutEffect(() => {
+    const measurement = startInteraction("video_ready");
+    trace.current = measurement;
+    return () => measurement.finish("cancelled");
+  }, [attempt, isolate]);
+  function ready(state) {
+    trace.current?.finish(state === "ready" ? "ok" : "failed");
+    change(state);
+  }
+  useLayoutEffect(() => {
     if (status !== "loading") return;
-    const timer = setTimeout(() => change("error"), 20000);
+    const timer = setTimeout(() => ready("error"), 20000);
     if (isolate) return () => clearTimeout(timer);
     function receive(e) {
       if (!player.current || e.source !== player.current.contentWindow || e.data?.channel !== "mts-comdi")
         return;
       if (e.data.state === "ready" || e.data.state === "error") {
         clearTimeout(timer);
-        change(e.data.state);
+        ready(e.data.state);
       }
     }
     window.addEventListener("message", receive);
@@ -163,8 +180,8 @@ function ConnectedPlayer({ isolate }) {
           sandbox={isolate ? "allow-scripts allow-same-origin allow-presentation" : undefined}
           src={isolate ? comdiFrame : undefined}
           srcDoc={isolate ? undefined : comdiDocument}
-          onLoad={isolate ? () => change("ready") : undefined}
-          onError={() => change("error")}
+          onLoad={isolate ? () => ready("ready") : undefined}
+          onError={() => ready("error")}
         />
       )}
       {status === "loading" && (

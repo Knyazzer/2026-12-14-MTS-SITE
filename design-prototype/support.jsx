@@ -1,20 +1,31 @@
 // Loaded by the existing dialog only after the visitor opens technical support.
+import { startInteraction } from "./telemetry";
+
 const statuses = { NEW: "Ожидает ответа", IN_PROGRESS: "В работе", CLOSED: "Закрыто" };
 const topics = ["Общий вопрос", "Технический вопрос"];
 const failure = "Не удалось связаться с поддержкой. Попробуй ещё раз.";
 const label = t => (t.ticketId || "№ " + t.id) + " · " + t.subject;
 
 async function request(path, signal, data) {
-  const r = await fetch("/local/support-api/" + path, {
-    method: data ? "POST" : "GET", signal: AbortSignal.any([signal, AbortSignal.timeout(24000)]),
-    headers: data ? { "Content-Type": "application/json" } : {},
-    body: data ? JSON.stringify(data) : undefined, credentials: "same-origin", redirect: "error", cache: "no-store",
-  });
-  // The host proxy can return an HTML 429 or 502.
-  const result = r.ok ? await r.json() : await r.json().catch(() => ({}));
-  if (r.status === 401 && result.code === "NO_SUPPORT_SESSION" && path === "session" && !data) return {};
-  if (!r.ok) throw Object.assign(new Error(), { status: r.status });
-  return result;
+  const trace = data && (path === "tickets" || /^tickets\/\d+\/messages$/.test(path))
+    ? startInteraction(path === "tickets" ? "support_request" : "support_reply") : null;
+  const headers = data ? { "Content-Type": "application/json" } : {};
+  if (trace?.id) headers["X-Interaction-ID"] = trace.id;
+  try {
+    const r = await fetch("/local/support-api/" + path, {
+      method: data ? "POST" : "GET", signal: AbortSignal.any([signal, AbortSignal.timeout(24000)]), headers,
+      body: data ? JSON.stringify(data) : undefined, credentials: "same-origin", redirect: "error", cache: "no-store",
+    });
+    // The host proxy can return an HTML 429 or 502.
+    const result = r.ok ? await r.json() : await r.json().catch(() => ({}));
+    if (r.status === 401 && result.code === "NO_SUPPORT_SESSION" && path === "session" && !data) return {};
+    if (!r.ok) throw Object.assign(new Error(), { status: r.status });
+    trace?.finish();
+    return result;
+  } catch (error) {
+    trace?.finish(signal.aborted ? "cancelled" : "failed");
+    throw error;
+  }
 }
 
 export function createSupport({ h, state, ref, effect, Line, Btn, ErrorText }) {
