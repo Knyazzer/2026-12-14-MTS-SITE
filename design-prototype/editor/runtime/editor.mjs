@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chatBlockKey, chatModerator, regions, keyFor, onAir, phaseAt } from "../shared.mjs";
 import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "../answer-draw.mjs";
-import { profileCities } from "../profile-cities.mjs";
+import { profileCities, profileCityAt } from "../profile-cities.mjs";
 import { binding } from "./auth.mjs";
 import { check, string, credential, configOf, derive, token, digest, unpack } from "./common.mjs";
 
@@ -88,6 +88,34 @@ export async function editor(db, context) {
     await db.emit?.("revoke-admin", {});
     await audit("password");
     return send({ ok: true });
+  }
+  if (!post && path === "/admin/api/users") {
+    const requestedPage = query.get("page") ?? "1";
+    check(/^[1-9]\d{0,8}$/.test(requestedPage), "Проверьте номер страницы");
+    const term = string(query.get("q") ?? "", 160).toLowerCase();
+    check(!term.includes("\0"), "Проверьте запрос поиска");
+    const where = term ? " WHERE a.email LIKE ? ESCAPE '!'" : "";
+    const params = term ? ["%" + term.replace(/[!%_]/g, "!$&") + "%"] : [];
+    const { count } = await get("SELECT COUNT(*) AS count FROM participant_accounts a" + where, ...params);
+    const total = Number(count);
+    const limit = 50;
+    const pages = Math.max(1, Math.ceil(total / limit));
+    const page = Math.min(Number(requestedPage), pages);
+    const rows = await all(`SELECT a.email,a.profile,a.consent_at,c.city AS saved_city
+      FROM participant_accounts a LEFT JOIN participant_cities c ON c.email=a.email` + where +
+      " ORDER BY a.email LIMIT ? OFFSET ?", ...params, limit, (page - 1) * limit);
+    const users = rows.map((row) => {
+      const { first, last, company, city, cityName } = JSON.parse(row.profile);
+      const currentCity = profileCityAt(row.saved_city ?? city, config.foreignCities);
+      return {
+        email: row.email,
+        name: [first, last].join(" ").trim(),
+        company: company ?? "",
+        city: currentCity?.name ?? cityName ?? "",
+        migrated: row.consent_at === null,
+      };
+    });
+    return send({ users, total, page, pages });
   }
   async function decorateStories(rows) {
     const byId = new Map(rows.filter((r) => r.kind === "stories").map((r) => [r.id, r]));

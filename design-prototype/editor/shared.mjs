@@ -26,6 +26,7 @@ export const sections = {
   cards: "Открытки",
   answers: "Ответы эфира",
   chat: "Чат",
+  users: "Пользователи",
   stats: "Статистика",
   settings: "Настройки",
 };

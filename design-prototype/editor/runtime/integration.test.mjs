@@ -146,6 +146,14 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   }
   await register(a, "first@mts.ru", 0);
   await register(other, "second@mts.ru", 0);
+  await a.send("/admin/api/users", undefined, 401);
+  assert.deepEqual(await admin.send("/admin/api/users"), { total: 3, page: 1, pages: 1, users: [
+    { email: "first@mts.ru", name: "Тест Автор", company: "МТС", city: "Санкт-Петербург", migrated: false },
+    { email: legacy.email, name: "Мария Орлова", company: "МТС", city: "Санкт-Петербург", migrated: true },
+    { email: "second@mts.ru", name: "Тест Автор", company: "МТС", city: "Москва", migrated: false },
+  ] });
+  assert.equal((await admin.send("/admin/api/users?q=LEGACY%40MTS.RU")).users[0]?.email, legacy.email);
+  assert.equal((await admin.send("/admin/api/users?q=%25")).total, 0);
   await a.send("/local/account-code", { email: "first@mts.ru" }, 410);
   assert.equal((await a.state()).member.city, 1);
   assert.equal((await other.state()).member.cityName, "Москва");

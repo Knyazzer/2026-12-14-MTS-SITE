@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { useState as state, useEffect as effect, useRef as ref } from "react";
+import { useState as state, useEffect as effect, useRef as ref, useCallback } from "react";
 import { saveMedia } from "../download";
 import {
   Check,
@@ -33,7 +33,7 @@ import {
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 import { command, watch, rankStories } from "./stream";
-const sidebarSections = ["tracks", "stories", "chat", "stats", "settings"];
+const sidebarSections = ["tracks", "stories", "chat", "users", "stats", "settings"];
 const chatStates = { all: "Все", approved: "В чате", rejected: "Удалённые", pending: "Ожидают публикации" };
 const localTime = (ts) =>
   new Date(ts).toLocaleString("ru-RU", {
@@ -165,7 +165,7 @@ function Panel() {
     tell(text);
     timer.current = setTimeout(() => tell(""), 3200);
   };
-  function leave() {
+  const leave = useCallback(() => {
     counter.current++;
     set(null);
     auth({ login: null });
@@ -173,7 +173,7 @@ function Panel() {
     expand(false);
     tell("");
     fail("");
-  }
+  }, []);
   async function refresh() {
     const n = ++counter.current;
     try {
@@ -362,6 +362,8 @@ function Panel() {
           )}
           {tab === "stats" ? (
             <Stats {...props} />
+          ) : tab === "users" ? (
+            <Users onSessionExpired={leave} />
           ) : tab === "settings" ? (
             <Settings {...props} />
           ) : (
@@ -1007,6 +1009,94 @@ function Queue(props) {
       )}
       {dialog && <ActionModal {...props} dialog={dialog} show={show} />}
     </div>
+  );
+}
+function Users({ onSessionExpired }) {
+  const [email, setEmail] = state("");
+  const [request, setRequest] = state({ page: 1, search: "" });
+  const [result, setResult] = state(null);
+  const heading = ref(null);
+  function load(page, search = request.search) {
+    setResult(null);
+    setRequest({ page, search });
+  }
+  function paginate(page) {
+    heading.current.focus();
+    window.scrollTo(0, 0);
+    load(page);
+  }
+  effect(() => {
+    let active = true;
+    const query = new URLSearchParams({ page: request.page });
+    if (request.search) query.set("q", request.search);
+    api("users?" + query).then((data) => {
+      if (active) setResult({ data });
+    }).catch((error) => {
+      if (!active) return;
+      if (error.status === 401) onSessionExpired();
+      else setResult({ failed: true });
+    });
+    return () => { active = false; };
+  }, [request, onSessionExpired]);
+  const { data, failed } = result ?? {};
+  return (
+    <section className="stack usersPanel" aria-labelledby="users-title">
+      <div className="between heading">
+        <h1 id="users-title" tabIndex={-1} ref={heading}>{sections.users}</h1>
+        <button onClick={() => load(data?.page ?? request.page)} disabled={!result}>
+          <RotateCw aria-hidden="true" /> Обновить
+        </button>
+      </div>
+      <form className="usersSearch" role="search" onSubmit={(event) => {
+        event.preventDefault();
+        load(1, email.trim());
+      }}>
+        <label>
+          Поиск по почте
+          <input type="search" value={email} onChange={(event) => setEmail(event.target.value)} maxLength={160} />
+        </label>
+        <button>Найти</button>
+        {request.search && <button type="button" onClick={() => { setEmail(""); load(1, ""); }}>Сбросить</button>}
+      </form>
+      <small role="status">
+        {data ? `${request.search ? "Найдено" : "Всего"} · ${data.total.toLocaleString("ru-RU")}` :
+          !failed && "Загружаем список…"}
+      </small>
+      {failed && (
+        <div className="paper between">
+          <p role="alert">Не удалось загрузить список пользователей</p>
+          <button onClick={() => load(request.page)}>Повторить</button>
+        </div>
+      )}
+      {data && (data.users.length ? (
+        <ul className="paper usersList" role="list" aria-label="Зарегистрированные пользователи">
+          {data.users.map(({ email, name, company, city, migrated }) => (
+            <li key={email}>
+              <div className="userIdentity">
+                <strong>{name || email}</strong>
+                {name && <span>{email}</span>}
+              </div>
+              <dl className="userFacts">
+                <div><dt>Компания</dt><dd>{company || "—"}</dd></div>
+                <div><dt>Город</dt><dd>{city || "—"}</dd></div>
+                <div><dt>Аккаунт</dt><dd>{migrated ? "Перенесён" : "Создан по ссылке"}</dd></div>
+              </dl>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="paper empty">{request.search ? "Пользователи с такой почтой не найдены" : "Пока нет зарегистрированных пользователей"}</p>)}
+      {data?.pages > 1 && (
+        <div className="pager" role="group" aria-label="Страницы списка пользователей">
+          <button disabled={data.page === 1} onClick={() => paginate(data.page - 1)}>
+            <ChevronLeft aria-hidden="true" /> Назад
+          </button>
+          <span>{data.page} из {data.pages}</span>
+          <button disabled={data.page === data.pages} onClick={() => paginate(data.page + 1)}>
+            Далее <ChevronRight aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 function Stats({ rows, data, jump }) {

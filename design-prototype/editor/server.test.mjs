@@ -66,6 +66,7 @@ test("Публичный сайт и защищенный кабинет с па
   assert.equal((await request("/local/entry", { data: {} })).status, 403);
   assert.equal((await request("/admin")).status, 200);
   assert.equal((await request("/admin/api/state")).status, 401);
+  assert.equal((await request("/admin/api/users", { cookie: guestCookie })).status, 401);
   assert.equal((await request("/admin", { host: "other.test" })).status, 403);
   assert.deepEqual(await (await request("/admin/api/session")).json(), { login: null });
   assert.equal((await request("/admin/api/setup", { data: { password: editorPassword } })).status, 404);
@@ -78,6 +79,10 @@ test("Публичный сайт и защищенный кабинет с па
   assert.equal(result.headers["cache-control"], "no-store");
   assert.equal((await request("/admin")).headers["cache-control"], "no-store");
   assert.deepEqual((await result.json()).rows, []);
+  const users = await request("/admin/api/users", { cookie: cookie.split(";")[0] });
+  assert.equal(users.status, 200);
+  assert.equal(users.headers["cache-control"], "no-store");
+  assert.deepEqual(users.json(), { users: [], total: 0, page: 1, pages: 1 });
   const rulesUrl = "/documents/rules.pdf";
   const consentUrl = "/documents/consent.pdf";
   const pdf = (version) => Buffer.from(`%PDF-1.7\n% ${version}\n%%EOF\n`);

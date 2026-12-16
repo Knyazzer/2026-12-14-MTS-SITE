@@ -1,5 +1,5 @@
 import { accountAction, accountPaths } from "./account.mjs";
-import { profileCities } from "../profile-cities.mjs";
+import { profileCities, profileCityAt } from "../profile-cities.mjs";
 import { chatBlockKey, regions, queues, keyFor, phaseAt } from "../shared.mjs";
 import { regionOf } from "../../map-geography.mjs";
 import { topics } from "../../content.js";
@@ -11,12 +11,7 @@ import { check, string, list, token, digest, unpack, mediaOf } from "./common.mj
 export async function participant(db, context) {
   const { get, all, run, insert, rate } = db;
   const { path, post, b, send, publicOrigin, accounts, cookie, setCookie, config, key } = context;
-  function cityAt(index) {
-    if (!Number.isSafeInteger(index) || index < 0) return undefined;
-    if (index < profileCities.length) return profileCities[index];
-    const foreign = config.foreignCities?.[index - profileCities.length];
-    return foreign && { name: foreign[0], region: { fullname: foreign[1] } };
-  }
+  const cityAt = (index) => profileCityAt(index, config.foreignCities);
   if (publicOrigin && (path === "/local/check-email" ||
     (path === "/local/entry" && !accounts))) {
     return send({ error: "Регистрация и приём заявок пока закрыты" }, undefined, 403);

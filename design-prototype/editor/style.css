@@ -501,6 +501,56 @@ button.aired {
 .pager button {
   background: white;
 }
+.usersSearch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.usersSearch label {
+  flex: 1 1 180px;
+  max-width: 370px;
+}
+.usersPanel button,
+.usersSearch input {
+  min-height: 44px;
+}
+.usersPanel .pager {
+  flex-wrap: wrap;
+}
+.usersList.paper {
+  list-style: none;
+  margin: 0;
+  padding-block: 0;
+}
+.usersList li {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 12px 20px;
+  padding-block: 14px;
+  overflow-wrap: anywhere;
+}
+.usersList li + li {
+  border-top: 1px solid var(--line);
+}
+.userIdentity strong {
+  display: block;
+  font-weight: 500;
+}
+.userIdentity span,
+.userFacts dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.userFacts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin: 0;
+}
+.userFacts dd {
+  margin: 2px 0 0;
+}
 .compose {
   display: grid;
   grid-template-columns: minmax(120px, 1fr) 3fr auto;
@@ -853,6 +903,12 @@ dialog .between {
     width: 100%;
     justify-content: flex-start;
   }
+  .usersList li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .usersSearch input {
+    font-size: 16px;
+  }
   .pills button {
     min-height: 37px;
   }
@@ -912,6 +968,9 @@ dialog .between {
   }
 }
 @media (max-width: 420px) {
+  .userFacts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .tools .pills button,
   .modes button {
     font-size: 12px;
