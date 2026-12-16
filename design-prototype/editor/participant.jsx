@@ -9,7 +9,7 @@ export const cardUrl = (id) => "/local/media/" + id;
 async function local(path, data, signal) {
   let r;
   try { r = await command("/local/" + path, data, signal); }
-  catch { throw Error("Нет связи с сайтом. Проверьте соединение и попробуйте ещё раз."); }
+  catch { throw Error("Нет связи с сайтом. Проверьте соединение и попробуйте ещё раз."); }
   const res = await r.json().catch(() => null);
   if (!r.ok) throw Object.assign(
     Error(res?.error || (r.status === 413 ? "Файл слишком большой" : "Сервис недоступен. Попробуйте позже.")),
@@ -148,7 +148,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
         if (disposed || warned || !first.current) return;
         warned = true;
         setMemberReady(true);
-        notify(publicPreview ? "Не удалось обновить данные. Попробуем ещё раз" : "Нет связи с кабинетом редактора");
+        notify(publicPreview ? "Не удалось обновить данные. Попробуем ещё раз" : "Нет связи с кабинетом редактора");
       });
     return () => {
       disposed = true;
@@ -169,7 +169,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember) {
     try {
       result = await local("entry", request);
     } catch (e) {
-      throw Error(e.message || "Нет связи с редакцией");
+      throw Error(e.message || "Нет связи с редакцией");
     }
     await refresh().catch(() => notify("Заявка сохранена. Ожидаем обновления списка"));
     return result;
@@ -189,8 +189,8 @@ export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
     return (
       <div className="stack">
         <h3>{air ? "Заявка передана редактору" : "Привет передан редактору"}</h3>
-        <p>Статус можно проверить в локальном кабинете.</p>
-        <Btn onClick={home}>К эфиру</Btn>
+        <p>Статус можно проверить в локальном кабинете.</p>
+        <Btn onClick={home}>К эфиру</Btn>
       </div>
     );
   async function send(e) {
@@ -205,7 +205,7 @@ export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
         const file = data.recording;
         delete data.recording;
         if (file?.size) {
-          if (file.size > 6000000) throw Error("Размер записи до 6 МБ");
+          if (file.size > 6000000) throw Error("Размер записи до 6 МБ");
           data.media = await new Promise((ok, fail) => {
             const reader = new FileReader();
             reader.onload = () => ok(reader.result.replace("audio/x-wav;", "audio/wav;"));
@@ -224,7 +224,7 @@ export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
   }
   return (
     <form className="stack" onSubmit={send} onChange={() => mark(true)} data-dirty={dirty}>
-      <small>Заявка сохранится в локальном кабинете редактора. Используй тестовые данные.</small>
+      <small>Заявка сохранится в локальном кабинете редактора. Используй тестовые данные.</small>
       <Owner />
       {air ? (
         <>
@@ -240,7 +240,7 @@ export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
           <Line title="Отдел">
             <input name="team" maxLength={120} />
           </Line>
-          <Line title="Телефон для связи">
+          <Line title="Телефон для связи">
             <input
               type="tel"
               name="phone"
@@ -256,17 +256,17 @@ export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
           <input required name="to" maxLength={140} />
         </Line>
       )}
-      <Line title={air ? "О чём хочешь рассказать?" : "Текст привета"}>
+      <Line title={air ? "О чём хочешь рассказать?" : "Текст привета"}>
         <textarea name="text" maxLength={500} required={air} />
       </Line>
       {!air && (
         <>
-          <Line title="Голосовой привет · MP3 или WAV до 6 МБ">
+          <Line title="Голосовой привет · MP3 или WAV до 6 МБ">
             <input name="recording" type="file" accept="audio/mpeg,audio/wav" />
           </Line>
           <label className="terms">
             <input type="checkbox" name="consent" />
-            Разрешаю использовать привет в эфире
+            Разрешаю использовать привет в эфире
           </label>
         </>
       )}

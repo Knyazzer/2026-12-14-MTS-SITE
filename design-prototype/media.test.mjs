@@ -5,8 +5,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { radioStream, comdi } from "./media-config.mjs";
-import { defaults } from "./editor/shared.mjs";
-import { days, forecastStations, predictions, questions, quizResults } from "./content.js";
+import { defaults, keepPrepositions } from "./editor/shared.mjs";
+import { captions, days, forecastStations, predictions, questions, quizResults } from "./content.js";
 import { cityPoint, mapRegionOf } from "./map-geography.mjs";
 
 test("Метки городов попадают в контуры восьми зон музыкальной карты", () => {
@@ -63,6 +63,12 @@ test("Тексты первого окошка сохраняют ё и нера
   }
   assert.ok(questions.flat().includes("Всё планирую заранее"));
   assert.match(quizResults[0].description, /ёлка наряжена/u);
+});
+
+test("Подписи календаря, открыток и предсказаний не разрываются после предлогов", () => {
+  const copy = [...days.slice(1).flat(), ...captions, ...predictions, ...forecastStations.map(({ name }) => name)];
+  for (const text of copy) assert.equal(keepPrepositions(text), text);
+  assert.equal(keepPrepositions("В эфире · из-за погоды"), "В\u00a0эфире · из-за\u00a0погоды");
 });
 
 test("У BRAIN пять частот и общий набор из 45 предсказаний без нумерации и точек", () => {

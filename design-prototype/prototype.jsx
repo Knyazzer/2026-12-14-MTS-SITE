@@ -64,7 +64,7 @@ import {
   usePortal, cardUrl, event as trackEvent,
 } from "./editor/participant";
 import { AccountGate, PasswordChangeForm, readAccountLink } from "./editor/account";
-import { chatModerator, documentUrl, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
+import { chatModerator, documentUrl, keepPrepositions, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
 import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./audioMap";
 import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
@@ -103,17 +103,17 @@ const doorBackColors = [
 const labels = {
   how: ["Как участвовать", "Три шага"],
   air: ["", "Хочу в\u00a0эфир!"],
-  request: ["Радио МТС", "Заявка на эфир"],
+  request: ["Радио МТС", "Заявка на эфир"],
   greetings: ["Радио МТС", "Передать привет"],
   profile: ["Участник", "Мой профиль"],
   help: ["Обратная связь", "Техническая поддержка"],
   login: [
     "Новогодний радиоэфир",
     "Вход",
-    "Войди с помощью рабочей почты, чтобы открыть новогодние окошки, слушать эфир и общаться в чате.",
+    "Войди с помощью рабочей почты, чтобы открыть новогодние окошки, слушать эфир и общаться в чате.",
   ],
   review: ["Дизайн-прототип", "Сценарии"],
-  logout: ["Мой профиль", "Выйти из аккаунта?"],
+  logout: ["Мой профиль", "Выйти из аккаунта?"],
   policy: ["Документы", "Политика конфиденциальности"],
   rules: ["Документы", siteDocuments.rules],
   consent: ["Документы", siteDocuments.consent],
@@ -162,7 +162,7 @@ function Line({ title, children }) {
 function ErrorText({ text, id }) {
   return text ? (
     <p id={id} role="alert" className="error">
-      {text}
+      {keepPrepositions(text)}
     </p>
   ) : null;
 }
@@ -346,7 +346,7 @@ function App() {
   };
   const create = async (photo, bg, tx, fail) => {
     const token = session.current;
-    patch({ job: "В очереди", jobMessage: "" });
+    patch({ job: "В очереди", jobMessage: "" });
     await sleep(1300);
     if (token !== session.current) return;
     patch({ job: "Рисуем открытку…" });
@@ -370,7 +370,7 @@ function App() {
         cardTimes: old.cards.includes(file) ? old.cardTimes : [stamp(), ...old.cardTimes],
         done: [...new Set([...old.done, 6])],
       }));
-      notify("Открытка готова и сохранена в профиле");
+      notify("Открытка готова и сохранена в профиле");
     } catch (error) {
       if (token !== session.current) return;
       const message = error.message || "Не удалось создать открытку. Попробуй ещё раз.";
@@ -523,7 +523,7 @@ function App() {
       {modal && <Modal key={scene + "-" + modal} id={modal} />}
       {!modal && notice && (
         <div className="toast" role="status">
-          {notice}
+          {keepPrepositions(notice)}
         </div>
       )}
       {intro && <Intro exit={() => start(false)} />}
@@ -571,7 +571,7 @@ function HomePage() {
         </Btn>
         <span className="date">
           <i />
-          {live ? "В эфире" : after ? "Эфир завершён" : config.header}
+          {keepPrepositions(live ? "В эфире" : after ? "Эфир завершён" : config.header)}
         </span>
         {(!publicPreview || s.user.verified) && <div className="account">
           <button onClick={() => go("profile")} aria-label="Мой профиль">
@@ -600,14 +600,14 @@ function HomePage() {
                 </strong>
                 <Btn onClick={() => go("air")}>
                   <Mic />
-                  Хочу в эфир
+                  Хочу в эфир
                 </Btn>
               </div>
             </div>
             <RadioBar />
             {live && (
               <Btn onClick={() => visitLive(phase)}>
-                {phase === 12 ? "Открыть финал" : "Ответить в окошке №" + phase}
+                {phase === 12 ? "Открыть финал" : "Ответить в окошке №" + phase}
                 <ChevronRight />
               </Btn>
             )}
@@ -654,8 +654,8 @@ function Calendar() {
           (n < 8
             ? n + 15 + " декабря"
             : n === 12
-              ? "в финале эфира"
-              : "23 декабря в " + (n < 10 ? "0" : "") + n + ":00 МСК"),
+              ? "в финале эфира"
+              : "23 декабря в\u00a0" + (n < 10 ? "0" : "") + n + ":00 МСК"),
       );
       return;
     }
@@ -709,7 +709,7 @@ function Calendar() {
             <LockKeyhole />
             {n <= 7
               ? "Откроется " + (n + 15) + " декабря"
-              : "Откроется в эфире"}
+              : "Откроется в эфире"}
           </span>
         )}
       </button>
@@ -812,7 +812,7 @@ function Broadcast() {
             radio.active && (
               <button className="reconnect" onClick={radio.stop}>
                 <Tv />
-                Вернуться к видео
+                Вернуться к видео
               </button>
             )
           )}
@@ -861,7 +861,7 @@ function FinalGreeting() {
       {on && (
         <>
           <Wave />
-          <div className="finalWords">С Новым 2027 годом!</div>
+          <div className="finalWords">С Новым 2027 годом!</div>
         </>
       )}
       {offline && (
@@ -901,7 +901,7 @@ function RadioBar() {
             : active
               ? "Пауза"
               : error || offline
-                ? "Повторить подключение к радио"
+                ? "Повторить подключение к радио"
                 : "Слушать эфир"
         }
         onClick={toggle}
@@ -919,7 +919,7 @@ function RadioBar() {
       </button>
       <div className="grow">
         <small>Радио</small>
-        <strong>{config.title}</strong>
+        <strong>{keepPrepositions(config.title)}</strong>
         <span role="status">
           {offline
             ? "Нет соединения"
@@ -929,9 +929,9 @@ function RadioBar() {
                 ? "Подключаем радио…"
                 : active
                   ? level
-                    ? "Радио в эфире"
+                    ? "Радио в эфире"
                     : "Звук выключен"
-                  : config.subtitle}
+                  : keepPrepositions(config.subtitle)}
         </span>
       </div>
       <div className="volume">
@@ -1009,7 +1009,7 @@ function Chat({ large = false }) {
                       {
                         host: true,
                         id: key + 0.5,
-                        text: "Спасибо за приветы! Следующий вопрос уже в эфире.",
+                        text: "Спасибо за приветы! Следующий вопрос уже в эфире.",
                         time: stamp(),
                       },
                     ],
@@ -1032,7 +1032,7 @@ function Chat({ large = false }) {
         {text}
         {status && (
           <small>
-            {status}
+            {keepPrepositions(status)}
             {status === "Ошибка сети" && (
               <button disabled={paused || offline || after} onClick={() => post(id)}>
                 Повторить
@@ -1086,7 +1086,7 @@ function Chat({ large = false }) {
         )}
       </div>
       {up && (
-        <button className="latest" aria-label="К последним сообщениям" onClick={bottom}>
+        <button className="latest" aria-label="К последним сообщениям" onClick={bottom}>
           {unread > 0 && <b>Новых сообщений · {unread}</b>}
           <ArrowDown />
         </button>
@@ -1101,7 +1101,7 @@ function Chat({ large = false }) {
         (paused ? (
           <p className="pauseNote">
             {s.chatMode === "pause"
-              ? "В чате пауза. Сообщения можно читать."
+              ? "В чате пауза. Сообщения можно читать."
               : "Отправка временно ограничена модератором."}
           </p>
         ) : (
@@ -1113,9 +1113,9 @@ function Chat({ large = false }) {
             }}
           >
             <input
-              aria-label="Сообщение в чат"
+              aria-label="Сообщение в чат"
               maxLength={300}
-              placeholder="Написать в чат..."
+              placeholder="Написать в чат..."
               value={input}
               onChange={(e) => type(e.target.value)}
             />
@@ -1240,17 +1240,17 @@ function Modal({ id }) {
                 {id <= 7
                   ? id + 15 + " декабря"
                   : id === 12
-                    ? "в финале эфира"
-                    : "23 декабря в " + id + ":00 МСК"}
+                    ? "в финале эфира"
+                    : "23 декабря в\u00a0" + id + ":00 МСК"}
                 .
               </p>
-              <Btn onClick={home}>К календарю</Btn>
+              <Btn onClick={home}>К календарю</Btn>
             </div>
           ) : after && [1, 3, 5, 6].includes(id) && !s.done.includes(id) ? (
             <div className="stack">
               <h3>Приём завершён</h3>
-              <p>Эфир закончился. Сохранённые результаты доступны в профиле.</p>
-              <Btn onClick={home}>К календарю</Btn>
+              <p>Эфир закончился. Сохранённые результаты доступны в профиле.</p>
+              <Btn onClick={home}>К календарю</Btn>
             </div>
           ) : (
             <Body id={id} />
@@ -1259,13 +1259,13 @@ function Modal({ id }) {
       </div>
       {notice && (
         <div role="status" className="toast">
-          {notice}
+          {keepPrepositions(notice)}
         </div>
       )}
       {confirm && (
         <div className="confirm" role="alertdialog" aria-label="Несохранённые изменения">
           <div className="stack">
-            <h3>Закрыть без сохранения?</h3>
+            <h3>Закрыть без сохранения?</h3>
             <p>Введённый текст потеряется.</p>
             <Btn autoFocus onClick={() => ask(false)}>
               Продолжить
@@ -1286,8 +1286,8 @@ function Review() {
     <div className="stack review">
       <p>
         {linked
-          ? "Заявки и готовые открытки сохраняются в локальной базе. Используй тестовые данные. Письма не отправляются."
-          : "Для радио и видео нужен интернет. Письма, сообщения и снимки никуда не отправляются. Данные живут до обновления страницы."}
+          ? "Заявки и готовые открытки сохраняются в локальной базе. Используй тестовые данные. Письма не отправляются."
+          : "Для радио и видео нужен интернет. Письма, сообщения и снимки никуда не отправляются. Данные живут до обновления страницы."}
       </p>
       <div className="row">
         <Btn
@@ -1314,7 +1314,7 @@ function Review() {
                   ? "23 декабря · " + i + ":00 · окошко №" + i
                   : i === 12
                     ? "23 декабря · открытие финала"
-                    : "После эфира"}
+                    : "После эфира"}
             </option>
           ))}
         </select>
@@ -1408,11 +1408,11 @@ function Info({ id }) {
     return (
       <div className="stack">
         {[
-          ["Войди по рабочей почте", "Код придёт на почту, пароль не нужен"],
-          ["Открывай окошко каждый день", "7 дней до эфира, в каждом новое задание на пару минут"],
+          ["Войди по рабочей почте", "Код придёт на почту, пароль не нужен"],
+          ["Открывай окошко каждый день", "7 дней до эфира, в каждом новое задание на пару минут"],
           [
-            "Слушай эфир и пиши в чат",
-            "Ведущие читают чат и передают приветы. Чтобы позвонить в радиостудию, нажми «Хочу в эфир»",
+            "Слушай эфир и пиши в чат",
+            "Ведущие читают чат и передают приветы. Чтобы позвонить в радиостудию, нажми «Хочу в эфир»",
           ],
         ].map(([t, p], i) => (
           <div className="box" key={t}>
@@ -1479,9 +1479,9 @@ function Info({ id }) {
         <p>
           {id === "reset"
             ? linked
-              ? "Страница перезагрузится. Заявки в кабинете редактора останутся."
+              ? "Страница перезагрузится. Заявки в кабинете редактора останутся."
               : "Все тестовые результаты и открытки исчезнут."
-            : "После выхода можно войти снова по коду из письма."}
+            : "После выхода можно войти снова по коду из письма."}
         </p>
           <Btn
             onClick={async () => {
@@ -1515,14 +1515,14 @@ function Info({ id }) {
     );
   return (
     <div className="stack">
-      <p>В демонстрации используется вымышленный профиль. Не вводи настоящие контактные данные.</p>
+      <p>В демонстрации используется вымышленный профиль. Не вводи настоящие контактные данные.</p>
       <p>
         {linked
-          ? "Заявки, сообщения и готовые открытки сохраняются в локальной базе кабинета."
-          : "Поля форм и фотографии обрабатываются в памяти этой страницы и очищаются при перезагрузке."}
+          ? "Заявки, сообщения и готовые открытки сохраняются в локальной базе кабинета."
+          : "Поля форм и фотографии обрабатываются в памяти этой страницы и очищаются при перезагрузке."}
       </p>
       <div className="box">
-        Здесь откроется утверждённый документ МТС. В макете юридическое согласие не оформляется.
+        Здесь откроется утверждённый документ МТС. В макете юридическое согласие не оформляется.
       </div>
       <Btn onClick={leave}>Вернуться</Btn>
     </div>
@@ -1556,7 +1556,7 @@ function Success({ title, text, back, icon, children }) {
       <h3>{title}</h3>
       <p>{text}</p>
       {children}
-      <Btn onClick={back || home}>{back ? "Вернуться" : "К календарю"}</Btn>
+      <Btn onClick={back || home}>{back ? "Вернуться" : "К календарю"}</Btn>
     </div>
   );
 }
@@ -1667,7 +1667,7 @@ let draft = { ...sample }, loginStep = null, loginRound = null;
 function RegistrationTerms({ checked, change }) {
   return (
     <div className="terms">
-      <input type="checkbox" aria-label="Согласен с условиями" checked={!!checked}
+      <input type="checkbox" aria-label="Согласен с условиями" checked={!!checked}
         onChange={(e) => change(e.target.checked)} />
       <span>
         Даю{" "}
@@ -1698,8 +1698,8 @@ function RegistrationFields({ data, update, demo = false }) {
       <Line title="Рабочая почта">
         <input type="email" maxLength={160} value={data.email} placeholder={demo ? undefined : "name@mts.ru"}
           autoComplete="email" onChange={(e) => update({ email: e.target.value })} />
-        <small>{demo ? "В макете письмо не отправляется. Используй тестовый профиль."
-          : "На этот адрес придёт письмо со ссылкой для подтверждения."}</small>
+        <small>{demo ? "В макете письмо не отправляется. Используй тестовый профиль."
+          : "На этот адрес придёт письмо со ссылкой для подтверждения."}</small>
       </Line>
       <Suggest label="Компания" placeholder="Начни вводить или выбери" initial={data.company}
         items={companies.map((x) => [x])} optionLimit={demo ? undefined : companies.length}
@@ -1754,7 +1754,7 @@ function DemoLogin() {
     if (code === null) {
       if (!data.first.trim() || !data.last.trim() || !data.email.trim()) return error("Заполни имя, фамилию и почту");
       if (!company?.trim()) return error("Укажи компанию");
-      if (!cities[data.city]) return error("Выбери город из списка");
+      if (!cities[data.city]) return error("Выбери город из списка");
       if (!data.terms) return error("Подтверди согласие");
       lock(true);
       try {
@@ -1773,7 +1773,7 @@ function DemoLogin() {
     else home();
     loginRound = null;
     toTop();
-    setTimeout(() => notify("Готово, ты вошёл в демоверсию"), 140);
+    setTimeout(() => notify("Готово, ты вошёл в демоверсию"), 140);
   }
   return (
     <form className="stack loginForm" onSubmit={submit} autoComplete="off">
@@ -1803,7 +1803,7 @@ function DemoLogin() {
         <button type="button" className="link" onClick={() => go("help")}>Техническая поддержка</button>
       </small>
       <Btn soft onClick={() => { loginStep = null; if (!s.user) identify(sample); home(); toTop(); }}>
-        Вернуться к демонстрации
+        Вернуться к демонстрации
       </Btn>
     </form>
   );
@@ -2027,7 +2027,7 @@ function Songs() {
   const canSuggest = s.songs.length < maxTracks;
   const counter = (
     <div className="box songCounter" role="status">
-      Предложено <strong>{s.songs.length} из {maxTracks}</strong> треков
+      Предложено <strong>{s.songs.length} из&nbsp;{maxTracks}</strong> треков
     </div>
   );
   async function submit(e) {
@@ -2052,7 +2052,7 @@ function Songs() {
   if (ok)
     return (
       <Success
-        title="Твой трек в игре!"
+        title="Твой трек в игре!"
         text="Спасибо, что создаёшь музыкальное настроение праздника. Подключайся 23 декабря — возможно, прозвучит именно твоя песня."
       >
         {counter}
@@ -2187,19 +2187,19 @@ function Forecast() {
             </button>
           ))}
         </div>
-        <b>На частоте BRAIN</b>
+        <b>На частоте BRAIN</b>
       </div>
       {busy ? (
         <Loader text="Ловим волну…" />
       ) : station && prediction ? (
         <>
           <div className="reading">
-            <small>На частоте BRAIN · {station.letter} · {station.frequency} FM</small>
+            <small>На частоте BRAIN · {station.letter} · {station.frequency} FM</small>
             <h3 ref={viewFocus} tabIndex={-1}>{station.name}</h3>
             <p>{prediction}</p>
           </div>
           <Btn onClick={saveForecast}>Сохранить предсказание</Btn>
-          <Btn soft onClick={() => pick(-1)}>Настроиться на другую частоту</Btn>
+          <Btn soft onClick={() => pick(-1)}>Настроиться на другую частоту</Btn>
         </>
       ) : (
         <Btn ref={viewFocus} disabled={after && !s.forecasts[needle]} onClick={catchForecast}>
@@ -2212,14 +2212,14 @@ function Forecast() {
 const stories = [
   [
     "Олег · Казань",
-    "В ноябре мы собрали первую команду для городского забега. В следующем году бежим вдвое большим составом!",
+    "В ноябре мы собрали первую команду для городского забега. В следующем году бежим вдвое большим составом!",
     12,
     1,
     topics[1],
   ],
   [
     "Полина · Пермь",
-    "Запомнилась командировка на Дальний Восток. Впервые встретились всей командой после двух лет видеозвонков.",
+    "Запомнилась командировка на Дальний Восток. Впервые встретились всей командой после двух лет видеозвонков.",
     8,
     2,
     topics[3],
@@ -2296,7 +2296,7 @@ function Stories() {
     return (
       <Success
         title="Твой момент стал частью нашего года!"
-        text="Редактор проверит историю перед публикацией."
+        text="Редактор проверит историю перед публикацией."
       >
         <Btn soft onClick={() => sent(false)}>
           Твои истории
@@ -2319,21 +2319,21 @@ function Stories() {
               ))}
             </select>
           </Line>
-          <Line title="Какой момент 2026 года в МТС запомнился тебе больше всего?">
+          <Line title="Какой момент 2026 года в МТС запомнился тебе больше всего?">
             <textarea
               data-dirty={!!text && text !== s.stories[editing]?.text}
               maxLength={storyMaxLength}
-              placeholder={`От ${storyMinLength} до ${storyMaxLength} знаков`}
+              placeholder={`От\u00a0${storyMinLength} до\u00a0${storyMaxLength} знаков`}
               value={text}
               onChange={(e) => {
                 type(e.target.value);
                 error("");
               }}
             />
-            <small>{text.length} из {storyMaxLength}</small>
+            <small>{text.length} из&nbsp;{storyMaxLength}</small>
           </Line>
           <div className="storyOwner">
-            <p className="muted">Данные из профиля</p>
+            <p className="muted">Данные из профиля</p>
             <dl>
               <div className="box">
                 <dt>Имя</dt>
@@ -2361,7 +2361,7 @@ function Stories() {
               <Check aria-hidden="true" />
             </span>
             <span>
-              <b id="story-air-label">Поделиться в эфире</b>
+              <b id="story-air-label">Поделиться в эфире</b>
               <small id="story-air-consent">Разрешаю озвучить мою историю в&nbsp;эфире</small>
             </span>
           </label>
@@ -2393,7 +2393,7 @@ function Stories() {
             <div className="box" key={i}>
               <p>{item.text}</p>
               <div className="spread">
-                <span className="status">{item.status || "На проверке"}</span>
+                <span className="status">{keepPrepositions(item.status || "На проверке")}</span>
                 {canSubmit && (!linked || item.status === "На проверке") && (
                   <button
                     className="link"
@@ -2424,7 +2424,7 @@ function Stories() {
       </div>
       <ErrorText text={likeError} />
       {visibleStories.length === 0 && (
-        <p className="muted">{filter ? "В этой категории пока нет историй." : "Пока нет опубликованных историй."}</p>
+        <p className="muted">{filter ? "В этой категории пока нет историй." : "Пока нет опубликованных историй."}</p>
       )}
       {visibleStories.map(({ id, author, story, category, likes, liked }) => (
         <div className="box storyCard" key={id}>
@@ -2605,7 +2605,7 @@ function Gallery({ embedded = false }) {
           Сохранить
         </Btn>
         <Btn soft onClick={() => select(null)}>
-          К открыткам
+          К открыткам
         </Btn>
       </div>
     );
@@ -2613,7 +2613,7 @@ function Gallery({ embedded = false }) {
     <div className="stack">
       {!!s.cards.length && (
         <>
-          <h4>Мои открытки · {s.cards.length} из 5</h4>
+          <h4>Мои открытки · {s.cards.length} из 5</h4>
           <div className="thumbs">
             {s.cards.map((file, i) => (
               <div key={file}>
@@ -2666,7 +2666,7 @@ function Cards() {
     if (!f) return;
     const version = ++loadVersion.current;
     if (f.size > 10485760 || !["image/jpeg", "image/png"].includes(f.type))
-      return error("Выбери фото JPEG или PNG до 10 МБ");
+      return error("Выбери фото JPEG или PNG до 10 МБ");
     const url = URL.createObjectURL(f);
     try {
       const im = new Image();
@@ -2689,7 +2689,7 @@ function Cards() {
   }
   function make(backup = false) {
     if (!photo) return error("Добавь фотографию");
-    if (!yes) return error("Подтверди использование фото в макете");
+    if (!yes) return error("Подтверди использование фото в макете");
     create(selectedFile.current || photo, bg, tx, !backup && jobError);
     document.querySelector("dialog").scrollTop = 0;
   }
@@ -2697,8 +2697,8 @@ function Cards() {
     return (
       <div className="stack center">
         <Loader text={s.job} />
-        <p>Можешь закрыть окошко, открытка появится в профиле. Оставь вкладку открытой.</p>
-        <Btn onClick={home}>К календарю</Btn>
+        <p>Можешь закрыть окошко, открытка появится в профиле. Оставь вкладку открытой.</p>
+        <Btn onClick={home}>К календарю</Btn>
       </div>
     );
   if (s.cards.length > count)
@@ -2736,14 +2736,14 @@ function Cards() {
       ) : (
         <div className="spread">
           <h4>Мои открытки</h4>
-          <small>Осталось 5 из 5</small>
+          <small>Осталось 5 из 5</small>
         </div>
       )}
       {s.cards.length >= 5 || after ? (
         <p>
           {after
             ? "Создание открыток завершено."
-            : "Все 5 открыток готовы. Нажми на любую, чтобы сохранить."}
+            : "Все 5 открыток готовы. Нажми на любую, чтобы сохранить."}
         </p>
       ) : (
         <>
@@ -2754,7 +2754,7 @@ function Cards() {
                 <div className="row">
                   <Btn onClick={() => make()}>Повторить</Btn>
                   <Btn soft onClick={() => make(true)}>
-                    Без ИИ
+                    Без ИИ
                   </Btn>
                 </div>
               ) : (
@@ -2784,7 +2784,7 @@ function Cards() {
             {photo ? <img src={photo} alt="Превью" /> : <Camera />}
             <div>
               <b>{photo ? "Заменить фото" : "Загрузить фото"}</b>
-              <p>Один человек или компания до 7 человек. JPEG или PNG до 10 МБ</p>
+              <p>Один человек или компания до 7 человек. JPEG или PNG до 10 МБ</p>
             </div>
           </button>
           <button
@@ -2803,7 +2803,7 @@ function Cards() {
             {backgrounds.map((b, i) => (
               <button key={i} aria-pressed={bg === i} onClick={() => background(i)}>
                 <img src={ART["img/p13/" + b + ".webp"]} alt="" />
-                {["Новогодняя частота", "Зимний лес", "Салют над городом"][i]}
+                {["Новогодняя частота", "Зимний лес", "Салют над городом"][i]}
               </button>
             ))}
           </div>
@@ -2820,18 +2820,18 @@ function Cards() {
               <input type="checkbox" checked={yes} onChange={(e) => agree(e.target.checked)} />
               <Check aria-hidden="true" />
             </span>
-            Разрешаю использовать фото для открытки
+            Разрешаю использовать фото для открытки
           </label>
           <small>
             {linked
-              ? "Демо без ИИ. Готовая открытка сохранится в локальном кабинете. Используй демофото."
-              : "Демо без ИИ. Снимок остаётся на устройстве до перезагрузки."}
+              ? "Демо без ИИ. Готовая открытка сохранится в локальном кабинете. Используй демофото."
+              : "Демо без ИИ. Снимок остаётся на устройстве до перезагрузки."}
           </small>
           <ErrorText text={err} />
           <Btn disabled={!photo || !yes} onClick={() => make()}>
             Сделать открытку
           </Btn>
-          <small>Осталось {5 - s.cards.length} из 5</small>
+          <small>Осталось {5 - s.cards.length} из 5</small>
         </>
       )}
     </div>
@@ -2853,7 +2853,7 @@ function Round({ id }) {
     all = s.guesses[id] || [];
   async function answer(e) {
     e.preventDefault();
-    if (offline) return error("Нет связи. Ответ не принят. Текст сохранён в форме.");
+    if (offline) return error("Нет связи. Ответ не принят. Текст сохранён в форме.");
     if (!word.trim()) return error("Напиши ответ");
     if (all.some((w) => norm(w.text) === norm(word))) return error("Такой ответ уже принят");
     if (linked) {

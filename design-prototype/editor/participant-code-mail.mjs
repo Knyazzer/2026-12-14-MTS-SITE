@@ -10,12 +10,12 @@ export const participantMailFonts = {
   [compact]: "../assets/fonts/MTSCompact-Regular.woff2",
 };
 const copy = {
-  register: ["Подтверди почту для Радио МТС",
-    "Открой ссылку, чтобы подтвердить рабочую почту и задать пароль для входа в Радио МТС."],
-  recovery: ["Восстановление доступа к Радио МТС",
-    "Войди по одноразовой ссылке и сохрани текущий пароль или задай новый пароль."],
+  register: ["Подтверди почту для Радио МТС",
+    "Открой ссылку, чтобы подтвердить рабочую почту и задать пароль для входа в Радио МТС."],
+  recovery: ["Восстановление доступа к Радио МТС",
+    "Войди по одноразовой ссылке и сохрани текущий пароль или задай новый пароль."],
   changed: ["Пароль Радио МТС изменён",
-    "Пароль для Радио МТС изменён. В следующий раз войди с новым паролем."],
+    "Пароль для Радио МТС изменён. В следующий раз войди с новым паролем."],
 };
 const expiry = new Intl.DateTimeFormat("ru-RU", {
   dateStyle: "long", timeStyle: "short", timeZone: "Europe/Moscow",
@@ -30,7 +30,7 @@ export function participantMail(message, origin) {
       !(url.protocol === "http:" && url.hostname === "127.0.0.1")))
     throw new TypeError("Некорректный адрес ссылки");
   const actions = template === "register" ? [["Подтвердить почту", token, expires]]
-    : template === "recovery" ? [["Войти без пароля", quickToken, quickExpires], ["Сменить пароль", token, expires]] : [];
+    : template === "recovery" ? [["Войти без пароля", quickToken, quickExpires], ["Сменить пароль", token, expires]] : [];
   const links = actions.map(([label, secret, until]) => {
     if (typeof secret !== "string" || !accountTokenPattern.test(secret) || !Number.isSafeInteger(until))
       throw new TypeError("Некорректная ссылка");
@@ -38,7 +38,7 @@ export function participantMail(message, origin) {
   });
   const [subject, description] = copy[template];
   const notice = template === "changed"
-    ? "Если это сделал кто-то другой, восстанови доступ через сайт и обратись в техническую поддержку."
+    ? "Если это сделал кто-то другой, восстанови доступ через сайт и обратись в техническую поддержку."
     : "Если запрос не твой, просто проигнорируй это письмо.";
   const cid = `participant-mail-${randomUUID()}@radio-mts`;
   const fontOrigin = url.protocol === "https:" ? escape(origin) : "";
@@ -49,7 +49,7 @@ export function participantMail(message, origin) {
   return {
     subject,
     text: ["Новогодняя распаковка", description,
-      ...links.map(({ label, href, until }) => `${label}: ${href}\nСсылка действует до ${until}.`), notice].join("\n\n"),
+      ...links.map(({ label, href, until }) => `${label}: ${href}\nСсылка действует до\u00a0${until}.`), notice].join("\n\n"),
     html: `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${subject}</title>${fonts}</head>
@@ -69,7 +69,7 @@ ${links.map(({ label, href, until }) => `
 <tr><td align="center" bgcolor="#e30613" style="border-radius:16px;mso-padding-alt:14px 24px;">
 <a href="${escape(href)}" style="display:inline-block;padding:14px 24px;color:#fff;font-weight:700;font-size:16px;line-height:22px;text-decoration:none;">${label}</a>
 </td></tr></table>
-<p style="margin:8px 0 16px;color:#53566a;font-size:14px;line-height:20px;">Ссылка действует до ${until}.</p>
+<p style="margin:8px 0 16px;color:#53566a;font-size:14px;line-height:20px;">Ссылка действует до\u00a0${until}.</p>
 `).join("")}
 <p style="margin:14px 0 0;color:#53566a;font-size:14px;line-height:20px;">${notice}</p>
 </td></tr></table>
