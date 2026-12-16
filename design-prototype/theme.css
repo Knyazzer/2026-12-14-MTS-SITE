@@ -23,6 +23,16 @@
   src: url(asset:fonts/MTSText-Medium.woff2);
   font-weight: 500 900;
 }
+@font-face {
+  font-family: "MTS Compact";
+  src: url(asset:fonts/MTSCompact-Regular.woff2);
+  font-weight: 400;
+}
+@font-face {
+  font-family: "MTS Compact";
+  src: url(asset:fonts/MTSCompact-Medium.woff2);
+  font-weight: 500;
+}
 :root {
   --ink: #1d2023;
   --mut: #5d5f86;
@@ -1415,9 +1425,6 @@ dialog::-webkit-scrollbar {
   margin: 4px 0 0;
   font-weight: 500;
 }
-.profileCityAction {
-  margin-top: 12px;
-}
 .songCounter {
   background: var(--soft);
   color: var(--ink);
@@ -1636,19 +1643,18 @@ dialog::-webkit-scrollbar {
 .participant-gate .choices button:is(:hover, [aria-selected="true"]) {
   background: #f2f3f7;
 }
-.participant-gate .terms {
-  align-items: flex-start;
+.loginForm .terms {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 10px;
   min-height: auto;
 }
-.participant-gate .terms input {
-  flex: 0 0 20px;
+.loginForm .terms input {
   width: 20px;
   height: 20px;
-  margin: 0 2px;
+  margin: 0;
   accent-color: var(--red);
-}
-.participant-gate .terms .link {
-  display: inline;
 }
 .participant-gate .loginForm > .button {
   min-height: 53px;
@@ -2334,17 +2340,14 @@ dialog .toast {
 }
 @media (max-width: 760px) {
   .layout header {
-    position: absolute;
-    top: 15px;
-    right: 16px;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 9px;
-    padding: 0;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px 0 0;
   }
   .logo {
-    width: 48px;
+    width: 40px;
     margin: 0;
+    flex-shrink: 0;
   }
   .layout header .date,
   .layout header .guide,
@@ -2354,16 +2357,24 @@ dialog .toast {
     display: none;
   }
   .account {
+    align-items: center;
     gap: 4px;
     padding: 2px;
+  }
+  .account button:first-child {
+    width: 44px;
+    justify-content: center;
+  }
+  .account button:first-child,
+  .account button:last-child {
+    min-height: 44px;
   }
   .account button:first-child svg {
     width: 27px;
     height: 27px;
   }
   .account button:last-child {
-    min-height: 34px;
-    padding: 6px 9px;
+    padding: 6px 12px;
   }
   .backdrop:before {
     border-width: 26px;
@@ -2372,8 +2383,7 @@ dialog .toast {
     gap: 0;
   }
   .advent h1 {
-    font-size: clamp(21px, 7vw, 32px);
-    max-width: calc(100vw - 100px);
+    font-size: clamp(20px, 6.6vw, 32px);
     width: auto;
   }
   .layout main {
@@ -2422,23 +2432,11 @@ dialog .toast {
     gap: 8px;
     grid-template-areas: "n1 n2 n3" "n4 n5 n6" "n7 n7 n6" "n8 n9 n12" "n10 n11 n12";
   }
-  .live header,
-  .expanded header {
-    position: static;
-    flex-direction: row;
-    justify-content: space-between;
-    align-items: center;
-    padding-top: 12px;
-  }
   .live header .date,
   .expanded header .date {
     display: flex;
     font-size: 12px;
     padding: 8px 12px;
-  }
-  .live .advent h1,
-  .expanded .advent h1 {
-    max-width: 100vw;
   }
   .videoBox {
     flex-direction: column;
@@ -2556,10 +2554,6 @@ dialog .toast {
   }
   .chat.large {
     height: 65dvh;
-  }
-  .account button:first-child {
-    min-width: 28px;
-    justify-content: center;
   }
   dialog .toast {
     font-size: 14px;
@@ -2688,9 +2682,6 @@ dialog .toast {
   }
 }
 @media (max-width: 360px) {
-  .account button:last-child {
-    display: none;
-  }
   .feature {
     height: 218px;
   }
@@ -2816,21 +2807,10 @@ dialog {
   .modal-chat .content {
     padding: 10px 10px max(10px, env(safe-area-inset-bottom));
   }
-  .advent h1 {
-    max-width: calc(100vw - 120px);
-    font-size: clamp(20px, 6.6vw, 32px);
-  }
-  .logo {
-    width: 39px;
-  }
-  .account {
-    gap: 4px;
-  }
 }
 @media (max-width: 360px) {
   .advent h1 {
     font-size: 6.25vw;
-    max-width: calc(100vw - 74px);
   }
   .layout header {
     gap: 6px;

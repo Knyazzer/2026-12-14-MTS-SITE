@@ -132,7 +132,7 @@ for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 
     for (const visit of ["cold", "warm"]) {
       transfers.length = 0;
       await page.goto(origin + "/?" + visit);
-      await page.locator(login ? '.loginForm input[type="email"]' : "button.vplay").waitFor();
+      await page.locator(login ? '.loginForm input[type="email"]' : ".cinema iframe.comdiPlayer").waitFor();
       await page.locator(".intro").waitFor({ state: "detached" });
       const ready = await page.evaluate(() => performance.now());
       await page.evaluate(async () => {
@@ -140,10 +140,14 @@ for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 
         await Promise.all([...document.images].map((image) => image.decode()));
       });
       // The email fixture deliberately leaves the session request open.
-      if (!login) await page.waitForLoadState("networkidle");
+      if (!login) {
+        await page.waitForFunction(() => window.blocked.includes("frame-src"));
+        await page.waitForLoadState("networkidle");
+      }
       assert.deepEqual(errors, []);
-      assert.deepEqual(await page.evaluate(() => window.blocked), []);
-      assert.equal(await page.locator("iframe, video, audio").count(), 0);
+      assert.deepEqual(await page.evaluate(() => [...new Set(window.blocked)]), login ? [] : ["frame-src"]);
+      assert.equal(await page.locator("iframe, video, audio").count(), login ? 0 : 1);
+      assert.equal(await page.getByRole("button", { name: "Подключить видеоэфир" }).count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       for (const { path } of transfers) assert.ok(allowed.has(path), path);
       const bytes = transfers.reduce((sum, item) => sum + item.bytes, 0);
@@ -163,12 +167,26 @@ for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 
       await page.getByRole("option", { name: /^Казань/ }).click();
       assert.equal(await city.inputValue(), "Казань");
       const terms = page.locator(".loginForm .terms");
-      assert.deepEqual(await terms.getByRole("button").allTextContents(), [
+      assert.deepEqual(await terms.getByRole("link").allTextContents(), [
         "согласие на\u00a0обработку персональных данных", "правила акции",
       ]);
+      const alignment = await terms.evaluate((element) => {
+        const label = element.querySelector("span");
+        const text = label.getBoundingClientRect();
+        const firstLinkLine = label.querySelector("a").getClientRects()[0];
+        const checkbox = element.querySelector("input").getBoundingClientRect();
+        return { checkboxTop: checkbox.top, textTop: text.top, textLeft: text.left, linkLeft: firstLinkLine.left };
+      });
+      assert.equal(alignment.checkboxTop, alignment.textTop);
+      assert.ok(alignment.linkLeft > alignment.textLeft);
+      const consent = terms.getByRole("checkbox");
+      const requestCode = page.getByRole("button", { name: "Получить код", exact: true });
+      assert.equal(await requestCode.isEnabled(), false);
+      await consent.check();
+      assert.equal(await requestCode.isEnabled(), true);
+      await consent.uncheck();
+      assert.equal(await requestCode.isEnabled(), false);
     } else {
-      await page.getByRole("button", { name: "Подключить видеоэфир" }).click();
-      await page.waitForFunction(() => window.blocked.includes("frame-src"));
       await page.getByRole("button", { name: "Слушать эфир" }).click();
       await page.waitForFunction(() => window.blocked.includes("media-src"));
       if (width > 800) {

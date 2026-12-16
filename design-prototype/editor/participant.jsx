@@ -27,9 +27,6 @@ export async function verifyAccountCode(code) {
 export function logoutAccount() {
   return local("account-logout", {});
 }
-export async function saveAccountCity(city) {
-  return (await local("profile-city", { city })).member;
-}
 export function event(name, value = "") {
   if (linked) local("event", { name, value: String(value), email: currentProfile }).catch(() => {});
 }

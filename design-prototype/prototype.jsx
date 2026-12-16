@@ -59,7 +59,7 @@ import {
 import { sound, stopSound, save, share, picture } from "./media";
 import { mix, source } from "./jingle";
 import {
-  accountLogin, allowedEmail, linked, logoutAccount, mailStatus, publicPreview, RequestForm, saveAccountCity, sendAccountCode,
+  accountLogin, allowedEmail, linked, logoutAccount, mailStatus, publicPreview, RequestForm, sendAccountCode,
   usePortal, verifyAccountCode, event as trackEvent,
 } from "./editor/participant";
 import { chatModerator, documentUrl, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
@@ -503,11 +503,23 @@ function App() {
     </Ctx.Provider>
   );
 }
-function DocumentLink({ kind, children, className }) {
+function DocumentLink({ kind, children, className, inline = false }) {
   const { portal, go } = useDemo();
   const text = children || siteDocuments[kind];
-  return portal.documents.includes(kind) ? (
-    <a className={className} href={documentUrl(kind)} target="_blank" rel="noopener">{text}</a>
+  const published = portal.documents.includes(kind);
+  return published || inline ? (
+    <a
+      className={className}
+      href={documentUrl(kind)}
+      target={published ? "_blank" : undefined}
+      rel={published ? "noopener" : undefined}
+      onClick={published ? undefined : (event) => {
+        event.preventDefault();
+        go(kind);
+      }}
+    >
+      {text}
+    </a>
   ) : (
     <button type="button" className={className} onClick={() => go(kind)}>{text}</button>
   );
@@ -718,7 +730,6 @@ function Calendar() {
   );
 }
 function Broadcast() {
-  const [activated, activate] = state(!publicPreview);
   const {
     radio,
     offline,
@@ -738,8 +749,8 @@ function Broadcast() {
     offline ||
     [5, 7, 12, "mapEditor"].includes(modal);
   return (
-    <div className={"cinema " + (interrupted || !activated ? "pre" : "")}>
-      {!interrupted && activated ? (
+    <div className={"cinema " + (interrupted ? "pre" : "")}>
+      {!interrupted ? (
         config.video ? (
           <iframe
             className="comdiPlayer"
@@ -762,11 +773,6 @@ function Broadcast() {
             распаковка
           </b>
           <img className="pLogo" src={kv("mts-logo")} alt="" />
-          {!interrupted && (
-            <button type="button" className="vplay" aria-label="Подключить видеоэфир" onClick={() => activate(true)}>
-              <Play aria-hidden="true" />
-            </button>
-          )}
           {offline ? (
             <button className="reconnect" onClick={() => down(false)}>
               <RefreshCw />
@@ -774,7 +780,7 @@ function Broadcast() {
             </button>
           ) : (
             radio.active && (
-              <button className="reconnect" onClick={() => { radio.stop(); activate(true); }}>
+              <button className="reconnect" onClick={radio.stop}>
                 <Tv />
                 Вернуться к видео
               </button>
@@ -1360,7 +1366,7 @@ function Info({ id }) {
   if (id === "rules" || id === "consent")
     return (
       <div className="stack">
-        <p>{id === "rules" ? "Правила акции пока не опубликованы." : "Согласие пока не опубликовано."}</p>
+        <p>{id === "rules" ? "Правила акции пока не опубликованы" : "Согласие пока не опубликовано"}</p>
         <Btn onClick={leave}>Закрыть</Btn>
       </div>
     );
@@ -1706,7 +1712,7 @@ function Login() {
     }
     lock(true);
     try {
-      if (!accountLogin && code !== "123456") return error("Код не подошел. Введи 123456");
+      if (!accountLogin && code !== "123456") return error("Код не подошел — введи 123456");
       identify(accountLogin ? await verifyAccountCode(code) : { ...data, company });
       loginStep = null;
       if (accountLogin) draft = { first: "", last: "", email: "", company: "", city: -1 };
@@ -1754,7 +1760,7 @@ function Login() {
               onChange={(e) => update({ email: e.target.value })}
             />
             <small>{accountLogin ? "На нее мы отправим код из 6 цифр" :
-              "В макете письмо не отправляется. Используй тестовый профиль."}</small>
+              "В макете письмо не отправляется — используй тестовый профиль"}</small>
           </Line>
           <Suggest
             label="Компания"
@@ -1790,23 +1796,23 @@ function Login() {
             />
             <span>
               Даю{" "}
-              <DocumentLink kind="consent" className="link">
+              <DocumentLink kind="consent" className="link" inline>
                 согласие на&nbsp;обработку персональных данных
               </DocumentLink>{" "}
               и&nbsp;принимаю{" "}
-              <DocumentLink kind="rules" className="link">правила акции</DocumentLink>
+              <DocumentLink kind="rules" className="link" inline>правила акции</DocumentLink>
             </span>
           </div>
           <ErrorText text={err} />
-          <Btn type="submit" disabled={busy}>Получить код</Btn>
+          <Btn type="submit" disabled={busy || !data.terms}>Получить код</Btn>
         </>
       ) : (
         <>
-          {accountLogin ? <p role="status">{mail?.status === "queued" ? "Готовим письмо с кодом входа." :
-            ["failed", "expired"].includes(mail?.status) ? "Не удалось отправить письмо. Запроси код еще раз." :
-            mail?.status === "unknown" ? "Проверь рабочую почту. Если письма нет, запроси код еще раз." :
+          {accountLogin ? <p role="status">{mail?.status === "queued" ? "Готовим письмо с кодом входа" :
+            ["failed", "expired"].includes(mail?.status) ? "Не удалось отправить письмо — запроси код еще раз" :
+            mail?.status === "unknown" ? "Проверь рабочую почту и запроси код еще раз, если письма нет" :
             "Введи код из письма на рабочей почте"}</p> :
-            <p>Письмо не&nbsp;отправляется. Для&nbsp;входа в&nbsp;демоверсию введи код&nbsp;123456.</p>}
+            <p>Письмо не&nbsp;отправляется — для&nbsp;входа в&nbsp;демоверсию введи код&nbsp;123456</p>}
           <Line title="Код входа">
             <input
               autoFocus
@@ -1886,26 +1892,10 @@ function Login() {
   );
 }
 function Profile() {
-  const { s, go, identify } = useDemo(),
-    { first, last, company, city, email } = s.user,
-    [editCity, setEditCity] = state(false),
-    [nextCity, setNextCity] = state(city),
-    [savingCity, setSavingCity] = state(false),
-    [cityError, setCityError] = state("");
-  const place = CITIES[editCity ? nextCity : city];
+  const { s, go } = useDemo();
+  const { first, last, company, city, email } = s.user;
+  const place = CITIES[city];
   const region = mapRegions[mapRegionOf(place)]?.[0];
-  async function saveCity() {
-    setSavingCity(true);
-    setCityError("");
-    try {
-      identify(accountLogin ? await saveAccountCity(nextCity) : { ...s.user, city: nextCity });
-      setEditCity(false);
-    } catch (e) {
-      setCityError(e.message);
-    } finally {
-      setSavingCity(false);
-    }
-  }
   return (
     <div className="stack">
       <div className="box">
@@ -1918,42 +1908,13 @@ function Profile() {
       <dl className="box profileLocation">
         <div>
           <dt>Город</dt>
-          <dd>
-            {place?.[0] || "Не указан"}
-            {!editCity && (
-              <div className="profileCityAction">
-                <Btn soft onClick={() => {
-                  setNextCity(city);
-                  setCityError("");
-                  setEditCity(true);
-                }}>
-                  {place ? "Изменить город" : "Указать город"}
-                </Btn>
-              </div>
-            )}
-          </dd>
+          <dd>{place?.[0] || "Не указан"}</dd>
         </div>
         <div>
           <dt>Регион</dt>
           <dd>{region || "Не определен"}</dd>
         </div>
       </dl>
-      {editCity && (
-        <div className="stack">
-          <Suggest
-            label="Твой город"
-            items={CITIES}
-            initial={CITIES[city]?.[0]}
-            placeholder="Начни вводить название города"
-            choose={setNextCity}
-          />
-          <ErrorText text={cityError} />
-          <div className="row">
-            <Btn onClick={saveCity} disabled={savingCity || !CITIES[nextCity]}>Сохранить город</Btn>
-            <Btn soft onClick={() => setEditCity(false)} disabled={savingCity}>Отмена</Btn>
-          </div>
-        </div>
-      )}
       {s.cards.length > 0 && (
         <Btn onClick={() => go("gallery")}>
           <Picture />
@@ -2639,7 +2600,7 @@ function Jingle() {
   return (
     <div className="stack">
       <p className="muted">
-        Выбери музыку, эффект и&nbsp;фразу для&nbsp;своей новогодней радиозаставки. Нажми на&nbsp;вариант, чтобы послушать.
+        Миксуй музыку, звуки и&nbsp;фразы, пока не&nbsp;найдешь идеальное сочетание
       </p>
       {jingle.map((group, k) => (
         <div key={k}>
