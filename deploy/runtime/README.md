@@ -40,6 +40,7 @@ docker compose -p mts-runtime-test -f deploy/runtime/test.yaml down
 | MTS_ACCOUNTS | `preview` без почты по умолчанию. `email` включает вход с подтверждением |
 | MTS_MAIL_KEY | 32 случайных байта в виде 64 hex-символов, один ключ для API и worker, хранить отдельно от копий БД |
 | MTS_PARTICIPANT_SMTP_URL, MTS_PARTICIPANT_MAIL_FROM | Только для worker в режиме email. На тестовой площадке только почтовая заглушка |
+| MTS_PARTICIPANT_UNISENDER_BACKEND_ID | Backend UniSender Go для каждого запроса Web API. Для Радио МТС используйте `54357`. Ключ API берётся из пароля существующего SMTP URL. Пустое значение выбирает SMTP |
 | MTS_MAIL_QUEUE_LIMIT, MTS_MAIL_CONCURRENCY, MTS_MAIL_PER_SECOND | Начальные ограничения 2000, 8 и 10. Увеличивать по подтверждённым лимитам провайдера |
 
 При работе без Compose мигратор получает `MTS_MIGRATION_URL`. Для создания `mts_app` нужны полномочия CREATEROLE либо заранее подготовленная изолированная роль. Повторный запуск не меняет её пароль. Прикладные роли получают `MTS_DATABASE_URL` только для `mts_app`, `MTS_REDIS_URL` и `MTS_ROLE`. Суммарный верхний предел пулов одного комплекта процессов — 38 соединений плюс мигратор. Проверьте запас для администрирования и мониторинга.

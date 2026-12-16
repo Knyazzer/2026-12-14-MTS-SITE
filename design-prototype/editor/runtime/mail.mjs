@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { participantCodeMail } from "../participant-code-mail.mjs";
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import nodemailer from "nodemailer";
+import parseAddresses from "nodemailer/lib/addressparser/index.js";
+import { createUniSenderTransport } from "./unisender.mjs";
 
 const limit = (name, fallback, max) => {
   const value = Number(process.env[name] ?? fallback);
@@ -65,7 +67,8 @@ export function createMailSender(smtpUrl, from, origin) {
   if (!["smtp:", "smtps:"].includes(url.protocol) || !from) throw Error("Проверьте настройки SMTP");
   // URL options must never enable SMTP debug logging, disable TLS or requeue outside the worker.
   url.search = "";
-  const transport = nodemailer.createTransport({
+  const backendId = process.env.MTS_PARTICIPANT_UNISENDER_BACKEND_ID;
+  const transport = backendId ? createUniSenderTransport(url, backendId, parseAddresses(from)) : nodemailer.createTransport({
     url: url.href, pool: true, maxConnections: concurrency(), maxRequeues: 0,
     requireTLS: true, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
     disableFileAccess: true, disableUrlAccess: true,
@@ -82,16 +85,17 @@ export function createMailSender(smtpUrl, from, origin) {
     });
     if (!result.accepted?.length) throw Error("Письмо не принято");
   };
-  send.close = () => transport.close();
+  send.close = () => transport.close?.();
   return send;
 }
 
-// Only explicit transient rejections or failures before SMTP submission are safe to retry.
+// Retry only explicit temporary rejections or failures before submission.
 function failure(error) {
+  if (error.mailFailure) return error.mailFailure;
   const code = Number(error.responseCode);
   if (code >= 400 && code < 500) return "transient";
   if (code >= 500 && code < 600) return "rejected";
-  if (error.command === "CONN" || ["ECONNREFUSED", "EDNS", "EAI_AGAIN"].includes(error.code)) return "transient";
+  if (error.command === "CONN" || ["ECONNREFUSED", "EDNS", "EAI_AGAIN", "ENOTFOUND"].includes(error.code ?? error.cause?.code)) return "transient";
   return "unconfirmed";
 }
 
