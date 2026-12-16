@@ -1,7 +1,7 @@
 // Retry a lost HTTP acknowledgement with exactly the same id and body.
 export async function command(url, data, signal) {
   const pdf = typeof File !== "undefined" && data instanceof File;
-  const reliable = pdf || /\/(profile-city|entry|story-like|event|account-code|message|edit|settings|answer-key|answer-draw)$/.test(url);
+  const reliable = pdf || /\/(profile-city|entry|story-like|event|account-code|message|edit|settings|foreign-city|answer-key|answer-draw)$/.test(url);
   const headers = pdf ? { "Content-Type": "application/pdf", "X-Document-Name": encodeURIComponent(data.name) }
     : { "Content-Type": "application/json" };
   if (reliable) headers["Idempotency-Key"] = crypto.randomUUID();
