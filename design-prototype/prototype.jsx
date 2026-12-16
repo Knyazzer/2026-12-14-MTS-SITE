@@ -1044,7 +1044,7 @@ function Chat({ large = false }) {
             {!linked && messages.map(bubble)}
             {s.posts.map((m) =>
               bubble([
-                m.name || (m.host ? "Студия МТС" : [s.user.first, CITIES[s.user.city]?.[0]].filter(Boolean).join(", ")),
+                m.name || (m.host ? "Студия МТС" : [s.user.first, portal.cities[s.user.city]?.[0]].filter(Boolean).join(", ")),
                 m.text,
                 m.host,
                 m.status,
@@ -1639,7 +1639,7 @@ function Login() {
       s,
       visit,
       notify,
-      portal: { config },
+      portal: { config, cities },
     } = useDemo(),
     companies = linked
       ? [
@@ -1706,7 +1706,7 @@ function Login() {
         return error("Заполни имя, фамилию и почту");
       if (!data.company || (data.company === companies.at(-1) && !data.other?.trim()))
         return error("Укажи компанию");
-      if (!CITIES[data.city]) return error("Выбери город из списка");
+      if (!cities[data.city]) return error("Выбери город из списка");
       if (!data.terms) return error("Подтверди согласие");
       return requestCode();
     }
@@ -1783,8 +1783,8 @@ function Login() {
           <Suggest
             label="Город"
             placeholder="Начни вводить название города"
-            initial={CITIES[data.city]?.[0] || ""}
-            items={CITIES}
+            initial={cities[data.city]?.[0] || ""}
+            items={cities}
             choose={(i) => update({ city: i })}
           />
           <div className="terms">
@@ -1892,10 +1892,10 @@ function Login() {
   );
 }
 function Profile() {
-  const { s, go } = useDemo();
+  const { s, go, portal: { cities } } = useDemo();
   const { first, last, company, city, email } = s.user;
-  const place = CITIES[city];
-  const region = mapRegions[mapRegionOf(place)]?.[0];
+  const place = cities[city];
+  const region = place?.[2] === "" ? place[1] : mapRegions[mapRegionOf(place)]?.[0];
   return (
     <div className="stack">
       <div className="box">
@@ -2091,7 +2091,7 @@ function Songs() {
     [fieldError, setFieldError] = state(""),
     [ok, show] = state(false),
     [sending, setSending] = state(false);
-  const city = CITIES[s.user.city];
+  const city = portal.cities[s.user.city];
   const region = trackRegions[regionOf(city)];
   const trackLimit = 100;
   const maxTracks = 3;
@@ -2416,7 +2416,7 @@ function Stories() {
               </div>
               <div className="box">
                 <dt>Город</dt>
-                <dd>{CITIES[s.user.city]?.[0] || "Не указан"}</dd>
+                <dd>{portal.cities[s.user.city]?.[0] || "Не указан"}</dd>
               </div>
             </dl>
           </div>
@@ -2521,8 +2521,8 @@ function Stories() {
   );
 }
 function Owner() {
-  let { s } = useDemo();
-  const city = CITIES[s.user.city]?.[0];
+  const { s, portal: { cities } } = useDemo();
+  const city = cities[s.user.city]?.[0];
   return (
     <div className="row">
       <Line title="Имя">

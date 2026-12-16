@@ -241,7 +241,25 @@ test("Подтвержденные ответы и неизменяемый пр
     await send(who, "/local/entry", { ...entry, text: response }, 422);
   }
   const admin = (route, data, status) => send("admin", "/admin/api/" + route, data, status);
+  const foreignCity = { name: " Алматы ", country: "Казахстан", version: 0 };
+  await admin("foreign-city", foreignCity, 401);
   await admin("login", { password });
+  await admin("foreign-city", foreignCity);
+  await admin("foreign-city", { ...foreignCity, name: "алматы", version: 1 }, 409);
+  await admin("foreign-city", { name: "Ереван", country: "Армения", version: 0 }, 409);
+  await admin("foreign-city", { name: "Ереван", country: "Армения", version: 1 });
+  await admin("settings", { config: defaults, version: 2 });
+  const publicConfig = (await send("new-participant", "/local/state")).config;
+  assert.deepEqual(publicConfig.foreignCities, [["Алматы", "Казахстан"], ["Ереван", "Армения"]]);
+  const foreignEmail = "new@mts.ru";
+  await send("new-participant", "/local/account-code", {
+    first: "Ольга", last: "Смирнова", email: foreignEmail, company: "МТС", city: profileCities.length,
+  });
+  await send("new-participant", "/local/account-verify", { code: codes.get(foreignEmail) });
+  const foreignMember = (await send("new-participant", "/local/state")).member;
+  assert.equal(foreignMember.city, profileCities.length);
+  assert.equal(foreignMember.cityName, "Алматы");
+  assert.equal((await send("sergei@mts.ru", "/local/state")).member.cityName, "Минск");
   const song = { kind: "tracks", text: "Зимняя песня", region: "Юг", city: "Подмена", cityId: 1 };
   await send("anna", "/local/entry", song, 422);
   await send("guest", "/local/state", {});
