@@ -177,6 +177,12 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   ] });
   assert.equal((await admin.send("/admin/api/users?q=LEGACY%40MTS.RU")).users[0]?.email, legacy.email);
   assert.equal((await admin.send("/admin/api/users?q=%25")).total, 0);
+  const findUsers = async (q) => (await admin.send("/admin/api/users?" + new URLSearchParams({ q }))).users.map(({ email }) => email);
+  assert.deepEqual(await findUsers("МТС Москва администратор"), ["second@mts.ru"]);
+  assert.deepEqual(await findUsers("ОРЛОВА петербург"), [legacy.email]);
+  assert.deepEqual(await findUsers("мария"), [legacy.email]);
+  assert.deepEqual(await findUsers("участник @mts.ru"), ["first@mts.ru"]);
+  assert.equal((await findUsers("mts.ru")).length, 3);
   await a.send("/admin/api/mail", undefined, 401);
   await a.send("/admin/api/mail-addresses", undefined, 401);
   await a.send("/admin/api/mail-address?email=first%40mts.ru", undefined, 401);

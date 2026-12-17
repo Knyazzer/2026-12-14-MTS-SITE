@@ -1002,7 +1002,7 @@ function RegistrationInvite({ onSessionExpired }) {
   );
 }
 function Users({ onSessionExpired, mutate, busy, canInvite }) {
-  const [email, setEmail] = state("");
+  const [search, setSearch] = state("");
   const [resetUser, selectResetUser] = state(null);
   const [resetError, setResetError] = state("");
   const [request, setRequest] = state({ page: 1, search: "" });
@@ -1055,15 +1055,18 @@ function Users({ onSessionExpired, mutate, busy, canInvite }) {
       {canInvite && <RegistrationInvite onSessionExpired={onSessionExpired} />}
       <form className="usersSearch" role="search" onSubmit={(event) => {
         event.preventDefault();
-        load(1, email.trim());
+        load(1, search.trim());
       }}>
         <label>
-          Поиск по почте
-          <input type="search" value={email} onChange={(event) => setEmail(event.target.value)} maxLength={160} />
+          Поиск пользователей
+          <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
+            placeholder="Имя, фамилия, компания, город, роль или почта" maxLength={160}
+            aria-describedby="users-search-hint" />
         </label>
         <button>Найти</button>
-        {request.search && <button type="button" onClick={() => { setEmail(""); load(1, ""); }}>Сбросить</button>}
+        {(search || request.search) && <button type="button" onClick={() => { setSearch(""); load(1, ""); }}>Сбросить</button>}
       </form>
+      <small id="users-search-hint">Можно сочетать несколько условий, например «МТС Минск» или «администратор @mts.ru».</small>
       <small role="status">
         {data ? `${request.search ? "Найдено" : "Всего"} · ${data.total.toLocaleString("ru-RU")}` :
           !failed && "Загружаем список…"}
@@ -1105,7 +1108,7 @@ function Users({ onSessionExpired, mutate, busy, canInvite }) {
             </li>
           ))}
         </ul>
-      ) : <p className="paper empty">{request.search ? "Пользователи с такой почтой не найдены" : "Пока нет зарегистрированных пользователей"}</p>)}
+      ) : <p className="paper empty">{request.search ? "По этому запросу никого не нашли. Попробуйте сократить запрос." : "Пока нет зарегистрированных пользователей"}</p>)}
       {data?.pages > 1 && (
         <div className="pager" role="group" aria-label="Страницы списка пользователей">
           <button disabled={data.page === 1} onClick={() => paginate(data.page - 1)}>
