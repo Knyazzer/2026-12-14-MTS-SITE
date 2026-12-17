@@ -97,7 +97,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   source.close();
   const sqlitePath = join(dir, "radio.sqlite");
   const { imported, version } = await migrate(owner, { appPassword, sqlitePath });
-  assert.equal(version, "008.sql");
+  assert.equal(version, "007.sql");
   assert.equal(imported.entries, 1);
   assert.equal(imported.map_votes, 1);
   await assert.rejects(migrate(owner, { appPassword, sqlitePath }));
@@ -178,11 +178,9 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await admin.send("/admin/api/users?q=LEGACY%40MTS.RU")).users[0]?.email, legacy.email);
   assert.equal((await admin.send("/admin/api/users?q=%25")).total, 0);
   await a.send("/admin/api/mail", undefined, 401);
-  await a.send("/admin/api/mail-addresses", undefined, 401);
-  await a.send("/admin/api/mail-address?email=first%40mts.ru", undefined, 401);
-  const signedDelivery = (status, at = Date.now()) => {
+  const signedDelivery = (status) => {
     const body = { auth: mailWebhookKey, events_by_user: [{ events: [{ event_name: "transactional_email_status", event_data: {
-      job_id: "provider-" + firstMail, status, event_time: new Date(at).toISOString().slice(0, 19).replace("T", " "),
+      job_id: "provider-" + firstMail, status, event_time: new Date().toISOString().slice(0, 19).replace("T", " "),
       delivery_info: { destination_response: "250 2.0.0 accepted", delivery_status: "ok_delivered" },
     } }] }] };
     body.auth = createHash("md5").update(JSON.stringify(body)).digest("hex");
@@ -200,38 +198,6 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.ok(mail.request_id);
   assert.doesNotMatch(JSON.stringify(mail), /@mts|payload|token/);
   assert.equal((await a.send("/local/mail-status", { job: firstMail })).status, "delivered");
-
-  const completeAddresses = await admin.send("/admin/api/mail-addresses?sort=email");
-  assert.deepEqual(completeAddresses.addresses.map(({ email, status }) => [email, status]), [
-    ["first@mts.ru", "delivered"], [legacy.email, "no_history"], ["second@mts.ru", "accepted"],
-  ]);
-  assert.equal((await admin.send("/admin/api/mail-addresses?status=success")).total, 1);
-  const firstHistory = await admin.send("/admin/api/mail-address?email=FIRST%40MTS.RU");
-  assert.equal(firstHistory.total, 1, "idempotent registration leaves one request");
-  assert.equal(firstHistory.registered, true);
-  const firstRequest = firstHistory.requests[0];
-  assert.equal(firstRequest.job.id, firstMail);
-  assert.equal(firstRequest.job.provider_job_id, "provider-" + firstMail);
-  assert.deepEqual(firstRequest.timeline.filter(step => step.source === "provider").map(step => step.status).sort(),
-    ["delivered", "sent"]);
-  assert.doesNotMatch(JSON.stringify(firstHistory), /payload|code_hash|visitor|#token|password/);
-
-  await guest.send("/local/account-register", { email: "refused@fixture.invalid" }, 403);
-  const refusedAddress = await admin.send("/admin/api/mail-addresses?status=problem&q=refused");
-  assert.deepEqual(refusedAddress.addresses, [{ email: "refused@fixture.invalid", status: "rejected", category: "problem" }]);
-  const refusedRequest = (await admin.send("/admin/api/mail-address?email=refused%40fixture.invalid")).requests[0];
-  assert.equal(refusedRequest.job, null);
-  assert.equal(refusedRequest.reason, "AUTH_ADDRESS_NOT_ALLOWED");
-  assert.equal(refusedRequest.http_status, 403);
-
-  // Queue cleanup must leave the audit trail and allow a later provider receipt.
-  await pool.query("DELETE FROM mail_jobs WHERE id=$1", [firstMail]);
-  await guest.send("/callbacks/unisender", signedDelivery("hard_bounced", Date.now() + 2000));
-  const archived = (await admin.send("/admin/api/mail-address?email=first%40mts.ru")).requests[0];
-  assert.equal(archived.status, "hard_bounced");
-  assert.equal(archived.job.id, firstMail);
-  assert.deepEqual(archived.timeline.filter(step => step.source === "provider").map(step => step.status).sort(),
-    ["delivered", "hard_bounced", "sent"]);
 
   const initialSettings = await admin.send("/admin/api/state");
   const voting = { ...initialSettings.config, start: day(-6), date: day(1), time: "08:00", preview: false };

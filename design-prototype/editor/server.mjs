@@ -17,7 +17,6 @@ import { accountLinkPath } from "./account-contract.mjs";
 import { answerRounds } from "./answer-draw.mjs";
 import { createMailSender } from "./runtime/mail.mjs";
 import { applyMailDelivery, mailWebhookPath, readMailDelivery } from "./runtime/mail-webhook.mjs";
-import { saveMailRequest } from "./runtime/mail-history.mjs";
 import { operationFor, operationId, stage } from "./runtime/operations.mjs";
 import { adminPreviewPath, phaseAt, queues, siteDocuments, documentUrl, maxDocumentBytes } from "./shared.mjs";
 import { publicDelivery, withAdminPreview } from "./delivery.mjs";
@@ -110,7 +109,6 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
     const interactionId = typeof submittedTrace === "string" && operationId.test(submittedTrace) ? submittedTrace : undefined;
     let failureCode;
     const start = performance.now();
-    let mailRequest;
     const trace = (step, result, detail = {}, log = true) => stage(metrics, operation, step, result, {
       requestId, interactionId, durationMs: Math.round(performance.now() - start), ...detail,
     }, log);
@@ -251,10 +249,6 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
             settings, config, b, post, root, uploadDocument, publicOrigin, accounts, sendParticipantMail, metrics, initialAdmins,
             path: post ? path : resource, query: new URLSearchParams(path.split("?")[1]),
             key: req.headers["idempotency-key"], requestId, trace, queuedMail,
-            deliveryTracking: Boolean(mailWebhookKey),
-            trackMail: (details) => {
-              mailRequest = { id: requestId, created: Math.round(performance.timeOrigin + start), ...mailRequest, ...details };
-            },
             send: (content, type, code = 200) => ({ content, type, code }),
             cookie: (name) => readCookie(req.headers, name),
             setCookie: (name, value, dir, seconds) => cookies.push(
@@ -266,7 +260,6 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
           const handler = path.startsWith("/local/") ? participant : editor;
           const response = await handler(db, context);
           if (!read && db.pg) await publishChanges(db, context, response);
-          if (mailRequest) await saveMailRequest(db, mailRequest, response.code);
           return response;
         });
         // Neither the acknowledgement nor a session cookie may escape a rolled-back transaction.
@@ -284,14 +277,6 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
     } catch (e) {
       const status = e.http || (["55P03", "57014", "53300", "ECONNREFUSED", "40P01"].includes(e.code) ? 503 : 500);
       failureCode = e.publicCode;
-      if (mailRequest) {
-        await database.transaction(false, async (db) => {
-          // Rejected input must not consume the quota for submitting real mail.
-          if (status < 500) await db.rate("mail-history-rejected", 3000, 60000);
-          await saveMailRequest(db, mailRequest, status, failureCode);
-          return { code: 200 };
-        }).catch(() => metrics?.inc("mail_history_write_errors"));
-      }
       if (res.headersSent || res.destroyed) return;
       if (status === 429 || status === 503) res.setHeader("Retry-After", String(e.retryAfter || 3));
       if (status >= 500) console.error("API error", status, e.code ?? e.name);

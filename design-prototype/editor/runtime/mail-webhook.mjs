@@ -1,7 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { check } from "./common.mjs";
 import { uniSenderJobId } from "./unisender.mjs";
-import { normalizeMailAddress, saveProviderEvents } from "./mail-history.mjs";
 
 export const mailWebhookPath = "/callbacks/unisender";
 const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
@@ -38,22 +37,20 @@ export function readMailDelivery(bytes, secret) {
     const detail = data.delivery_info?.delivery_status;
     const reply = typeof data.delivery_info?.destination_response === "string"
       ? /^\s*([245]\d\d)(?:\s|$|-)/.exec(data.delivery_info.destination_response)?.[1] : null;
-    return [{ local_id: localId, job_id: data.job_id, email: normalizeMailAddress(data.email), status: data.status, at,
+    return [{ local_id: localId, job_id: data.job_id, status: data.status, at,
       reason: deliveryReasons.has(detail) ? detail : null, smtp: reply ? Number(reply) : null }];
   });
 }
 
 export async function applyMailDelivery(db, updates) {
   if (!updates.length) return [];
-  const changes = await db.all(`WITH incoming AS (
-      SELECT * FROM jsonb_to_recordset(?::jsonb) AS event(local_id uuid, job_id text, email text, status text, at bigint, reason text, smtp integer)
+  return db.all(`WITH incoming AS (
+      SELECT * FROM jsonb_to_recordset(?::jsonb) AS event(local_id uuid, job_id text, status text, at bigint, reason text, smtp integer)
     ), latest AS (
       SELECT DISTINCT ON (m.id) m.id, e.job_id, e.status, e.at, e.reason, e.smtp
       FROM incoming e JOIN mail_jobs m ON m.provider_job_id=e.job_id
         OR (m.id=e.local_id AND m.provider_job_id IS NULL AND m.state IN ('sending','sent','failed'))
-      LEFT JOIN mail_requests r ON r.job_id=m.id
       WHERE m.template<>'legacy' AND e.at >= m.created - 1000
-        AND (e.email IS NULL OR r.email IS NULL OR r.email=e.email)
         AND (m.provider_at IS NULL OR e.at>=m.provider_at)
         AND (m.provider_status IS NULL OR array_position(ARRAY['accepted','sent','soft_bounced','delivered','hard_bounced'],e.status)
           >= array_position(ARRAY['accepted','sent','soft_bounced','delivered','hard_bounced'],m.provider_status))
@@ -68,6 +65,4 @@ export async function applyMailDelivery(db, updates) {
       AND (m.provider_status,m.provider_at) IS DISTINCT FROM (e.status,e.at)
     RETURNING m.id,m.request_id,m.template,m.created,m.provider_job_id,m.provider_status,m.provider_reason,m.provider_at,m.recipient_smtp_code`,
   JSON.stringify(updates));
-  await saveProviderEvents(db, updates);
-  return changes;
 }
