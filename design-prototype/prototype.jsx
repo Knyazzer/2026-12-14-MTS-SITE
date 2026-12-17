@@ -68,7 +68,7 @@ import { adminPreviewPath, chatModerator, documentUrl, keepPrepositions, regions
 import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./audioMap";
 import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
-import { storyMaxLength, storyMinLength, storyTextError } from "./story-text.mjs";
+import { storyMaxLength, storyMinLength, storyProfanityError, storyTextError } from "./story-text.mjs";
 const Ctx = createContext(null),
   useDemo = () => useContext(Ctx);
 const kv = (k) => ART["img/kv/" + k + ".webp"],
@@ -322,6 +322,7 @@ function App() {
   const complete = (n, o = {}) => patch((old) => ({ ...o, done: [...new Set([...old.done, n])] }));
   const visit = (n) => {
     patch((old) => ({ visited: [...new Set([...old.visited, n])] }));
+    trackEvent("doorOpen", n);
     go(n);
   };
   const phaseTo = (v, open = null) => {
@@ -2267,6 +2268,7 @@ function Stories() {
     [liking, setLiking] = state(false),
     [sending, setSending] = state(false),
     [ok, sent] = state(false);
+  const profanity = storyProfanityError(text);
   const visibleStories = feed
     .map(([author, story, count, id, category, liked]) => {
       const selected = linked ? liked : s.likes.includes(id);
@@ -2351,6 +2353,8 @@ function Stories() {
           <Line title="Какой момент 2026 года в МТС запомнился тебе больше всего?">
             <textarea
               data-dirty={!!text && text !== s.stories[editing]?.text}
+              aria-invalid={Boolean(profanity)}
+              aria-describedby={profanity ? "story-profanity-error" : undefined}
               maxLength={storyMaxLength}
               placeholder={`От\u00a0${storyMinLength} до\u00a0${storyMaxLength} знаков`}
               value={text}
@@ -2361,6 +2365,7 @@ function Stories() {
             />
             <small>{text.length} из&nbsp;{storyMaxLength}</small>
           </Line>
+          <ErrorText id="story-profanity-error" text={profanity} />
           <div className="storyOwner">
             <p className="muted">Данные из профиля</p>
             <dl>
@@ -2394,8 +2399,8 @@ function Stories() {
               <small id="story-air-consent">Разрешаю озвучить мою историю в&nbsp;эфире</small>
             </span>
           </label>
-          <ErrorText text={err} />
-          <Btn type="submit" disabled={sending}>{editing >= 0 ? "Сохранить изменения" : "Поделиться историей"}</Btn>
+          <ErrorText text={profanity ? "" : err} />
+          <Btn type="submit" disabled={sending || Boolean(profanity)}>{editing >= 0 ? "Сохранить изменения" : "Поделиться историей"}</Btn>
           {editing >= 0 && (
             <Btn
               soft

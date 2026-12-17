@@ -6,6 +6,7 @@ import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "..
 import { profileCities, profileCityAt } from "../profile-cities.mjs";
 import { adminRevocation, binding, participantAuthor, readAdminSession } from "./auth.mjs";
 import { check, string, configOf, digest, token, unpack } from "./common.mjs";
+import { dailyReport } from "./daily-report.mjs";
 
 export async function editor(db, context) {
   const { get, all, run, insert } = db;
@@ -19,6 +20,9 @@ export async function editor(db, context) {
     return send({ login: admin?.member.email ?? null });
   check(admin, "Войдите на сайт с аккаунтом администратора", 401);
   const sid = admin.hash;
+  if (!post && path === "/admin/api/daily-report") {
+    return send(await dailyReport(db, query.get("date") ?? ""));
+  }
   if (post && path === "/admin/api/user-reset-advent") {
     await db.lock("admin-roles");
     check(await authenticate(), "Войдите на сайт с аккаунтом администратора", 401);
@@ -39,7 +43,7 @@ export async function editor(db, context) {
     const removed = await all(`DELETE FROM entries WHERE author=?
       AND kind IN ('tracks','stories','cards','traditions','answers') RETURNING id,kind,status`, author);
     await run(`DELETE FROM events WHERE author=? AND name IN
-      ('quiz','forecast','forecastCategory','forecastSave','receiver','jingle','jingleSave','map','adventReset')`, author);
+      ('quiz','forecast','forecastCategory','forecastSave','receiver','jingle','jingleSave','map','doorOpen','storyLike','adventReset')`, author);
     await run("INSERT INTO events VALUES(?,?,?,?)", author, "adventReset", token(), Date.now());
     await audit("advent-reset");
     if (db.emit) {

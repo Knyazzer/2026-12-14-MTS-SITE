@@ -30,6 +30,7 @@ import {
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 import { command, watch, rankStories } from "./stream";
+import { dailyColumns, moscowDay } from "./daily-report.mjs";
 const sidebarSections = ["tracks", "stories", "chat", "users", "stats", "settings"];
 const chatStates = { all: "Все", approved: "В чате", rejected: "Удалённые", pending: "Ожидают публикации" };
 const localTime = (ts) =>
@@ -302,7 +303,7 @@ function Panel() {
             </div>
           )}
           {tab === "stats" ? (
-            <Stats {...props} />
+            <Stats {...props} onSessionExpired={leave} />
           ) : tab === "users" ? (
             <Users onSessionExpired={leave} mutate={mutate} busy={busy} />
           ) : tab === "settings" ? (
@@ -1086,7 +1087,92 @@ function Users({ onSessionExpired, mutate, busy }) {
     </section>
   );
 }
-function Stats({ rows, data, jump }) {
+function DailyStats({ onSessionExpired }) {
+  const [date, setDate] = state(moscowDay);
+  const [report, setReport] = state(null);
+  const [failure, setFailure] = state("");
+  const [refresh, reload] = state(0);
+  const [activeOnly, setActiveOnly] = state(false);
+  const [search, setSearch] = state("");
+  const [page, setPage] = state(1);
+  effect(() => {
+    let active = true;
+    setReport(null);
+    setFailure("");
+    if (date) api("daily-report?" + new URLSearchParams({ date })).then((result) => {
+      if (active) setReport(result);
+    }).catch((error) => {
+      if (!active) return;
+      if (error.status === 401) onSessionExpired();
+      else setFailure(error.message);
+    });
+    return () => { active = false; };
+  }, [date, refresh, onSessionExpired]);
+  const matching = (report?.users ?? []).filter(user =>
+    (!activeOnly || user.active) &&
+    (user.name + " " + user.email).toLowerCase().includes(search.trim().toLowerCase()));
+  const pages = Math.max(1, Math.ceil(matching.length / 25));
+  const visible = matching.slice((page - 1) * 25, page * 25);
+  function exportReport() {
+    download("Статистика-" + report.date, [
+      ["Дата", "Имя и фамилия", "Почта", "Зарегистрировался сегодня", "Активен", ...dailyColumns.map(([, title]) => title)],
+      ...report.users.map(user => [report.date, user.name, user.email, yes(user.registered), yes(user.active),
+        ...dailyColumns.map(([key]) => user.counts[key])]),
+      [report.date, "Всего", "", report.registered, report.active, ...dailyColumns.map(([key]) => report.totals[key])],
+    ]);
+  }
+  return (
+    <section className="paper stack dailyReport" aria-labelledby="daily-title">
+      <div className="between">
+        <h2 id="daily-title">Статистика по дням</h2>
+        <button className="primary" disabled={!report} onClick={exportReport}><Download aria-hidden="true" /> Скачать CSV</button>
+      </div>
+      <div className="dailyControls">
+        <label>Дата (МСК)<input type="date" value={date} max={moscowDay()} onChange={event => {
+          setDate(event.target.value); setPage(1);
+        }} /></label>
+        <button disabled={!date} onClick={() => { reload(n => n + 1); setPage(1); }}><RotateCw aria-hidden="true" /> Обновить</button>
+      </div>
+      {failure && <p role="alert">{failure}</p>}
+      {!report && !failure && date && <p role="status">Загружаем статистику…</p>}
+      {report && <>
+        <div className="dailySummary">
+          <div><strong>{report.users.length}</strong><span>Всего зарегистрировано</span></div>
+          <div><strong>{report.registered}</strong><span>Новых за день</span></div>
+          <div><strong>{report.active}</strong><span>Активных за день</span></div>
+        </div>
+        <div className="dailyControls">
+          <label>Поиск по имени или почте<input type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} /></label>
+          <label className="dailyToggle"><input type="checkbox" checked={activeOnly} onChange={event => {
+            setActiveOnly(event.target.checked); setPage(1);
+          }} /> Только активные</label>
+        </div>
+        <small>Числа показывают количество действий за выбранный день. Открытия окошек считаются по уникальным номерам. Прокрутите таблицу вправо для просмотра всех активностей. Отчёт CSV включает всех участников за эту дату.</small>
+        <div className="dailyTableScroll" tabIndex={0} role="region" aria-label="Статистика участников по активностям">
+          <table className="dailyTable">
+            <thead><tr><th scope="col">Участник</th>{dailyColumns.map(([key, title]) => <th scope="col" key={key}>{title}</th>)}</tr></thead>
+            <tbody>
+              <tr className="dailyTotal"><th scope="row">Всего за день</th>{dailyColumns.map(([key]) => <td key={key}>{report.totals[key]}</td>)}</tr>
+              {visible.map(user => <tr key={user.email}><th scope="row">{user.name || user.email}<small>{user.name && user.email}</small></th>
+                {dailyColumns.map(([key]) => <td className={user.counts[key] ? "hasCount" : ""} key={key}>{user.counts[key]}</td>)}
+              </tr>)}
+            </tbody>
+          </table>
+        </div>
+        {!matching.length && <p>Участники не найдены</p>}
+        <div className="pager">
+          <span>{matching.length.toLocaleString("ru-RU")} участников</span>
+          {pages > 1 && <>
+            <button disabled={page === 1} onClick={() => setPage(n => n - 1)}>Назад</button>
+            <span>{page} из {pages}</span>
+            <button disabled={page === pages} onClick={() => setPage(n => n + 1)}>Далее</button>
+          </>}
+        </div>
+      </>}
+    </section>
+  );
+}
+function Stats({ rows, data, jump, onSessionExpired }) {
   const [region, select] = state("");
   const { metrics, events } = data;
   const total = (n) => events.filter((x) => x.name === n).reduce((a, x) => a + x.n, 0);
@@ -1131,6 +1217,7 @@ function Stats({ rows, data, jump }) {
   return (
     <div className="stack">
       <h1>Статистика</h1>
+      <DailyStats onSessionExpired={onSessionExpired} />
       {rows.some((x) => x.sample) && (
         <small>В количестве заявок и рейтингах учтены примеры. Их можно отключить в меню.</small>
       )}

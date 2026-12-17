@@ -11,6 +11,8 @@ import { editorServer } from "./server.mjs";
 import { answerSnapshot, eligibleAnswers } from "./answer-draw.mjs";
 import { regions, defaults, phaseAt, topTracks, csv, queues, maxDocumentBytes } from "./shared.mjs";
 import { profileCities } from "./profile-cities.mjs";
+import { moscowDay } from "./daily-report.mjs";
+import { storyProfanityError } from "../story-text.mjs";
 
 const staffEmail = "editor@mts.ru";
 const initialAdmins = new Set([staffEmail]);
@@ -340,12 +342,41 @@ test("Подтвержденные ответы и неизменяемый пр
   const ivan = (path, data, status) => send(reset.email, "/local/" + path, data, status);
   await ivan("event", { name: "quiz", value: "1" });
   await ivan("event", { name: "map", value: "0,1" });
+  await ivan("event", { name: "doorOpen", value: "1" });
+  await ivan("event", { name: "doorOpen", value: "1" });
+  await ivan("event", { name: "doorOpen", value: "12" });
   const chat = await ivan("entry", { kind: "chat", text: "Сообщение для проверки" });
   const ivanStory = await ivan("entry", {
     kind: "stories", category: "Победа команды", text: "Подготовили новогоднюю открытку для коллег всей командой.",
   });
   await admin("edit", { id: ivanStory.id, rev: 0, action: "status", status: "approved" });
   await send("anna", "/local/story-like", { story: ivanStory.id, liked: true });
+  const date = moscowDay();
+  const reportPath = "/admin/api/daily-report?date=" + date;
+  await send("guest", reportPath, undefined, 401);
+  await send(reset.email, reportPath, undefined, 401);
+  await admin("daily-report?date=2026-02-31", undefined, 422);
+  const report = await admin("daily-report?date=" + date);
+  const dailyIvan = report.users.find(user => user.email === reset.email);
+  assert.equal(dailyIvan.counts.quiz, 1);
+  assert.equal(dailyIvan.counts.opened, 2);
+  assert.equal(dailyIvan.counts.final, 1);
+  assert.equal(dailyIvan.counts.tracks, 1);
+  assert.equal(dailyIvan.counts.stories, 1);
+  assert.equal(dailyIvan.counts.storyLike, 1);
+  assert.equal(dailyIvan.counts.answer8, 1);
+  assert.equal(dailyIvan.counts.chat, 1);
+  assert.equal(report.users.find(user => user.email === foreignEmail).active, false);
+  const yesterday = moscowDay(new Date(Date.now() - 86400000));
+  const boundary = Date.parse(date + "T00:00:00+03:00");
+  const db = new DatabaseSync(join(dir, "radio.sqlite"));
+  try {
+    db.prepare("UPDATE participant_accounts SET consent_at=? WHERE email=?").run(boundary - 86400000, reset.email);
+    db.prepare("INSERT INTO events VALUES(?,?,?,?)").run(
+      createHash("sha256").update("participant/" + reset.email).digest("hex"), "quiz", "2", boundary - 1);
+  } finally { db.close(); }
+  assert.equal((await admin("daily-report?date=" + yesterday)).totals.quiz, 1);
+  assert.equal((await admin("daily-report?date=" + date)).totals.quiz, 1);
   await admin("user-reset-advent", reset);
   const resetState = await ivan("state", {});
   assert.match(resetState.adventReset, /^[a-f0-9]{64}$/);
@@ -483,6 +514,8 @@ test("Сервер кабинета и восемь типов заявок", as
   await create("tracks", { region: "Центр", email: "wrong@example.org" }, 422);
   await create("stories", { edit: entry("stories").id, category: "Победа команды" }, 409, "other");
   await create("stories", { category: "Другое", text: "У меня сегодня просто пиздец на работе" }, 422);
+  assert.match(storyProfanityError("Такой х\u200bуй случился"), /недопустимые слова/);
+  assert.equal(storyProfanityError("Наши сотрудники подготовили страховую программу."), "");
   await create("stories", { category: "Другое", text: "Слишком коротко" }, 422);
   await create("stories", { category: "Другое", text: "а".repeat(501) }, 422);
   const media = "/admin/media/" + entry("greetings").id;
