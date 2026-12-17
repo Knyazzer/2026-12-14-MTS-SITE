@@ -67,12 +67,58 @@ function useRegistrationStatus(pending) {
 
 function PasswordInput({ title = "Пароль из 6 цифр", value, change, existing = false, "aria-describedby": describedBy, ...props }) {
   const hint = useId();
+  const [caret, setCaret] = useState(0);
+  const digitsOnly = (text) => text.replace(/[^0-9]/g, "");
+  const syncCaret = (input) => setCaret(Math.min(input.selectionStart ?? value.length, 5));
+
+  function update(input, next, position) {
+    input.value = next;
+    input.setSelectionRange(position, position);
+    change(next);
+    setCaret(Math.min(position, 5));
+  }
+
   return (
     <label className="line">
       <span>{title}</span>
-      <input type="password" inputMode="numeric" autoComplete={existing ? "current-password" : "new-password"}
-        required pattern="[0-9]{6}" maxLength={6} value={value}
-        onChange={(e) => change(e.target.value)} aria-label={title} aria-describedby={[hint, describedBy].filter(Boolean).join(" ")} {...props} />
+      <span className="passwordDigits">
+        {Array.from({ length: 6 }, (_, index) => (
+          <span key={index} aria-hidden="true" className={index === caret ? "currentDigit" : ""}>
+            {index < value.length ? "•" : ""}
+          </span>
+        ))}
+        <input type="password" inputMode="numeric" autoComplete={existing ? "current-password" : "new-password"}
+          required pattern="[0-9]{6}" maxLength={6} value={value}
+          onFocus={(event) => syncCaret(event.currentTarget)}
+          onSelect={(event) => syncCaret(event.currentTarget)}
+          onChange={(event) => {
+            const input = event.currentTarget;
+            const next = digitsOnly(input.value).slice(0, 6);
+            if (next === input.value) {
+              change(next);
+              syncCaret(input);
+            } else {
+              update(input, next, digitsOnly(input.value.slice(0, input.selectionStart)).length);
+            }
+          }}
+          onPaste={(event) => {
+            event.preventDefault();
+            const input = event.currentTarget;
+            const start = input.selectionStart ?? value.length;
+            const end = input.selectionEnd ?? start;
+            const pasted = digitsOnly(event.clipboardData.getData("text")).slice(0, 6 - value.length + end - start);
+            if (pasted) update(input, value.slice(0, start) + pasted + value.slice(end), start + pasted.length);
+          }}
+          onClick={(event) => {
+            if (event.detail > 1) return;
+            const input = event.currentTarget;
+            const rect = input.getBoundingClientRect();
+            const index = Math.min(value.length, Math.max(0, Math.floor(6 * (event.clientX - rect.left) / rect.width)));
+            input.setSelectionRange(index, Math.min(index + 1, value.length));
+            syncCaret(input);
+          }}
+          aria-label={title} aria-describedby={[hint, describedBy].filter(Boolean).join(" ")} {...props} />
+      </span>
       <small id={hint}>Используй только цифры от 0 до 9</small>
     </label>
   );

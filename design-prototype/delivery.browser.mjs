@@ -53,8 +53,21 @@ test("Ссылка из письма открывает форму нового 
   assert.equal(await page.getByLabel("Код входа").count(), 0);
   const create = page.getByRole("button", { name: "Создать аккаунт", exact: true });
   assert.equal(await create.isDisabled(), true);
+  assert.equal(await page.locator(".passwordDigits > span").count(), 6);
   await password.fill("abcdef");
+  assert.equal(await password.inputValue(), "");
   assert.equal(await create.isDisabled(), true);
+  await password.fill("012");
+  await password.press("Backspace");
+  assert.equal(await password.inputValue(), "01");
+  await password.selectText();
+  await password.evaluate(input => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "012 345");
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  });
+  assert.equal(await password.inputValue(), "012345");
+  assert.equal(await page.locator(".passwordDigits > span").allTextContents().then(cells => cells.join("")), "••••••");
   await password.fill("012345");
   assert.equal(await create.isEnabled(), true);
   await page.getByRole("button", { name: "Создать аккаунт", exact: true }).click();
