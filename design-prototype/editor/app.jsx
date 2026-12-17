@@ -29,6 +29,7 @@ import {
 } from "./shared.mjs";
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
+import { MailPanel } from "./mail-panel";
 import { command, watch, rankStories } from "./stream";
 import { dailyColumns, moscowDay } from "./daily-report.mjs";
 const sidebarSections = [...queues, "users", "mail", "stats", "settings"];
@@ -310,7 +311,7 @@ function Panel() {
           ) : tab === "users" ? (
             <Users onSessionExpired={leave} mutate={mutate} busy={busy} />
           ) : tab === "mail" ? (
-            <MailDiagnostics onSessionExpired={leave} />
+            <MailPanel api={api} onSessionExpired={leave} />
           ) : tab === "settings" ? (
             <Settings {...props} />
           ) : (
@@ -1092,64 +1093,6 @@ function Users({ onSessionExpired, mutate, busy }) {
     </section>
   );
 }
-const mailTemplates = { register: "Подтверждение почты", recovery: "Восстановление", changed: "Смена пароля", legacy: "Код входа" };
-const mailStates = { queued: "В очереди", sending: "Передаём провайдеру", sent: "Принято провайдером", failed: "Ошибка отправки", expired: "Срок отправки истёк" };
-const deliveryStates = { accepted: "UniSender принял", sent: "UniSender отправил", delivered: "Принято сервером получателя",
-  soft_bounced: "Доставка задерживается", hard_bounced: "Письмо отклонено сервером получателя" };
-const mailReasons = { permanent_unavailable: "Адрес постоянно недоступен", temporary_unavailable: "Адрес временно недоступен",
-  unsubscribed: "Получатель отписан", invalid: "Некорректный адрес", complained: "Ранее была жалоба на спам",
-  blocked: "Адрес заблокирован провайдером", recipient_rejected: "Провайдер отклонил получателя", rate_limit: "Лимит провайдера",
-  replaced: "Заменено новым письмом", unconfirmed: "Не получена квитанция", timeout: "Истёк срок задания", retry: "Запланирован повтор" };
-
-function MailDiagnostics({ onSessionExpired }) {
-  const [query, edit] = state("");
-  const [data, set] = state(null);
-  const [loading, pending] = state(false);
-  const [error, fail] = state("");
-  async function load(id = "") {
-    pending(true);
-    fail("");
-    try { set(await api("mail" + (id ? "?id=" + encodeURIComponent(id) : ""))); }
-    catch (problem) {
-      if (problem.status === 401) onSessionExpired();
-      else fail(problem.message || "Не удалось получить журнал писем");
-    } finally { pending(false); }
-  }
-  effect(() => { load(); }, []);
-  return (
-    <section className="stack">
-      <h1>Почта</h1>
-      <form className="paper mailSearch" role="search" onSubmit={(event) => { event.preventDefault(); load(query.trim()); }}>
-        <label className="line">Идентификатор письма или запроса
-          <input type="search" value={query} maxLength={64} onChange={(event) => edit(event.target.value)} />
-        </label>
-        <button className="primary" disabled={loading}>{query.trim() ? "Найти" : "Обновить"}</button>
-      </form>
-      {error && <p role="alert">{error}</p>}
-      {loading && <p role="status">Проверяем журнал…</p>}
-      {data && !data.managed && <p>Почтовая очередь доступна на стенде с PostgreSQL.</p>}
-      {data?.managed && !data.jobs.length && !loading && <p>Писем по запросу нет.</p>}
-      {data?.jobs.map((job) => {
-        const reason = job.provider_reason || job.reason;
-        return <article className="paper stack mailTrace" key={job.id}>
-          <div className="between"><strong>{mailTemplates[job.template] || job.template}</strong><time>{localTime(Number(job.created))} МСК</time></div>
-          <p>{deliveryStates[job.provider_status] || mailStates[job.state]} · Попыток отправки {job.attempts}</p>
-          {reason && <p>{mailReasons[reason] || reason}{mailReasons[reason] && <small> · {reason}</small>}</p>}
-          <dl>
-            <dt>Задание</dt><dd><code>{job.id}</code></dd>
-            {job.request_id && <><dt>Запрос сайта</dt><dd><code>{job.request_id}</code></dd></>}
-            {job.provider_job_id && <><dt>UniSender Job ID</dt><dd><code>{job.provider_job_id}</code></dd></>}
-            {job.provider_http && <><dt>Ответ UniSender API</dt><dd>HTTP {job.provider_http}{job.provider_code !== null ? ` · код ${job.provider_code}` : ""}</dd></>}
-            {job.recipient_smtp_code && <><dt>Код SMTP</dt><dd>{job.recipient_smtp_code}</dd></>}
-            {job.provider_at && <><dt>Событие доставки</dt><dd>{localTime(Number(job.provider_at))} МСК</dd></>}
-            {job.finished_at && <><dt>Обработка очереди</dt><dd>{localTime(Number(job.finished_at))} МСК</dd></>}
-          </dl>
-        </article>;
-      })}
-    </section>
-  );
-}
-
 function DailyStats({ onSessionExpired }) {
   const [date, setDate] = state(moscowDay);
   const [report, setReport] = state(null);

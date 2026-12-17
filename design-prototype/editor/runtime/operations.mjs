@@ -12,7 +12,8 @@ const routes = new Map([
   ["/admin/api/answer-key", "answer_key"], ["/admin/api/answer-draw", "answer_draw"],
   ["/admin/api/edit", "moderation"], ["/admin/api/message", "moderator_message"],
   ["/admin/api/user-reset-advent", "advent_reset"], ["/admin/api/user-role", "user_role"],
-  ["/admin/api/mail", "mail_lookup"], ["/callbacks/unisender", "mail_callback"],
+  ["/admin/api/mail", "mail_lookup"], ["/admin/api/mail-addresses", "mail_addresses"],
+  ["/admin/api/mail-address", "mail_address"], ["/callbacks/unisender", "mail_callback"],
 ]);
 
 const browserOperations = new Set([

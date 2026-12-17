@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { accountPasswordPattern, accountTokenPattern } from "../account-contract.mjs";
 import { allowed, participantAuthor, writeMemberCookie } from "./auth.mjs";
 import { check, deriveAsync, digest, string, token } from "./common.mjs";
+import { normalizeMailAddress } from "./mail-history.mjs";
 
 export const accountPaths = new Set([
   "/local/account-register", "/local/account-resend", "/local/account-recover", "/local/mail-status",
@@ -34,15 +35,16 @@ function invalidLink() {
   accountError(400, "AUTH_LINK_INVALID", "Эта ссылка больше не действует. Запроси новое письмо.");
 }
 function emailInput(value) {
-  const email = string(value, 160, 3).toLowerCase();
-  if (!/^[\p{L}\p{N}._%+'-]+@[a-z\d.-]+\.[a-z]{2,}$/iu.test(email))
+  const email = normalizeMailAddress(string(value, 160, 3));
+  if (!email)
     accountError(400, "AUTH_EMAIL_INVALID", "Проверь адрес почты");
   return email;
 }
 
 export async function accountAction(db, context, identity) {
   const { get, all, run, lock, rate } = db;
-  const { path, b, send, accounts, sendParticipantMail, cookie, setCookie, config, key, requestId, trace, queuedMail } = context;
+  const { path, b, send, accounts, sendParticipantMail, cookie, setCookie, config, key, requestId, trace, queuedMail, trackMail } = context;
+  const operation = path.slice("/local/account-".length);
   const { visitorHash, hasVisitor, member, memberHash, cityAt, saveProfileCity, memberView } = identity;
   const mayUse = (email) => allowed(config, email);
   const lockAccount = (email) => lock("account/" + digest(email));
@@ -74,7 +76,9 @@ export async function accountAction(db, context, identity) {
   async function deliver(email, proof, message, expires) {
     trace("validated", "ok", { template: message.template });
     if (db.pg) {
+      trackMail({ email, operation, template: message.template });
       const job = await db.enqueue({ visitor: visitorHash, proof, email, message, expires, requestId });
+      trackMail({ jobId: job });
       queuedMail.push({ jobId: job, template: message.template });
       return job;
     }
@@ -110,6 +114,7 @@ export async function accountAction(db, context, identity) {
       await deliver(email, digest(token()), { template: "changed" }, Date.now() + 86400000);
     } catch (error) {
       await run("ROLLBACK TO SAVEPOINT password_notice");
+      if (db.pg) trackMail({ reason: error.publicCode || "NOTICE_UNAVAILABLE", jobId: null });
       context.metrics?.inc("mail_password_notice_failed");
       trace("queued", "failed", { template: "changed", code: error.publicCode });
     }
@@ -135,9 +140,10 @@ export async function accountAction(db, context, identity) {
     if (db.pg) check(key, "Нужен идентификатор команды");
     const replay = await db.previous?.(visitorHash, path, key, b);
     if (replay) return replay;
+    const recover = path === "/local/account-recover";
+    if (db.pg) trackMail({ email, operation, template: recover ? "recovery" : "register" });
     await lockAccount(email);
     const account = await findAccount(email);
-    const recover = path === "/local/account-recover";
     if (recover) {
       await throttle(email);
       if (!account || !mayUse(email)) {
