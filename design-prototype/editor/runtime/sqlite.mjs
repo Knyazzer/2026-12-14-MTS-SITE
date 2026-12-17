@@ -6,12 +6,14 @@ import { examples } from "../fixtures.mjs";
 import { defaults } from "../shared.mjs";
 import { check, digest } from "./common.mjs";
 import { participantAuthor } from "./auth.mjs";
+import { foldUserSearch } from "./user-search.mjs";
 
 export function sqliteStore(folder, publicOrigin) {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   check((statSync(folder).mode & 0o077) === 0, "Нужна личная папка для базы");
   const db = new DatabaseSync(join(folder, "radio.sqlite"));
   db.function("participant_author", { deterministic: true }, participantAuthor);
+  db.function("user_search_fold", { deterministic: true }, foldUserSearch);
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=2000;
  CREATE TABLE IF NOT EXISTS admin(id INTEGER PRIMARY KEY CHECK(id=1), login TEXT NOT NULL,salt TEXT NOT NULL,hash BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);

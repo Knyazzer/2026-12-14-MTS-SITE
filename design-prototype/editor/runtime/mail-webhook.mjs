@@ -14,6 +14,19 @@ const deliveryReasons = new Set([
   "err_delivery_failed", "err_spam_skipped", "err_lost", "err_no_dns", "err_no_smtp", "err_giveup", "err_internal",
 ]);
 
+export function parseDeliveryEvent(data) {
+  if (typeof data?.job_id !== "string" || !uniSenderJobId.test(data.job_id) || !statuses.includes(data.status)) return null;
+  if (typeof data.event_time !== "string" || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(data.event_time)) return null;
+  const at = Date.parse(data.event_time.replace(" ", "T") + "Z");
+  if (!Number.isSafeInteger(at) || at > Date.now() + 300000) return null;
+  const localId = typeof data.metadata?.mts_message_id === "string" ? messageId.exec(data.metadata.mts_message_id)?.[1] : null;
+  const detail = data.delivery_info?.delivery_status;
+  const reply = typeof data.delivery_info?.destination_response === "string"
+    ? /^\s*([245]\d\d)(?:\s|$|-)/.exec(data.delivery_info.destination_response)?.[1] : null;
+  return { local_id: localId, job_id: data.job_id, email: normalizeMailAddress(data.email), status: data.status, at,
+    reason: deliveryReasons.has(detail) ? detail : null, smtp: reply ? Number(reply) : null };
+}
+
 export function readMailDelivery(bytes, secret) {
   const raw = bytes.toString("utf8");
   let payload;
@@ -29,17 +42,8 @@ export function readMailDelivery(bytes, secret) {
   check(Array.isArray(groups) && groups.length === 1 && Array.isArray(groups[0]?.events), "Некорректное уведомление");
   return groups[0].events.flatMap((event) => {
     if (event?.event_name !== "transactional_email_status") return [];
-    const data = event.event_data;
-    if (typeof data?.job_id !== "string" || !uniSenderJobId.test(data.job_id) || !statuses.includes(data.status)) return [];
-    if (typeof data.event_time !== "string" || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(data.event_time)) return [];
-    const at = Date.parse(data.event_time.replace(" ", "T") + "Z");
-    if (!Number.isSafeInteger(at) || at > Date.now() + 300000) return [];
-    const localId = typeof data.metadata?.mts_message_id === "string" ? messageId.exec(data.metadata.mts_message_id)?.[1] : null;
-    const detail = data.delivery_info?.delivery_status;
-    const reply = typeof data.delivery_info?.destination_response === "string"
-      ? /^\s*([245]\d\d)(?:\s|$|-)/.exec(data.delivery_info.destination_response)?.[1] : null;
-    return [{ local_id: localId, job_id: data.job_id, email: normalizeMailAddress(data.email), status: data.status, at,
-      reason: deliveryReasons.has(detail) ? detail : null, smtp: reply ? Number(reply) : null }];
+    const delivery = parseDeliveryEvent(event.event_data);
+    return delivery ? [delivery] : [];
   });
 }
 

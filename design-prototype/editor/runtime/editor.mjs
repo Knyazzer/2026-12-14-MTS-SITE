@@ -3,14 +3,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chatBlockKey, chatModerator, regions, keyFor, onAir, phaseAt } from "../shared.mjs";
 import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "../answer-draw.mjs";
-import { profileCities, profileCityAt } from "../profile-cities.mjs";
+import { profileCities } from "../profile-cities.mjs";
 import { adminRevocation, binding, participantAuthor, readAdminSession } from "./auth.mjs";
 import { inviteParticipant } from "./account.mjs";
 import { check, string, configOf, digest, token, unpack } from "./common.mjs";
 import { dailyReport } from "./daily-report.mjs";
-import { mailAddresses, mailAddressHistory } from "./mail-history.mjs";
+import { mailAddresses, mailAddressHistory, registrationRequests } from "./mail-history.mjs";
 import { operationId } from "./operations.mjs";
 import { uniSenderJobId } from "./unisender.mjs";
+import { listUsers } from "./user-search.mjs";
 
 export async function editor(db, context) {
   const { get, all, run, insert } = db;
@@ -127,38 +128,8 @@ export async function editor(db, context) {
     const replay = await db.previous?.(sid, path, key, b);
     if (replay) return replay;
   }
-  if (!post && path === "/admin/api/users") {
-    const requestedPage = query.get("page") ?? "1";
-    check(/^[1-9]\d{0,8}$/.test(requestedPage), "Проверьте номер страницы");
-    const term = string(query.get("q") ?? "", 160).toLowerCase();
-    check(!term.includes("\0"), "Проверьте запрос поиска");
-    const where = term ? " WHERE a.email LIKE ? ESCAPE '!'" : "";
-    const params = term ? ["%" + term.replace(/[!%_]/g, "!$&") + "%"] : [];
-    const { count } = await get("SELECT COUNT(*) AS count FROM participant_accounts a" + where, ...params);
-    const total = Number(count);
-    const limit = 50;
-    const pages = Math.max(1, Math.ceil(total / limit));
-    const page = Math.min(Number(requestedPage), pages);
-    const rows = await all(`SELECT a.email,a.profile,a.consent_at,c.city AS saved_city,r.granted_by
-      FROM participant_accounts a LEFT JOIN participant_cities c ON c.email=a.email
-      LEFT JOIN participant_admins r ON r.email=a.email` + where +
-      " ORDER BY a.email LIMIT ? OFFSET ?", ...params, limit, (page - 1) * limit);
-    const users = rows.map((row) => {
-      const { first, last, company, city, cityName } = JSON.parse(row.profile);
-      const currentCity = profileCityAt(row.saved_city ?? city, config.foreignCities);
-      const initial = initialAdmins.has(row.email);
-      return {
-        email: row.email,
-        name: [first, last].join(" ").trim(),
-        company: company ?? "",
-        city: currentCity?.name ?? cityName ?? "",
-        migrated: row.consent_at === null,
-        admin: initial || Boolean(row.granted_by),
-        canRevokeAdmin: !initial && row.granted_by === admin.member.email,
-      };
-    });
-    return send({ users, total, page, pages });
-  }
+  if (!post && path === "/admin/api/users")
+    return send(await listUsers(db, query, config.foreignCities, initialAdmins, admin.member.email));
   if (!post && path === "/admin/api/mail") {
     if (!db.pg) return send({ managed: false, jobs: [] });
     const term = (query.get("id") ?? "").trim();
@@ -173,6 +144,8 @@ export async function editor(db, context) {
   }
   if (!post && path === "/admin/api/mail-addresses") return send(await mailAddresses(db, query, context.deliveryTracking));
   if (!post && path === "/admin/api/mail-address") return send(await mailAddressHistory(db, query));
+  if (!post && path === "/admin/api/registration-requests") return send(await registrationRequests(db, query));
+  if (!post && path === "/admin/api/registration-history") return send(await mailAddressHistory(db, query, true));
   async function decorateStories(rows) {
     const byId = new Map(rows.filter((r) => r.kind === "stories").map((r) => [r.id, r]));
     if (!byId.size) return;

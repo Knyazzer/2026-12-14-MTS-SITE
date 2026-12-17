@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleCheck, CircleX, Clock3 } from "lucide-react";
 
 const templates = {
   register: "Подтверждение почты", recovery: "Восстановление доступа",
@@ -8,15 +8,16 @@ const templates = {
 const timestamp = new Intl.DateTimeFormat("ru-RU", {
   day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "Europe/Moscow",
 });
-const formatTime = (value) => timestamp.format(Number(value));
+export const formatTime = (value) => timestamp.format(Number(value));
 const labels = {
   no_history: "Истории писем пока нет", no_message: "Письмо не сформировано",
-  rejected: "Ошибка запроса", queued: "В очереди", sending: "Передаём провайдеру",
+  rejected: "Ошибка заявки", queued: "В очереди", sending: "Передаём провайдеру", prepared: "Письмо сформировано",
   accepted: "Принято UniSender", sent: "Отправлено UniSender",
   delivered: "Принято почтовым сервером", soft_bounced: "Доставка задерживается",
   hard_bounced: "Доставка отклонена", failed: "Ошибка отправки", expired: "Срок отправки истёк",
+  awaiting_confirmation: "Ждёт подтверждения", link_expired: "Ссылка истекла", login_failed: "Ошибка входа",
 };
-const problems = new Set(["rejected", "soft_bounced", "hard_bounced", "failed", "expired"]);
+const problems = new Set(["rejected", "soft_bounced", "hard_bounced", "failed", "expired", "link_expired", "login_failed"]);
 const reasons = {
   AUTH_ADDRESS_NOT_ALLOWED: "Адрес вне списка разрешённых", EMAIL_ALREADY_REGISTERED: "Аккаунт уже зарегистрирован",
   AUTH_REGISTRATION_PENDING: "У участника уже есть действующая ссылка подтверждения",
@@ -30,9 +31,13 @@ const reasons = {
   blocked: "Адрес заблокирован провайдером", recipient_rejected: "Провайдер отклонил получателя",
   err_user_unknown: "Почтовый сервер не нашёл адрес",
   err_mailbox_full: "Почтовый ящик переполнен", err_spam_rejected: "Письмо отклонено антиспамом",
+  AUTH_NO_ACCOUNT: "Аккаунт ещё не зарегистрирован",
+  AUTH_CONSENT_CHANGED: "Требуется подтверждение актуальных условий",
+  AUTH_SWITCH_ACCOUNT: "В браузере открыт другой аккаунт",
+  configuration: "Не удалось сформировать письмо",
 };
 
-function useReport(api, route, onSessionExpired, refresh = 0) {
+export function useReport(api, route, onSessionExpired, refresh = 0) {
   const [result, setResult] = useState(null);
   useEffect(() => {
     if (!route) return;
@@ -49,13 +54,17 @@ function useReport(api, route, onSessionExpired, refresh = 0) {
   return result?.route === route ? { ...result, loading: result.refresh !== refresh } : { loading: Boolean(route) };
 }
 
-function Status({ status }) {
+export function MailStatus({ status, withIcon = false }) {
   const tone = status === "delivered" ? "success" : problems.has(status) ? "problem" :
+    status === "awaiting_confirmation" ? "waiting" :
     status === "no_history" || status === "no_message" ? "neutral" : "pending";
-  return <span className="mailBadge" data-tone={tone}>{labels[status] || status}</span>;
+  const Icon = tone === "success" ? CircleCheck : tone === "problem" ? CircleX : Clock3;
+  return <span className="mailBadge" data-tone={tone}>
+    {withIcon && <Icon aria-hidden="true" />}{labels[status] || status}
+  </span>;
 }
 
-function PageControls({ data, onPage }) {
+export function MailPageControls({ data, onPage }) {
   if (data.pages <= 1) return null;
   return <div className="pager">
     <button disabled={data.page <= 1} onClick={() => onPage(data.page - 1)}>Назад</button>
@@ -64,44 +73,58 @@ function PageControls({ data, onPage }) {
   </div>;
 }
 
-function MailRequest({ record }) {
+export function MailRequest({ record, registration = false, currentStatus, activeExpires }) {
   const { job, timeline, operation, status, created } = record;
-  const actionTitle = { invite: "Письмо для регистрации", resend: "Повтор подтверждения почты" }[operation];
+  const actionTitle = {
+    invite: "Ручная регистрация", resend: "Повтор подтверждения почты",
+    register: "Подтверждение регистрации", login: "Попытка входа", complete: "Завершение регистрации",
+  }[operation];
   const knownRequest = operation !== "archived";
   const events = [];
-  if (knownRequest) events.push({ at: created, label: "Запрос получен сайтом" });
+  const providerAccepted = timeline.some(step => step.source === "provider" && step.status === "accepted");
+  if (knownRequest) events.push({ at: created, label: registration ? "Заявка получена" : "Запрос получен сайтом" });
   if (job?.created) events.push({ at: job.created, label: "Задание добавлено в очередь" });
   if (timeline.length) {
     for (const step of timeline) {
+      if (step.source === "worker" && step.status === "sent" && providerAccepted) continue;
       const label = step.source === "worker" && step.status === "sent" ? labels.accepted :
         step.source === "worker" && step.status === "queued" ? "Назначена повторная отправка" :
         labels[step.status] || step.status;
-      events.push({ at: step.at, label, reason: reasons[step.reason], attempt: step.attempt, smtp: step.smtp });
+      events.push({ at: step.at, label, reason: reasons[step.reason], attempt: step.attempt, smtp: step.smtp,
+        problem: problems.has(step.status) });
     }
   }
-  if (job?.finished_at && !timeline.some(step => step.source === "worker")) {
+  if (job?.finished_at && !providerAccepted && !timeline.some(step => step.source === "worker" && step.status !== "prepared")) {
     events.push({ at: job.finished_at, label: labels[job.state === "sent" ? "accepted" : job.state],
-      reason: reasons[job.provider_reason || job.reason] });
+      reason: reasons[job.provider_reason || job.reason], problem: problems.has(job.state) });
   }
   if (job?.provider_at && !timeline.some(step => step.source === "provider" && step.status === job.provider_status))
-    events.push({ at: job.provider_at, label: labels[job.provider_status] });
-  if (!job) events.push({ at: created, label: labels[status], reason: reasons[record.reason] });
+    events.push({ at: job.provider_at, label: labels[job.provider_status], problem: problems.has(job.provider_status) });
+  if (!job) events.push({ at: created, label: labels[operation === "login" ? "login_failed" : status],
+    reason: reasons[record.reason], problem: problems.has(status) });
   events.sort((a, b) => Math.max(a.at, created) - Math.max(b.at, created));
+  if (currentStatus === "awaiting_confirmation" && activeExpires)
+    events.push({ label: "Ждём подтверждения почты", reason: "Ссылка действует до " + formatTime(activeExpires) + " МСК" });
+  if (currentStatus === "link_expired" && status !== "expired")
+    events.push({ at: record.expires, label: "Срок ссылки истёк", problem: true });
 
   const requestId = job?.request_id || (knownRequest ? record.id : null);
   return <article className="mailRequest stack">
     <div className="mailRequestHead">
       <strong>{actionTitle || templates[record.template] || "Письмо"}</strong>
-      <Status status={status} />
+      <MailStatus status={currentStatus || status} withIcon={registration} />
     </div>
-    <ol className="mailTimeline">
+    <ol className={registration ? "mailTimeline registrationTimeline" : "mailTimeline"}>
       {events.map((event, index) => <li key={index}>
-        <time>{formatTime(Number(event.at))} МСК</time>
+        {registration && (event.problem ? <CircleX className="registrationEventError" aria-hidden="true" />
+          : event.at ? <CircleCheck className="registrationEventDone" aria-hidden="true" />
+          : <Clock3 className="registrationEventWaiting" aria-hidden="true" />)}
         <div>
           <strong>{event.label}</strong>
           {event.reason && <small>{event.reason}</small>}
-          {event.attempt > 0 && <small>Попытка {event.attempt}</small>}
+          {event.attempt > 0 && (!registration || event.attempt > 1) && <small>Попытка {event.attempt}</small>}
         </div>
+        {event.at && <time dateTime={new Date(Number(event.at)).toISOString()}>{formatTime(event.at)} МСК</time>}
       </li>)}
     </ol>
     <details className="mailTechnical">
@@ -134,7 +157,7 @@ function AddressHistory({ email, api, onSessionExpired, refresh }) {
     {data.requests.length ? data.requests.map(record =>
       <MailRequest key={record.id} record={record} />)
       : <p>Сохранённых запросов на письма по этому адресу пока нет.</p>}
-    <PageControls data={data} onPage={setPage} />
+    <MailPageControls data={data} onPage={setPage} />
   </div>;
 }
 
@@ -229,7 +252,7 @@ export function MailPanel({ api, onSessionExpired }) {
                   {expanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
                   <span>{email}</span>
                 </button></th>
-                <td><Status status={status} /></td>
+                <td><MailStatus status={status} /></td>
               </tr>
               <tr id={detailsId} hidden={!expanded}>
                 <td colSpan={2}>{expanded && <AddressHistory email={email} api={api} onSessionExpired={onSessionExpired}
@@ -241,7 +264,7 @@ export function MailPanel({ api, onSessionExpired }) {
       </div>}
       {data && (data.total > 0 ? <div className="between mailPages">
         <small>Адресов {data.total.toLocaleString("ru-RU")}</small>
-        <PageControls data={data} onPage={changePage} />
+        <MailPageControls data={data} onPage={changePage} />
       </div> : <p>Адреса по заданным условиям не найдены.</p>)}
       <MailLookup api={api} onSessionExpired={onSessionExpired} />
     </>}

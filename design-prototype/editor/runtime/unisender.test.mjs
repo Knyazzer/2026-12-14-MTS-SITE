@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createUniSenderTransport } from "./unisender.mjs";
+import { parseDeliveryReport } from "./mail-delivery-report.mjs";
 
 const smtp = new URL("smtp://test-user:test-key@smtp.go2.unisender.ru:587");
 const sender = { address: "noreply@example.org", name: "Radio" };
@@ -55,4 +56,18 @@ test("Recipient suppression is preserved without retrying an unavailable recipie
   await assert.rejects(transport.sendMail(letter), { mailFailure: "rejected",
     provider: { http: 400, code: 204, jobId: null, reason: "permanent_unavailable" } });
   assert.equal(fetcher.mock.callCount(), 1);
+});
+
+test("Delivery reports accept only the site sender and retain technical outcomes", () => {
+  const rows = [
+    "event_time,job_id,from_email,status,delivery_status,destination_response",
+    '2026-01-01 11:00:00,fixture-job-123,radio@radiomts.ru,hard_bounced,err_spam_rejected,"550 policy, ""blocked""\r\ncontact admin"',
+    "2026-01-01 11:00:00,fixture-job-456,other@example.org,delivered,ok_delivered,250 ok",
+    "2026-01-01 11:00:00,fixture-job-123,radio@radiomts.ru,opened,ok_read,",
+  ];
+  assert.deepEqual(parseDeliveryReport("\uFEFF" + rows.join("\r\n") + "\r\n", "radio@radiomts.ru"), {
+    count: 3, data: [{ local_id: null, job_id: "fixture-job-123", email: null, status: "hard_bounced",
+      at: Date.parse("2026-01-01T11:00:00Z"), reason: "err_spam_rejected", smtp: 550 }],
+  });
+  assert.throws(() => parseDeliveryReport("invalid,header\n", "radio@radiomts.ru"), /report_header/);
 });

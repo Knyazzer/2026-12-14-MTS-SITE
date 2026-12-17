@@ -30,6 +30,7 @@ import {
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 import { MailPanel } from "./mail-panel";
+import { Registrations } from "./registration-panel";
 import { command, watch, rankStories } from "./stream";
 import { dailyColumns, moscowDay } from "./daily-report.mjs";
 const sidebarSections = ["tracks", "stories", "chat", "users", "stats", "settings"];
@@ -959,50 +960,35 @@ function Queue(props) {
     </div>
   );
 }
-function RegistrationInvite({ onSessionExpired }) {
-  const [email, setEmail] = state("");
-  const [sending, setSending] = state(false);
-  const [error, setError] = state("");
-  const [notice, setNotice] = state("");
-  const inFlight = ref(false);
-  async function submit(event) {
+function Users({ canInvite, ...props }) {
+  const [view, choose] = state("registered");
+  if (!canInvite) return <RegisteredUsers {...props} />;
+  const tabs = [["registered", "Зарегистрированные"], ["requests", "Заявки на регистрацию"]];
+  function navigate(event) {
+    const keys = { Home: "registered", End: "requests" };
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setSending(true);
-    setError("");
-    setNotice("");
-    const recipient = email.trim().toLowerCase();
-    try {
-      await api("account-invite", { email: recipient });
-      setEmail("");
-      setNotice(`Письмо с подтверждением для ${recipient} поставлено в очередь.`);
-    } catch (problem) {
-      if (problem.status === 401) onSessionExpired();
-      else setError(problem.status ? problem.message : "Не удалось получить ответ сайта. Проверьте очередь перед повторной отправкой.");
-    } finally {
-      inFlight.current = false;
-      setSending(false);
-    }
+    const next = keys[event.key] || (view === "registered" ? "requests" : "registered");
+    choose(next);
+    document.getElementById("users-tab-" + next).focus();
   }
-  return (
-    <details className="paper registrationInvite">
-      <summary>Отправить письмо для регистрации</summary>
-      <form className="usersSearch" onSubmit={submit} aria-busy={sending}>
-        <label>
-          Рабочая почта участника
-          <input type="email" maxLength={160} value={email} onChange={(event) => setEmail(event.target.value)}
-            required disabled={sending} aria-describedby={error ? "registration-invite-error" : undefined} />
-        </label>
-        <button type="submit" className="primary" disabled={sending}>{sending ? "Ставим в очередь…" : "Отправить письмо"}</button>
-      </form>
-      {error && <p id="registration-invite-error" role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
-    </details>
-  );
+  return <section className="stack registrationPage">
+    <h1>{sections.users}</h1>
+    <div className="registrationTabs" role="tablist" aria-label={sections.users} onKeyDown={navigate}>
+      {tabs.map(([key, title]) => <button key={key} type="button" role="tab" id={"users-tab-" + key}
+        tabIndex={view === key ? 0 : -1} aria-selected={view === key} aria-controls={"users-panel-" + key}
+        onClick={() => choose(key)}>{title}</button>)}
+    </div>
+    <div role="tabpanel" id="users-panel-registered" aria-labelledby="users-tab-registered" hidden={view !== "registered"}>
+      {view === "registered" && <RegisteredUsers {...props} embedded />}
+    </div>
+    <div role="tabpanel" id="users-panel-requests" aria-labelledby="users-tab-requests" hidden={view !== "requests"}>
+      {view === "requests" && <Registrations api={api} onSessionExpired={props.onSessionExpired} />}
+    </div>
+  </section>;
 }
-function Users({ onSessionExpired, mutate, busy, canInvite }) {
-  const [email, setEmail] = state("");
+function RegisteredUsers({ onSessionExpired, mutate, busy, embedded = false }) {
+  const [search, setSearch] = state("");
   const [resetUser, selectResetUser] = state(null);
   const [resetError, setResetError] = state("");
   const [request, setRequest] = state({ page: 1, search: "" });
@@ -1047,23 +1033,26 @@ function Users({ onSessionExpired, mutate, busy, canInvite }) {
   return (
     <section className="stack usersPanel" aria-labelledby="users-title">
       <div className="between heading">
-        <h1 id="users-title" tabIndex={-1} ref={heading}>{sections.users}</h1>
+        {embedded ? <h2 id="users-title" className="registrationSrOnly" tabIndex={-1} ref={heading}>Зарегистрированные пользователи</h2>
+          : <h1 id="users-title" tabIndex={-1} ref={heading}>{sections.users}</h1>}
         <button onClick={() => load(data?.page ?? request.page)} disabled={!result}>
           <RotateCw aria-hidden="true" /> Обновить
         </button>
       </div>
-      {canInvite && <RegistrationInvite onSessionExpired={onSessionExpired} />}
       <form className="usersSearch" role="search" onSubmit={(event) => {
         event.preventDefault();
-        load(1, email.trim());
+        load(1, search.trim());
       }}>
         <label>
-          Поиск по почте
-          <input type="search" value={email} onChange={(event) => setEmail(event.target.value)} maxLength={160} />
+          Поиск пользователей
+          <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
+            placeholder="Имя, фамилия, компания, город, роль или почта" maxLength={160}
+            aria-describedby="users-search-hint" />
         </label>
         <button>Найти</button>
-        {request.search && <button type="button" onClick={() => { setEmail(""); load(1, ""); }}>Сбросить</button>}
+        {(search || request.search) && <button type="button" onClick={() => { setSearch(""); load(1, ""); }}>Сбросить</button>}
       </form>
+      <small id="users-search-hint">Можно сочетать несколько условий, например «МТС Минск» или «администратор @mts.ru».</small>
       <small role="status">
         {data ? `${request.search ? "Найдено" : "Всего"} · ${data.total.toLocaleString("ru-RU")}` :
           !failed && "Загружаем список…"}
@@ -1105,7 +1094,7 @@ function Users({ onSessionExpired, mutate, busy, canInvite }) {
             </li>
           ))}
         </ul>
-      ) : <p className="paper empty">{request.search ? "Пользователи с такой почтой не найдены" : "Пока нет зарегистрированных пользователей"}</p>)}
+      ) : <p className="paper empty">{request.search ? "По этому запросу никого не нашли. Попробуйте сократить запрос." : "Пока нет зарегистрированных пользователей"}</p>)}
       {data?.pages > 1 && (
         <div className="pager" role="group" aria-label="Страницы списка пользователей">
           <button disabled={data.page === 1} onClick={() => paginate(data.page - 1)}>

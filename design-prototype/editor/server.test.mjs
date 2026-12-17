@@ -11,11 +11,60 @@ import { editorServer } from "./server.mjs";
 import { answerSnapshot, eligibleAnswers } from "./answer-draw.mjs";
 import { regions, defaults, phaseAt, topTracks, csv, queues, maxDocumentBytes } from "./shared.mjs";
 import { profileCities } from "./profile-cities.mjs";
+import { foldUserSearch, listUsers } from "./runtime/user-search.mjs";
 import { moscowDay } from "./daily-report.mjs";
 import { storyProfanityError } from "../story-text.mjs";
 
 const staffEmail = "editor@mts.ru";
 const initialAdmins = new Set([staffEmail]);
+
+test("Поиск пользователей по профилю, роли и домену с сортировкой перед пагинацией", async () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.function("user_search_fold", { deterministic: true }, foldUserSearch);
+    db.exec(`CREATE TABLE participant_accounts(email TEXT PRIMARY KEY, profile TEXT, consent_at INTEGER);
+      CREATE TABLE participant_cities(email TEXT PRIMARY KEY, city INTEGER);
+      CREATE TABLE participant_admins(email TEXT PRIMARY KEY, granted_by TEXT)`);
+    const insert = db.prepare("INSERT INTO participant_accounts VALUES(?,?,1)");
+    function user(email, first, last, company = "МТС", city = 0, cityName) {
+      insert.run(email, JSON.stringify({ first, last, company, city, cityName }));
+    }
+    user("z-exact@mts.ru", "Семён", "Орлов");
+    user("b-prefix@mts.ru", "Семёнов", "Белов");
+    user("a-contains@mts.ru", "Алиса", "Семёнова");
+    user("service@notmts.ru", "Олег", "Ким", "Другое");
+    user("manager@mts.ru", "Алёна", "Чжан", "МТС Retail");
+    user("archive@mts.ru", "Анна", "Сергеева", "Архив", -1, "Орёл");
+    db.prepare("INSERT INTO participant_cities VALUES(?,?)").run("manager@mts.ru", profileCities.length);
+    db.prepare("INSERT INTO participant_admins VALUES(?,?)").run("manager@mts.ru", staffEmail);
+    const admins = new Set(["z-exact@mts.ru", staffEmail]);
+    const search = (q, page = "1") => listUsers({
+      get: (sql, ...args) => db.prepare(sql).get(...args),
+      all: (sql, ...args) => db.prepare(sql).all(...args),
+    }, new URLSearchParams({ q, page }), [["Минск", "Беларусь"]], admins, staffEmail);
+    const emails = async (q) => (await search(q)).users.map(({ email }) => email);
+    assert.deepEqual(await emails("СЕМЕН"), ["z-exact@mts.ru", "b-prefix@mts.ru", "a-contains@mts.ru"]);
+    assert.deepEqual(await emails("мтс минск"), ["manager@mts.ru"]);
+    assert.deepEqual(await emails("орел"), ["archive@mts.ru"]);
+    assert.deepEqual(await emails("АЛЕНА ЧЖАН"), ["manager@mts.ru"]);
+    assert.deepEqual(new Set(await emails("админ @mts.ru")), new Set(["z-exact@mts.ru", "manager@mts.ru"]));
+    assert.equal((await search("участник")).total, 4);
+    assert.equal((await search("mts.ru")).total, 5);
+    assert.equal((await search("алена москва")).total, 0);
+    assert.equal((await search("%")).total, 0);
+    assert.equal((await search("manager@mts.ru")).users[0].canRevokeAdmin, true);
+    for (let i = 0; i < 50; i++) user(`page-${String(i).padStart(2, "0")}@mts.ru`, "Семёнов", "Белов");
+    const first = await search("семен");
+    const second = await search("семен", "999");
+    assert.equal(first.total, 53);
+    assert.equal(first.users[0].email, "z-exact@mts.ru");
+    assert.equal(first.users.length, 50);
+    assert.equal(second.page, 2);
+    assert.equal(second.users.length, 3);
+    assert.ok(second.users.every(({ email }) => first.users.every((row) => row.email !== email)));
+  } finally { db.close(); }
+});
+
 function existingStaffSession(dir) {
   const secret = randomBytes(32).toString("hex");
   const profile = JSON.stringify({ email: staffEmail, first: "Мария", last: "Орлова", city: 0, company: "МТС", verified: true });
