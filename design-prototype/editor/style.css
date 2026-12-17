@@ -717,6 +717,84 @@ button.aired {
   font: 500 24px Wide;
   color: var(--ink);
 }
+.dailyReport {
+  min-width: 0;
+}
+.dailyControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+.dailyControls label:not(.dailyToggle) {
+  max-width: 360px;
+  flex: 1 1 190px;
+}
+.dailyToggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding-block: 12px;
+  cursor: pointer;
+}
+.dailySummary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+.dailySummary > div {
+  display: grid;
+  gap: 4px;
+  background: var(--soft, #f2f3f7);
+  padding: 14px;
+  border-radius: 12px;
+}
+.dailySummary strong {
+  font: 500 24px Wide;
+}
+.dailySummary span {
+  color: var(--muted);
+}
+.dailyTableScroll {
+  overflow: auto;
+  width: 100%;
+}
+.dailyTable {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+.dailyTable th, .dailyTable td {
+  padding: 10px;
+  text-align: center;
+  border-bottom: 1px solid var(--line);
+  min-width: 100px;
+  white-space: normal;
+}
+.dailyTable th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 225px;
+  max-width: 260px;
+  text-align: left;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+.dailyTable th small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+.dailyTable td {
+  color: var(--muted);
+}
+.dailyTable td.hasCount, .dailyTable .dailyTotal td {
+  color: var(--ink);
+  font-weight: 500;
+}
 .metric {
   display: grid;
   grid-template-columns: 1fr auto;

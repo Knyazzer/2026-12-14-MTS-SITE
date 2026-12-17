@@ -17,7 +17,7 @@ function write(file, bytes, type) {
   fs.writeFileSync(path.join(output, file), bytes);
   const meta = { type, size: bytes.length };
   if (type.startsWith("text/") || type === "image/svg+xml") {
-    const compressed = gzipSync(bytes, { level: 9 });
+    const compressed = gzipSync(bytes, { level: 9, memLevel: 6 });
     fs.writeFileSync(path.join(output, file + ".gz"), compressed);
     meta.gzip = compressed.length;
   }

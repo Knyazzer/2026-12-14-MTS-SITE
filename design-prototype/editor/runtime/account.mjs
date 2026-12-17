@@ -259,9 +259,10 @@ export async function accountAction(db, context, identity) {
         !(b.consent === true && b.consentVersion === latestConsent)) {
       accountError(409, "AUTH_CONSENT_CHANGED", "Условия изменились. Подтверди актуальное согласие.");
     }
-    await run(`INSERT INTO participant_accounts(email,profile,password_salt,password_hash,consent_version,consent_at)
-      VALUES(?,?,?,?,?,?)`, link.email, JSON.stringify(pending.profile), ...record, latestConsent,
-      pending.consent === latestConsent ? pending.at : Date.now());
+    const registeredAt = Date.now();
+    await run(`INSERT INTO participant_accounts(email,profile,password_salt,password_hash,consent_version,consent_at,registered_at)
+      VALUES(?,?,?,?,?,?,?)`, link.email, JSON.stringify(pending.profile), ...record, latestConsent,
+      pending.consent === latestConsent ? pending.at : registeredAt, registeredAt);
     if (cityAt(pending.profile.city) && !await get("SELECT 1 FROM participant_cities WHERE email=?", link.email))
       await saveProfileCity(link.email, pending.profile.city);
     await revokeActions(link.email, ["register"]);

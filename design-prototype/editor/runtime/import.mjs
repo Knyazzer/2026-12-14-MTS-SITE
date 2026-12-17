@@ -21,6 +21,7 @@ const tables = { ...required, participant_cities: "email,city", site_documents: 
   participant_accounts: "email,profile,password_salt,password_hash,consent_version,consent_at",
   participant_auth_actions: "hash,email,purpose,data,expires", participant_admins: "email,granted_by",
   map_votes: "author,city,region,fx" };
+const newerColumns = { site_documents: "revision", participant_accounts: "registered_at", map_votes: "created" };
 
 function fingerprint(values) {
   const hash = createHash("sha256");
@@ -36,8 +37,8 @@ function fingerprint(values) {
 async function copyTable(client, source, table, columnList) {
   const columns = columnList.split(",");
   const actual = source.prepare("PRAGMA table_xinfo(" + table + ")").all().map((r) => r.name);
-  if (table === "site_documents" && actual.includes("revision")) {
-    columns.push("revision");
+  if (actual.includes(newerColumns[table])) {
+    columns.push(newerColumns[table]);
     columnList = columns.join(",");
   }
   if (actual.sort().join(",") !== columns.slice().sort().join(",")) {

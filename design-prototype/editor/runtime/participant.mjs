@@ -195,7 +195,7 @@ export async function participant(db, context) {
     const region = city && mapRegionOf([city.name, city.region?.fullname, city.region?.district]);
     check(region != null && Number.isSafeInteger(b.fx) && b.fx >= 0 && b.fx < 15, "Выберите город и звук из списка");
     await rate("map-vote/" + author, 20, 60000);
-    await run("INSERT INTO map_votes(author,city,region,fx) VALUES(?,?,?,?)", author, b.city, region, b.fx);
+    await run("INSERT INTO map_votes(author,city,region,fx,created) VALUES(?,?,?,?,?)", author, b.city, region, b.fx, Date.now());
     await db.emit?.("user:" + author, { type: "mine" });
     return send({ vote: { city: b.city, region, fx: b.fx } });
   }
@@ -214,7 +214,9 @@ export async function participant(db, context) {
       if (storyReader !== visitorStoryReader) {
         await run("DELETE FROM story_likes WHERE story=? AND author=?", b.story, visitorStoryReader);
       }
-      await run("INSERT INTO story_likes(story,author) VALUES(?,?) ON CONFLICT DO NOTHING", b.story, storyReader);
+      const added = await run("INSERT INTO story_likes(story,author) VALUES(?,?) ON CONFLICT DO NOTHING", b.story, storyReader);
+      if (added.changes && member)
+        await run("INSERT INTO events VALUES(?,?,?,?)", author, "storyLike", String(b.story), Date.now());
     } else {
       await run("DELETE FROM story_likes WHERE story=? AND author IN (?,?)", b.story, storyReader, visitorStoryReader);
     }
@@ -236,6 +238,7 @@ export async function participant(db, context) {
         "jingle",
         "jingleSave",
         "map",
+        "doorOpen",
       ].includes(b.name),
     );
     const value = string(b.value ?? "", 60);
@@ -249,6 +252,7 @@ export async function participant(db, context) {
       jingle: /^[0-8],[0-6],[0-7]$/,
       jingleSave: /^$/,
       map: /^[0-7],(?:[0-9]|1[0-4])$/,
+      doorOpen: /^(?:[1-9]|1[0-2])$/,
     };
     check(events[b.name].test(value));
     if (b.name === "map" && await get("SELECT 1 FROM events WHERE author=? AND name='map'", author))
@@ -355,6 +359,7 @@ export async function participant(db, context) {
       409,
     );
     const { author: a, kind: k, status, ...info } = row;
+    info.created = old.created;
     await run("UPDATE entries SET data=?,rev=rev+1 WHERE id=?", JSON.stringify(info), old.id);
     return send({ id: old.id });
   }

@@ -20,7 +20,7 @@ export function sqliteStore(folder, publicOrigin) {
  CREATE INDEX IF NOT EXISTS participant_sessions_email ON participant_sessions(lower(json_extract(profile,'$.email')));
  CREATE TABLE IF NOT EXISTS participant_accounts(
    email TEXT PRIMARY KEY, profile TEXT NOT NULL, password_salt TEXT, password_hash TEXT,
-   consent_version TEXT, consent_at INTEGER, CHECK ((password_salt IS NULL) = (password_hash IS NULL))
+   consent_version TEXT, consent_at INTEGER, registered_at INTEGER, CHECK ((password_salt IS NULL) = (password_hash IS NULL))
  );
  CREATE TABLE IF NOT EXISTS participant_admins(
    email TEXT PRIMARY KEY REFERENCES participant_accounts(email) ON DELETE CASCADE,
@@ -39,7 +39,7 @@ export function sqliteStore(folder, publicOrigin) {
  CREATE TABLE IF NOT EXISTS story_likes(story INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,author TEXT NOT NULL,PRIMARY KEY(story,author));
  CREATE TABLE IF NOT EXISTS blocks(author TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS events(author TEXT, name TEXT, value TEXT, created INTEGER);
- CREATE TABLE IF NOT EXISTS map_votes(author TEXT PRIMARY KEY, city INTEGER NOT NULL, region INTEGER NOT NULL, fx INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS map_votes(author TEXT PRIMARY KEY, city INTEGER NOT NULL, region INTEGER NOT NULL, fx INTEGER NOT NULL, created INTEGER);
  CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, data TEXT,rev INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS log(at INTEGER, action TEXT, target INTEGER);`);
   const run = (q, ...a) => db.prepare(q).run(...a),
@@ -59,6 +59,10 @@ export function sqliteStore(folder, publicOrigin) {
     );
   if (!all("PRAGMA table_info(site_documents)").some(({ name }) => name === "revision"))
     db.exec("ALTER TABLE site_documents ADD COLUMN revision TEXT NOT NULL DEFAULT ''");
+  if (!all("PRAGMA table_info(participant_accounts)").some(({ name }) => name === "registered_at"))
+    db.exec("ALTER TABLE participant_accounts ADD COLUMN registered_at INTEGER");
+  if (!all("PRAGMA table_info(map_votes)").some(({ name }) => name === "created"))
+    db.exec("ALTER TABLE map_votes ADD COLUMN created INTEGER");
   for (const { kind, file } of all("SELECT kind,file FROM site_documents WHERE revision=''")) {
     run("UPDATE site_documents SET revision=? WHERE kind=?", digest(file), kind);
   }

@@ -20,6 +20,7 @@ import { startWorker } from "./mail.mjs";
 import { startRelay } from "./relay.mjs";
 import { startGateway } from "./gateway.mjs";
 import { participantMail } from "../participant-code-mail.mjs";
+import { moscowDay } from "../daily-report.mjs";
 
 const origin = "https://mts.test";
 const host = "mts.test";
@@ -83,17 +84,20 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const legacy = { email: "legacy@mts.ru", first: "Мария", last: "Орлова", city: 1, cityName: "Санкт-Петербург",
     company: "МТС", verified: true };
   const legacyAuthor = createHash("sha256").update("participant/" + legacy.email).digest("hex");
+  const midnight = Date.parse(moscowDay() + "T00:00:00+03:00");
+  const day = (offset) => moscowDay(new Date(midnight + offset * 86400000));
   await source.transaction(false, async ({ insert, run }) => {
     run("INSERT INTO site_documents(kind,name,file) VALUES(?,?,?)", "consent", "consent.pdf", pdf);
     run("INSERT INTO participant_cities(email,city) VALUES(?,?)", "first@mts.ru", 1);
     run("INSERT INTO participant_sessions VALUES(?,?,?)", createHash("sha256").update(legacySession).digest("hex"),
       JSON.stringify(legacy), Date.now() + 3600000);
-    run("INSERT INTO map_votes(author,city,region,fx) VALUES(?,?,?,?)", legacyAuthor, 1, 1, 5);
+    run("INSERT INTO map_votes(author,city,region,fx,created) VALUES(?,?,?,?,?)", legacyAuthor, 1, 1, 5, midnight - 1);
     insert({ kind: "cards", status: "pending", author: "fixture", file: bytes, mime: "image/jpeg" });
   });
   source.close();
   const sqlitePath = join(dir, "radio.sqlite");
-  const { imported } = await migrate(owner, { appPassword, sqlitePath });
+  const { imported, version } = await migrate(owner, { appPassword, sqlitePath });
+  assert.equal(version, "007.sql");
   assert.equal(imported.entries, 1);
   assert.equal(imported.map_votes, 1);
   await assert.rejects(migrate(owner, { appPassword, sqlitePath }));
@@ -132,7 +136,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
     return { jobId: "provider-" + jobId, http: 200, code: null };
   } });
   cleanups.push(() => worker.close());
-  async function register(person, email, city) {
+  async function register(person, email, city, consentAt) {
     await person.state();
     const form = { email, first: "Тест", last: "Автор", company: "МТС", city, consent: true };
     const key = randomUUID();
@@ -149,12 +153,18 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
     const token = message.token;
     assert.equal((await guest.send("/local/account-link", { token })).purpose, "register");
     assert.equal((await guest.state()).member, null);
+    if (consentAt !== undefined) {
+      const pending = await pool.query(`UPDATE participant_auth_actions
+        SET data=jsonb_set(data::jsonb,'{at}',to_jsonb($1::bigint))::text
+        WHERE email=$2 AND purpose='register'`, [consentAt, email]);
+      assert.equal(pending.rowCount, 1);
+    }
     const { member } = await person.send("/local/account-complete", { token, password: "012345" });
     assert.equal(member.verified, true);
     await person.send("/local/account-complete", { token, password: "012345" }, 400);
     return job.job;
   }
-  const firstMail = await register(a, "first@mts.ru", 0);
+  const firstMail = await register(a, "first@mts.ru", 0, midnight - 1);
   await register(other, "second@mts.ru", 0);
   await admin.state();
   assert.equal((await admin.send("/local/account-login", { email: "second@mts.ru", password: "012345" })).member.admin, true);
@@ -189,7 +199,6 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.doesNotMatch(JSON.stringify(mail), /@mts|payload|token/);
   assert.equal((await a.send("/local/mail-status", { job: firstMail })).status, "delivered");
 
-  const day = (offset) => new Date(Date.now() + offset * 86400000).toLocaleDateString("sv-SE", { timeZone: "Europe/Moscow" });
   const initialSettings = await admin.send("/admin/api/state");
   const voting = { ...initialSettings.config, start: day(-6), date: day(1), time: "08:00", preview: false };
   await admin.send("/admin/api/settings", { config: voting, version: initialSettings.version });
@@ -207,6 +216,19 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal(stats.metrics.registered, 3);
   assert.equal(stats.metrics.logins, 1);
   assert.ok(stats.events.some((event) => event.name === "map" && event.n === 1));
+  await a.send("/admin/api/daily-report?date=" + day(0), undefined, 401);
+  const todayReport = await admin.send("/admin/api/daily-report?date=" + day(0));
+  const firstActivity = todayReport.users.find((item) => item.email === "first@mts.ru");
+  assert.equal(firstActivity.registered, true);
+  assert.equal(firstActivity.counts.map, 1);
+  assert.equal(todayReport.registered, 2);
+  assert.equal(todayReport.unknownRegistrations, 1);
+  assert.equal(todayReport.totals.login, 1);
+  assert.equal(todayReport.totals.map, 1);
+  const yesterdayReport = await admin.send("/admin/api/daily-report?date=" + day(-1));
+  assert.equal(yesterdayReport.users.some((item) => item.email === "first@mts.ru"), false);
+  assert.equal(yesterdayReport.registered, 0);
+  assert.equal(yesterdayReport.totals.map, 1);
   await admin.send("/admin/api/settings", { config: { ...voting, start: day(-8), date: day(-1) }, version: initialSettings.version + 1 });
   await other.send("/local/map-vote", { city: 0, fx: 2 }, 409);
   await admin.send("/admin/api/settings", { config: initialSettings.config, version: initialSettings.version + 2 });

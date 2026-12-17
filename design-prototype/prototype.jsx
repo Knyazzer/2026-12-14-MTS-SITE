@@ -69,7 +69,7 @@ import { adminPreviewPath, chatModerator, documentUrl, keepPrepositions, regions
 import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./audioMap";
 import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
-import { storyMaxLength, storyMinLength, storyTextError } from "./story-text.mjs";
+import { storyMaxLength, storyMinLength, storyProfanityError, storyTextError } from "./story-text.mjs";
 const Ctx = createContext(null),
   useDemo = () => useContext(Ctx);
 const kv = (k) => ART["img/kv/" + k + ".webp"],
@@ -324,6 +324,7 @@ function App() {
   const visit = (n) => {
     const trace = startInteraction("door_" + n);
     patch((old) => ({ visited: [...new Set([...old.visited, n])] }));
+    trackEvent("doorOpen", n);
     go(n);
     if (trace.id) requestAnimationFrame(() => requestAnimationFrame(() => trace.finish()));
   };
@@ -1446,7 +1447,7 @@ function Info({ id }) {
     return (
       <div className="stack">
         {[
-          ["Зарегистрируйся", "Подтверди почту и придумай пароль для входа"],
+          ["Зарегистрируйся", "Подтверди почту и придумай пароль из 6 цифр для входа"],
           ["Открывай окошко каждый день", "6 дней до эфира, в каждом новое задание на пару минут"],
           [
             "Слушай эфир и пиши в чат",
@@ -1598,14 +1599,15 @@ function Success({ title, text, back, icon, children }) {
     </div>
   );
 }
-function Suggest({ label, items, initial, placeholder, choose, optionLimit = 7, searchAnywhere = false }) {
+function Suggest({ label, items, initial, placeholder, choose, optionLimit = 7, searchAnywhere = false, acceptExact = false, selectedIndex }) {
   const [value, type] = state(initial || ""),
     [open, show] = state(false),
-    [current, focus] = state(0);
+    [current, focus] = state(0),
+    [browseAll, setBrowseAll] = state(false);
   const query = norm(value);
   const filtered = items
     .map((it, i) => [it, i])
-    .filter(([it]) => !query || value === initial ||
+    .filter(([it]) => !query || browseAll ||
       (searchAnywhere ? norm(it[0]).includes(query) : norm(it[0]).startsWith(query)))
     .slice(0, optionLimit);
   if (label === "Компания" && !filtered.some(([it]) => it[0] === items.at(-1)[0]))
@@ -1616,13 +1618,17 @@ function Suggest({ label, items, initial, placeholder, choose, optionLimit = 7, 
   const pick = ([item, i]) => {
     type(item[0]);
     choose(i);
+    setBrowseAll(false);
     show(false);
   };
   return (
     <div
       className="line suggest"
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) show(false);
+        if (!e.currentTarget.contains(e.relatedTarget)) {
+          show(false);
+          if (acceptExact && initial && norm(value) === norm(initial)) type(initial);
+        }
       }}
     >
       <span>{label}</span>
@@ -1639,14 +1645,20 @@ function Suggest({ label, items, initial, placeholder, choose, optionLimit = 7, 
         onFocus={(e) => {
           show(true);
           focus(0);
+          setBrowseAll(value === initial);
           e.target.select();
         }}
         onClick={() => show(true)}
         onChange={(e) => {
-          type(e.target.value);
+          const text = e.target.value;
+          type(text);
           show(true);
           focus(0);
-          choose(-1);
+          setBrowseAll(false);
+          const matches = acceptExact && norm(text)
+            ? items.map((item, index) => [item, index]).filter(([item]) => norm(item[0]) === norm(text))
+            : [];
+          choose(matches.length === 1 ? matches[0][1] : -1);
         }}
         onKeyDown={(e) => {
           if (e.key === "Escape" && open) {
@@ -1676,6 +1688,7 @@ function Suggest({ label, items, initial, placeholder, choose, optionLimit = 7, 
                 role="option"
                 aria-selected={current === i}
                 key={j}
+                onPointerDown={(e) => e.preventDefault()}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick([it, j])}
               >
@@ -1686,6 +1699,10 @@ function Suggest({ label, items, initial, placeholder, choose, optionLimit = 7, 
             <small>Ничего не найдено</small>
           )}
         </div>
+      )}
+      {selectedIndex !== undefined && (
+        <small role="status">{items[selectedIndex] ? "Город выбран" :
+          query ? "Выбери подходящий город из списка" : ""}</small>
       )}
     </div>
   );
@@ -1741,14 +1758,14 @@ function RegistrationFields({ data, update, demo = false }) {
       </Line>
       <Suggest label="Компания" placeholder="Начни вводить или выбери" initial={data.company}
         items={companies.map((x) => [x])} optionLimit={demo ? undefined : companies.length}
-        searchAnywhere={!demo} choose={(i) => update({ company: companies[i] })} />
+        searchAnywhere={!demo} acceptExact choose={(i) => update({ company: companies[i] ?? "" })} />
       {data.company === "Другая компания" && (
         <Line title="Название компании">
           <input maxLength={120} value={data.other || ""} onChange={(e) => update({ other: e.target.value })} />
         </Line>
       )}
       <Suggest label="Город" placeholder="Начни вводить название города" initial={cities[data.city]?.[0] || ""}
-        items={cities} choose={(i) => update({ city: i })} />
+        items={cities} acceptExact selectedIndex={data.city} choose={(i) => update({ city: i })} />
       <RegistrationTerms checked={demo ? data.terms : data.consent}
         change={(checked) => update(demo ? { terms: checked } : { consent: checked })} />
     </>
@@ -2286,6 +2303,7 @@ function Stories() {
     [liking, setLiking] = state(false),
     [sending, setSending] = state(false),
     [ok, sent] = state(false);
+  const profanity = storyProfanityError(text);
   const visibleStories = feed
     .map(([author, story, count, id, category, liked]) => {
       const selected = linked ? liked : s.likes.includes(id);
@@ -2370,6 +2388,8 @@ function Stories() {
           <Line title="Какой момент 2026 года в МТС запомнился тебе больше всего?">
             <textarea
               data-dirty={!!text && text !== s.stories[editing]?.text}
+              aria-invalid={Boolean(profanity)}
+              aria-describedby={profanity ? "story-profanity-error" : undefined}
               maxLength={storyMaxLength}
               placeholder={`От\u00a0${storyMinLength} до\u00a0${storyMaxLength} знаков`}
               value={text}
@@ -2380,6 +2400,7 @@ function Stories() {
             />
             <small>{text.length} из&nbsp;{storyMaxLength}</small>
           </Line>
+          <ErrorText id="story-profanity-error" text={profanity} />
           <div className="storyOwner">
             <p className="muted">Данные из профиля</p>
             <dl>
@@ -2413,8 +2434,8 @@ function Stories() {
               <small id="story-air-consent">Разрешаю озвучить мою историю в&nbsp;эфире</small>
             </span>
           </label>
-          <ErrorText text={err} />
-          <Btn type="submit" disabled={sending}>{editing >= 0 ? "Сохранить изменения" : "Поделиться историей"}</Btn>
+          <ErrorText text={profanity ? "" : err} />
+          <Btn type="submit" disabled={sending || Boolean(profanity)}>{editing >= 0 ? "Сохранить изменения" : "Поделиться историей"}</Btn>
           {editing >= 0 && (
             <Btn
               soft

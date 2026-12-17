@@ -1419,6 +1419,43 @@ dialog::-webkit-scrollbar {
 .line [aria-invalid="true"] {
   border-color: var(--error-ink);
 }
+.passwordDigits {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: clamp(6px, 1.4vw, 12px);
+}
+.passwordDigits > span {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  height: 54px;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--text-primary, #1d2023);
+  font: 500 24px/1 Text, Arial, sans-serif;
+}
+.passwordDigits:focus-within > .currentDigit {
+  border-color: var(--control-focus);
+}
+.passwordDigits:has(input:disabled) {
+  opacity: .55;
+}
+.line .passwordDigits input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  -webkit-text-fill-color: transparent;
+  opacity: 0;
+  cursor: text;
+}
 .line textarea + small {
   text-align: right;
   font: 400 12px/16px Text, Arial, sans-serif;

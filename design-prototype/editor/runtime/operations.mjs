@@ -8,6 +8,7 @@ const routes = new Map([
   ["/local/account-quick", "account_quick"], ["/local/account-reset", "account_reset"],
   ["/local/account-login", "account_login"], ["/local/account-change", "account_change"],
   ["/local/account-logout", "account_logout"], ["/admin/api/statistics", "editor_statistics"],
+  ["/admin/api/daily-report", "daily_report"],
   ["/admin/api/answer-key", "answer_key"], ["/admin/api/answer-draw", "answer_draw"],
   ["/admin/api/edit", "moderation"], ["/admin/api/message", "moderator_message"],
   ["/admin/api/user-reset-advent", "advent_reset"], ["/admin/api/user-role", "user_role"],
