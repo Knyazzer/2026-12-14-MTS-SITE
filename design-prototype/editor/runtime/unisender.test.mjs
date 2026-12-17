@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createUniSenderTransport } from "./unisender.mjs";
-import { parseDeliveryReport } from "./mail-delivery-report.mjs";
+import { parseDeliveryReport, readDeliveryReport } from "./mail-delivery-report.mjs";
 
 const smtp = new URL("smtp://test-user:test-key@smtp.go2.unisender.ru:587");
 const sender = { address: "noreply@example.org", name: "Radio" };
@@ -70,4 +70,22 @@ test("Delivery reports accept only the site sender and retain technical outcomes
       at: Date.parse("2026-01-01T11:00:00Z"), reason: "err_spam_rejected", smtp: 550 }],
   });
   assert.throws(() => parseDeliveryReport("invalid,header\n", "radio@radiomts.ru"), /report_header/);
+});
+
+test("A single delivery report can contain multiple CSV files", async context => {
+  const header = "event_time,job_id,from_email,status,delivery_status,destination_response\n";
+  const origin = "https://go2.s3.unisender.ru";
+  const files = [
+    { url: origin + "/sample-1.csv", size: 200 },
+    { url: origin + "/sample-2.csv", size: 200 },
+  ];
+  const fetcher = context.mock.method(globalThis, "fetch", async url => new Response(header + (url.pathname === "/sample-1.csv"
+    ? "2026-01-01 11:00:00,demo-job-1,radio@radiomts.ru,delivered,ok_delivered,250 ok\n"
+    : "2026-01-01 11:00:00,demo-job-2,radio@radiomts.ru,hard_bounced,err_spam_rejected,550 blocked\n")));
+  const report = await readDeliveryReport(files, "radio@radiomts.ru", () => AbortSignal.timeout(1000));
+  assert.equal(fetcher.mock.callCount(), 2);
+  assert.equal(report.count, 2);
+  assert.deepEqual(report.data.map(({ job_id, status, smtp }) => [job_id, status, smtp]), [
+    ["demo-job-1", "delivered", 250], ["demo-job-2", "hard_bounced", 550],
+  ]);
 });
