@@ -64,6 +64,19 @@ async function fileText(file, signal) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+export async function readDeliveryReport(files, sender, signal) {
+  if (!Array.isArray(files)) throw Error("report_files");
+  const data = [];
+  let count = 0;
+  for (const file of files) {
+    const part = parseDeliveryReport(await fileText(file, signal()), sender);
+    count += part.count;
+    if (count >= limit) return { data: [], count };
+    for (const event of part.data) data.push(event);
+  }
+  return { data, count };
+}
+
 export function startDeliveryReports({ redis, store, metrics, smtpUrl, sender, backendId }) {
   if (!backendId) return { close() {} };
   const smtp = new URL(smtpUrl);
@@ -131,9 +144,7 @@ export function startDeliveryReports({ redis, store, metrics, smtpUrl, sender, b
         throw Error("report_incomplete");
       }
       if (dump.dump_status !== "ready") return;
-      if (!Array.isArray(dump.files) || dump.files.length > 1) throw Error("report_files");
-      const report = dump.files.length ? parseDeliveryReport(await fileText(dump.files[0], timeout()), address)
-        : { data: [], count: 0 };
+      const report = await readDeliveryReport(dump.files, address, timeout);
       if (report.count >= limit) {
         // Never skip the remainder of a full export. Retry the same interval in smaller windows.
         await request("delete", { dump_id: pending.id });
