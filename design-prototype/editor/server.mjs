@@ -115,7 +115,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
       requestId, interactionId, durationMs: Math.round(performance.now() - start), ...detail,
     }, log);
     if (requestId) res.setHeader("X-Request-ID", requestId);
-    const mailSubmission = post && ["account_register", "account_resend", "account_recover"].includes(operation);
+    const mailSubmission = post && ["account_register", "account_resend", "account_recover", "account_invite"].includes(operation);
     if (mailSubmission) trace("received", "started");
     const send = (content, type = "application/json; charset=utf-8", code = 200) => {
       if (ArrayBuffer.isView(content)) res.setHeader("Content-Length", content.byteLength);

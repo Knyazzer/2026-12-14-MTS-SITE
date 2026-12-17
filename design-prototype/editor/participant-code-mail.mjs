@@ -36,7 +36,9 @@ export function participantMail(message, origin) {
       throw new TypeError("Некорректная ссылка");
     return { label, href: origin + accountLinkPath + "#token=" + secret, until: expiry.format(until) + " МСК" };
   });
-  const [subject, description] = copy[template];
+  const [subject, description] = template === "register" && message.invitation
+    ? [copy.register[0], "Подтверди рабочую почту, заполни анкету и придумай пароль из 6 цифр для входа в Радио МТС."]
+    : copy[template];
   const notice = template === "changed"
     ? "Если это сделал кто-то другой, восстанови доступ через сайт и обратись в техническую поддержку."
     : "Если запрос не твой, просто проигнорируй это письмо.";
@@ -70,6 +72,9 @@ ${links.map(({ label, href, until }) => `
 <a href="${escape(href)}" style="display:inline-block;padding:14px 24px;color:#fff;font-weight:700;font-size:16px;line-height:22px;text-decoration:none;">${label}</a>
 </td></tr></table>
 <p style="margin:8px 0 16px;color:#53566a;font-size:14px;line-height:20px;">Ссылка действует до\u00a0${until}.</p>
+${message.invitation ? `<p style="margin:8px 0 16px;font-size:14px;line-height:20px;">
+Если кнопка не открывается, скопируй ссылку в адресную строку браузера.<br>
+<span style="word-break:break-all;overflow-wrap:anywhere;">${escape(href)}</span></p>` : ""}
 `).join("")}
 <p style="margin:14px 0 0;color:#53566a;font-size:14px;line-height:20px;">${notice}</p>
 </td></tr></table>

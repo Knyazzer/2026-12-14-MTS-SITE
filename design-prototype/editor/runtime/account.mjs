@@ -41,13 +41,75 @@ function emailInput(value) {
   return email;
 }
 
+function registrationProfile(body, email, cityAt) {
+  check(body.consent === true, "Подтверди согласие и правила акции");
+  const city = cityAt(body.city);
+  check(city, "Выбери город из списка");
+  return { email, first: string(body.first, 40, 1), last: string(body.last, 40, 1),
+    company: string(body.company, 120, 1), city: body.city, cityName: city.name, verified: true };
+}
+
+const lockAccount = (db, email) => db.lock("account/" + digest(email));
+
+async function revokeActions(db, email, purposes = ["register", "quick", "reset"]) {
+  await db.discardMail?.(email, purposes);
+  await db.run(`DELETE FROM participant_auth_actions WHERE email=? AND purpose IN (${purposes.map(() => "?").join(",")})`,
+    email, ...purposes);
+}
+
+async function issue(db, email, purpose, expires, data = null) {
+  const secret = randomBytes(32).toString("base64url");
+  const hash = digest(secret);
+  await db.run("INSERT INTO participant_auth_actions VALUES(?,?,?,?,?)", hash, email, purpose, data, expires);
+  return { secret, hash };
+}
+
+async function queueAccountMail(db, context, { visitor, email, operation, proof, message, expires }) {
+  context.trackMail({ email, operation, template: message.template });
+  const jobId = await db.enqueue({ visitor, proof, email, message, expires, requestId: context.requestId });
+  context.trackMail({ jobId });
+  context.queuedMail.push({ jobId, template: message.template });
+  return jobId;
+}
+
+async function throttleMail(db, email, device) {
+  await db.rate("account-mail", db.pg ? 3000 : 100, 60000);
+  const wait = await db.mailRate(digest(email), device);
+  if (wait) accountError(429, "AUTH_MAIL_RATE_LIMITED", "Новое письмо пока нельзя запросить.", wait);
+}
+
+export async function inviteParticipant(db, context, admin) {
+  const { accounts, b, config, key, path, send, trace } = context;
+  check(db.pg && accounts, "Отправка писем для регистрации недоступна", 503);
+  const email = emailInput(b.email);
+  check(key, "Нужен идентификатор команды");
+  const replay = await db.previous(admin.hash, path, key, b);
+  if (replay) return replay;
+  context.trackMail({ email, operation: "invite", template: "register" });
+  if (!allowed(config, email)) accountError(403, "AUTH_ADDRESS_NOT_ALLOWED", "Адрес не входит в список разрешённых");
+  await lockAccount(db, email);
+  if (await db.get("SELECT 1 FROM participant_accounts WHERE email=?", email))
+    accountError(409, "EMAIL_ALREADY_REGISTERED", "Этот адрес уже зарегистрирован");
+  const pending = await db.get("SELECT data FROM participant_auth_actions WHERE email=? AND purpose='register' AND expires>?", email, Date.now());
+  if (pending && JSON.parse(pending.data).invitation !== true)
+    accountError(409, "AUTH_REGISTRATION_PENDING", "У участника уже есть действующая ссылка подтверждения");
+  const visitor = digest("registration-invite/" + admin.member.email + "/" + email);
+  await throttleMail(db, email, visitor);
+  await revokeActions(db, email, ["register"]);
+  const expires = Date.now() + hour;
+  const link = await issue(db, email, "register", expires, JSON.stringify({ invitation: true }));
+  trace("validated", "ok", { template: "register" });
+  const job = await queueAccountMail(db, context, { visitor, email, operation: "invite", proof: link.hash,
+    message: { template: "register", invitation: true, token: link.secret, expires }, expires });
+  return send({ status: "queued", job }, undefined, 202);
+}
+
 export async function accountAction(db, context, identity) {
   const { get, all, run, lock, rate } = db;
-  const { path, b, send, accounts, sendParticipantMail, cookie, setCookie, config, key, requestId, trace, queuedMail, trackMail } = context;
+  const { path, b, send, accounts, sendParticipantMail, cookie, setCookie, config, key, trace, trackMail } = context;
   const operation = path.slice("/local/account-".length);
   const { visitorHash, hasVisitor, member, memberHash, cityAt, saveProfileCity, memberView } = identity;
   const mayUse = (email) => allowed(config, email);
-  const lockAccount = (email) => lock("account/" + digest(email));
   const findAccount = (email) => get("SELECT * FROM participant_accounts WHERE email=?", email);
   const mailAccepted = (job) => send(job
     ? { status: "queued", job, retryAfterSeconds: resendSeconds }
@@ -56,17 +118,6 @@ export async function accountAction(db, context, identity) {
     "SELECT kind,revision FROM site_documents WHERE kind IN ('consent','rules') ORDER BY kind",
   )));
 
-  async function revokeActions(email, purposes = ["register", "quick", "reset"]) {
-    await db.discardMail?.(email, purposes);
-    await run(`DELETE FROM participant_auth_actions WHERE email=? AND purpose IN (${purposes.map(() => "?").join(",")})`,
-      email, ...purposes);
-  }
-  async function issue(email, purpose, expires, data = null) {
-    const secret = randomBytes(32).toString("base64url");
-    const hash = digest(secret);
-    await run("INSERT INTO participant_auth_actions VALUES(?,?,?,?,?)", hash, email, purpose, data, expires);
-    return { secret, hash };
-  }
   async function action(purpose) {
     if (typeof b.token !== "string" || !accountTokenPattern.test(b.token)) invalidLink();
     const row = await get("SELECT * FROM participant_auth_actions WHERE hash=? AND expires>?", digest(b.token), Date.now());
@@ -75,22 +126,11 @@ export async function accountAction(db, context, identity) {
   }
   async function deliver(email, proof, message, expires) {
     trace("validated", "ok", { template: message.template });
-    if (db.pg) {
-      trackMail({ email, operation, template: message.template });
-      const job = await db.enqueue({ visitor: visitorHash, proof, email, message, expires, requestId });
-      trackMail({ jobId: job });
-      queuedMail.push({ jobId: job, template: message.template });
-      return job;
-    }
+    if (db.pg) return queueAccountMail(db, context, { visitor: visitorHash, email, operation, proof, message, expires });
     const jobId = randomUUID();
     const callback = (step, result, durationMs, detail) => trace(step, result, { jobId, durationMs, ...detail });
     const receipt = await sendParticipantMail(email, message, jobId, undefined, callback);
     trace("submission", "accepted", { jobId, providerJobId: receipt?.jobId });
-  }
-  async function throttle(email) {
-    await rate("account-mail", db.pg ? 3000 : 100, 60000);
-    const wait = await db.mailRate(digest(email), visitorHash);
-    if (wait) accountError(429, "AUTH_MAIL_RATE_LIMITED", "Новое письмо пока нельзя запросить.", wait);
   }
   async function startSession(profile, { replaceOwn = true, login = false } = {}) {
     if (replaceOwn && cookie("radioMember")) {
@@ -106,7 +146,7 @@ export async function accountAction(db, context, identity) {
   }
   async function updatePassword(email, [salt, hash]) {
     await run("UPDATE participant_accounts SET password_salt=?,password_hash=? WHERE email=?", salt, hash, email);
-    await revokeActions(email);
+    await revokeActions(db, email);
     const revoked = await all(`DELETE FROM participant_sessions WHERE ${db.sessionEmail}=? RETURNING hash`, email);
     for (const row of revoked) await db.emit?.("revoke:" + row.hash, {});
     await run("SAVEPOINT password_notice");
@@ -142,10 +182,10 @@ export async function accountAction(db, context, identity) {
     if (replay) return replay;
     const recover = path === "/local/account-recover";
     if (db.pg) trackMail({ email, operation, template: recover ? "recovery" : "register" });
-    await lockAccount(email);
+    await lockAccount(db, email);
     const account = await findAccount(email);
     if (recover) {
-      await throttle(email);
+      await throttleMail(db, email, visitorHash);
       if (!account || !mayUse(email)) {
         await db.assertMailCapacity?.();
         trace("validated", "no_message");
@@ -153,11 +193,11 @@ export async function accountAction(db, context, identity) {
       }
       // On SQLite, retain the previous links after a failed direct submission.
       if (!db.pg) await run("SAVEPOINT direct_recovery");
-      await revokeActions(email, ["quick", "reset"]);
+      await revokeActions(db, email, ["quick", "reset"]);
       const expires = Date.now() + hour;
       const quickExpires = Date.now() + quickLifetime;
-      const reset = await issue(email, "reset", expires);
-      const quick = await issue(email, "quick", quickExpires);
+      const reset = await issue(db, email, "reset", expires);
+      const quick = await issue(db, email, "quick", quickExpires);
       try {
         await deliver(email, reset.hash, { template: "recovery", token: reset.secret, expires,
           quickToken: quick.secret, quickExpires }, quickExpires);
@@ -172,25 +212,22 @@ export async function accountAction(db, context, identity) {
 
     if (!mayUse(email)) accountError(403, "AUTH_ADDRESS_NOT_ALLOWED", "Этот адрес не входит в список разрешённых. Проверь рабочую почту.");
     if (account) accountError(409, "EMAIL_ALREADY_REGISTERED", "Эта почта уже зарегистрирована. Войди или восстанови доступ.");
-    await throttle(email);
     let data;
     if (path === "/local/account-resend") {
       data = (await get("SELECT data FROM participant_auth_actions WHERE email=? AND purpose='register'", email))?.data;
+      if (data && JSON.parse(data).invitation === true) return mailAccepted();
+    }
+    await throttleMail(db, email, visitorHash);
+    if (path === "/local/account-resend") {
       if (!data) return mailAccepted();
     } else {
-      check(b.consent === true, "Подтверди согласие и правила акции");
-      const city = cityAt(b.city);
-      check(city, "Выбери город из списка");
+      const profile = registrationProfile(b, email, cityAt);
       await lock("registration-terms", true);
-      data = JSON.stringify({
-        profile: { email, first: string(b.first, 40, 1), last: string(b.last, 40, 1),
-          company: string(b.company, 120, 1), city: b.city, cityName: city.name, verified: true },
-        consent: await consentVersion(), at: Date.now(),
-      });
+      data = JSON.stringify({ profile, consent: await consentVersion(), at: Date.now() });
     }
-    await revokeActions(email, ["register"]);
+    await revokeActions(db, email, ["register"]);
     const expires = Date.now() + hour;
-    const link = await issue(email, "register", expires, data);
+    const link = await issue(db, email, "register", expires, data);
     try {
       const job = await deliver(email, link.hash, { template: "register", token: link.secret, expires }, expires);
       return job ? mailAccepted(job) : send({ status: "sent", retryAfterSeconds: resendSeconds }, undefined, 202);
@@ -209,7 +246,7 @@ export async function accountAction(db, context, identity) {
     const account = await findAccount(email);
     const valid = await passwordMatches(password, account);
     check(valid && mayUse(email), "Проверь почту и пароль", 401);
-    await lockAccount(email);
+    await lockAccount(db, email);
     const latest = await findAccount(email);
     check(latest?.password_hash === account.password_hash, "Проверь почту и пароль", 401);
     await db.forget?.("password-email/" + digest(email));
@@ -226,7 +263,7 @@ export async function accountAction(db, context, identity) {
     const valid = await passwordMatches(previous, account);
     check(valid, "Текущий пароль указан неверно", 401);
     const record = await passwordRecord(next);
-    await lockAccount(member.email);
+    await lockAccount(db, member.email);
     const saved = await findAccount(member.email);
     check(saved?.password_hash === account.password_hash &&
       await get("SELECT 1 FROM participant_sessions WHERE hash=? AND expires>?", memberHash, Date.now()),
@@ -240,8 +277,10 @@ export async function accountAction(db, context, identity) {
     const link = await action();
     const pending = link.purpose === "register" ? JSON.parse(link.data) : null;
     const consent = pending ? await consentVersion() : null;
+    const invitation = pending?.invitation === true;
     return send({ purpose: link.purpose, expires: Number(link.expires),
-      ...(consent ? { consentVersion: consent, consentChanged: pending.consent !== consent } : {}),
+      ...(consent ? { consentVersion: consent, consentChanged: !invitation && pending.consent !== consent } : {}),
+      ...(invitation ? { invitationEmail: link.email } : {}),
       switchAccount: Boolean(member && member.email !== link.email) });
   }
 
@@ -253,26 +292,28 @@ export async function accountAction(db, context, identity) {
   if (purpose !== "reset" && changingBrowserAccount())
     accountError(409, "AUTH_SWITCH_ACCOUNT", "В этом браузере уже открыт другой аккаунт.");
   const record = purpose !== "quick" ? await passwordRecord(b.password) : null;
-  await lockAccount(link.email);
+  await lockAccount(db, link.email);
   link = await action(purpose);
   const saved = await findAccount(link.email);
   if (purpose === "register") {
     if (saved) invalidLink();
     await lock("registration-terms", true);
     const pending = JSON.parse(link.data);
+    const invitation = pending.invitation === true;
+    const profile = invitation ? registrationProfile(b, link.email, cityAt) : pending.profile;
     const latestConsent = await consentVersion();
-    if (pending.consent !== latestConsent &&
+    if ((invitation || pending.consent !== latestConsent) &&
         !(b.consent === true && b.consentVersion === latestConsent)) {
       accountError(409, "AUTH_CONSENT_CHANGED", "Условия изменились. Подтверди актуальное согласие.");
     }
     const registeredAt = Date.now();
     await run(`INSERT INTO participant_accounts(email,profile,password_salt,password_hash,consent_version,consent_at,registered_at)
-      VALUES(?,?,?,?,?,?,?)`, link.email, JSON.stringify(pending.profile), ...record, latestConsent,
+      VALUES(?,?,?,?,?,?,?)`, link.email, JSON.stringify(profile), ...record, latestConsent,
       pending.consent === latestConsent ? pending.at : registeredAt, registeredAt);
-    if (cityAt(pending.profile.city) && !await get("SELECT 1 FROM participant_cities WHERE email=?", link.email))
-      await saveProfileCity(link.email, pending.profile.city);
-    await revokeActions(link.email, ["register"]);
-    return startSession(pending.profile);
+    if (cityAt(profile.city) && !await get("SELECT 1 FROM participant_cities WHERE email=?", link.email))
+      await saveProfileCity(link.email, profile.city);
+    await revokeActions(db, link.email, ["register"]);
+    return startSession(profile);
   }
   if (!saved) invalidLink();
   if (purpose === "quick") {

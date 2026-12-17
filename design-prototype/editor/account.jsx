@@ -161,6 +161,7 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
   const seconds = useSeconds(deadline);
   const status = useRegistrationStatus(view === "waiting" ? pending : null);
   const passwordVisible = view === "login" || view === "link" && action && action.purpose !== "quick";
+  const invitationEmail = view === "link" && action?.invitationEmail;
   const heading = useRef();
   const onLoginRef = useRef(onLogin);
   onLoginRef.current = onLogin;
@@ -245,13 +246,25 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
     } finally { setBusy(false); }
   }
 
+  function registrationData(email = form.email) {
+    if (!form.first.trim() || !form.last.trim() || !email.trim()) return setError("Заполни имя, фамилию и почту");
+    const company = form.company === "Другая компания" ? form.other?.trim() : form.company?.trim();
+    if (!company) return setError("Укажи компанию");
+    if (form.city < 0) return setError("Выбери город из списка");
+    if (!form.consent) return setError("Подтверди согласие и правила акции");
+    return { ...form, email, company };
+  }
+
   async function finishLink() {
     if (busy || !link?.token || !action) return;
+    const profile = invitationEmail ? registrationData(invitationEmail) : null;
+    if (invitationEmail && !profile) return;
     setBusy(true);
     setError("");
     try {
       const options = { token: link.token, switchAccount: action.switchAccount, password };
-      if (action.purpose === "register" && action.consentChanged)
+      if (profile) Object.assign(options, profile, { consentVersion: action.consentVersion });
+      else if (action.purpose === "register" && action.consentChanged)
         Object.assign(options, { consent: acceptedTerms, consentVersion: action.consentVersion });
       const operation = { register: "complete", quick: "quick", reset: "reset" }[action.purpose];
       const result = await accountRequest(operation, options);
@@ -264,6 +277,8 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
       }
     } catch (problem) {
       failure(problem);
+      if (problem.code === "AUTH_CONSENT_CHANGED" && invitationEmail)
+        setForm((previous) => ({ ...previous, consent: false }));
       if (problem.code === "AUTH_CONSENT_CHANGED" || problem.code === "AUTH_SWITCH_ACCOUNT") recheck((n) => n + 1);
       if (problem.code === "AUTH_LINK_INVALID") setAction(null);
     } finally { setBusy(false); }
@@ -273,12 +288,9 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
     if (busy) return;
     if (view === "link") return finishLink();
     if (view === "register") {
-      if (!form.first.trim() || !form.last.trim() || !form.email.trim()) return setError("Заполни имя, фамилию и почту");
-      const company = form.company === "Другая компания" ? form.other?.trim() : form.company?.trim();
-      if (!company) return setError("Укажи компанию");
-      if (form.city < 0) return setError("Выбери город из списка");
-      if (!form.consent) return setError("Подтверди согласие и правила акции");
-      return request("register", { ...form, company });
+      const profile = registrationData();
+      if (profile) return request("register", profile);
+      return;
     }
     if (view === "recover" || view === "resend") return request(view, { email });
     setError("");
@@ -301,8 +313,10 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
   return (
     <form className="stack loginForm accountForm" onSubmit={submit} aria-busy={busy}>
       <h3 ref={heading} tabIndex={-1}>{title}</h3>
-      {view === "register" &&
-        <fieldset className="stack accountFields" disabled={busy}><Fields data={form} update={editForm} /></fieldset>}
+      {(view === "register" || invitationEmail) &&
+        <fieldset className="stack accountFields" disabled={busy}>
+          <Fields data={form} update={editForm} confirmedEmail={invitationEmail} />
+        </fieldset>}
       {["login", "recover", "resend"].includes(view) && (
         <Line title="Рабочая почта">
           <input type="email" autoComplete="email" placeholder="name@mts.ru" maxLength={160} required disabled={busy}
@@ -322,7 +336,7 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
         {action?.consentChanged && <Terms checked={acceptedTerms} change={setAcceptedTerms} />}
         {action && <Btn type="submit"
           disabled={busy || (passwordVisible && !accountPasswordPattern.test(password)) ||
-            (action.consentChanged && !acceptedTerms)}>
+            (action.consentChanged && !acceptedTerms) || (invitationEmail && !form.consent)}>
           {action.purpose === "register" ? "Создать аккаунт" : action.purpose === "reset" ? "Сохранить новый пароль" : "Войти в этот аккаунт"}
         </Btn>}
         {!busy && !action && <Btn soft onClick={backToLogin}>Запросить новое письмо</Btn>}

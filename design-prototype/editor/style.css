@@ -521,6 +521,17 @@ button.aired {
   flex: 1 1 180px;
   max-width: 370px;
 }
+.registrationInvite summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding-block: 8px;
+}
+.registrationInvite form {
+  margin-top: 12px;
+}
+.registrationInvite p {
+  margin: 8px 0 0;
+}
 .usersPanel button,
 .usersSearch input {
   min-height: 44px;

@@ -309,7 +309,7 @@ function Panel() {
           {tab === "stats" ? (
             <Stats {...props} onSessionExpired={leave} />
           ) : tab === "users" ? (
-            <Users onSessionExpired={leave} mutate={mutate} busy={busy} />
+            <Users onSessionExpired={leave} mutate={mutate} busy={busy} canInvite={data.registrationInvites} />
           ) : tab === "mail" ? (
             <MailPanel api={api} onSessionExpired={leave} />
           ) : tab === "settings" ? (
@@ -959,7 +959,49 @@ function Queue(props) {
     </div>
   );
 }
-function Users({ onSessionExpired, mutate, busy }) {
+function RegistrationInvite({ onSessionExpired }) {
+  const [email, setEmail] = state("");
+  const [sending, setSending] = state(false);
+  const [error, setError] = state("");
+  const [notice, setNotice] = state("");
+  const inFlight = ref(false);
+  async function submit(event) {
+    event.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSending(true);
+    setError("");
+    setNotice("");
+    const recipient = email.trim().toLowerCase();
+    try {
+      await api("account-invite", { email: recipient });
+      setEmail("");
+      setNotice(`Письмо с подтверждением для ${recipient} поставлено в очередь.`);
+    } catch (problem) {
+      if (problem.status === 401) onSessionExpired();
+      else setError(problem.status ? problem.message : "Не удалось получить ответ сайта. Проверьте очередь перед повторной отправкой.");
+    } finally {
+      inFlight.current = false;
+      setSending(false);
+    }
+  }
+  return (
+    <details className="paper registrationInvite">
+      <summary>Отправить письмо для регистрации</summary>
+      <form className="usersSearch" onSubmit={submit} aria-busy={sending}>
+        <label>
+          Рабочая почта участника
+          <input type="email" maxLength={160} value={email} onChange={(event) => setEmail(event.target.value)}
+            required disabled={sending} aria-describedby={error ? "registration-invite-error" : undefined} />
+        </label>
+        <button type="submit" className="primary" disabled={sending}>{sending ? "Ставим в очередь…" : "Отправить письмо"}</button>
+      </form>
+      {error && <p id="registration-invite-error" role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+    </details>
+  );
+}
+function Users({ onSessionExpired, mutate, busy, canInvite }) {
   const [email, setEmail] = state("");
   const [resetUser, selectResetUser] = state(null);
   const [resetError, setResetError] = state("");
@@ -1010,6 +1052,7 @@ function Users({ onSessionExpired, mutate, busy }) {
           <RotateCw aria-hidden="true" /> Обновить
         </button>
       </div>
+      {canInvite && <RegistrationInvite onSessionExpired={onSessionExpired} />}
       <form className="usersSearch" role="search" onSubmit={(event) => {
         event.preventDefault();
         load(1, email.trim());

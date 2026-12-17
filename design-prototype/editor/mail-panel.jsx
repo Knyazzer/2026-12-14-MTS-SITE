@@ -19,6 +19,7 @@ const labels = {
 const problems = new Set(["rejected", "soft_bounced", "hard_bounced", "failed", "expired"]);
 const reasons = {
   AUTH_ADDRESS_NOT_ALLOWED: "Адрес вне списка разрешённых", EMAIL_ALREADY_REGISTERED: "Аккаунт уже зарегистрирован",
+  AUTH_REGISTRATION_PENDING: "У участника уже есть действующая ссылка подтверждения",
   AUTH_MAIL_RATE_LIMITED: "Слишком частые запросы", MAIL_QUEUE_FULL: "Очередь писем заполнена",
   NOTICE_UNAVAILABLE: "Не удалось поставить уведомление в очередь", validation: "Данные формы не прошли проверку",
   access_denied: "Запрос отклонён", conflict: "Конфликт данных", rate_limit: "Слишком частые запросы",
@@ -65,6 +66,7 @@ function PageControls({ data, onPage }) {
 
 function MailRequest({ record }) {
   const { job, timeline, operation, status, created } = record;
+  const actionTitle = { invite: "Письмо для регистрации", resend: "Повтор подтверждения почты" }[operation];
   const knownRequest = operation !== "archived";
   const events = [];
   if (knownRequest) events.push({ at: created, label: "Запрос получен сайтом" });
@@ -89,7 +91,7 @@ function MailRequest({ record }) {
   const requestId = job?.request_id || (knownRequest ? record.id : null);
   return <article className="mailRequest stack">
     <div className="mailRequestHead">
-      <strong>{operation === "resend" ? "Повтор подтверждения почты" : templates[record.template] || "Письмо"}</strong>
+      <strong>{actionTitle || templates[record.template] || "Письмо"}</strong>
       <Status status={status} />
     </div>
     <ol className="mailTimeline">
