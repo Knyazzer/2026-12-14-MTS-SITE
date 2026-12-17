@@ -521,17 +521,6 @@ button.aired {
   flex: 1 1 180px;
   max-width: 370px;
 }
-.registrationInvite summary {
-  cursor: pointer;
-  font-weight: 700;
-  padding-block: 8px;
-}
-.registrationInvite form {
-  margin-top: 12px;
-}
-.registrationInvite p {
-  margin: 8px 0 0;
-}
 .usersPanel button,
 .usersSearch input {
   min-height: 44px;
@@ -699,6 +688,219 @@ button.aired {
 .mailTechnical dt { color: var(--muted); }
 .mailTechnical dd { margin: 0; }
 .mailLookup > :not(summary) { margin-top: 10px; }
+.registrationPage {
+  --registration-accent: #bb0027;
+  --registration-success: #176444;
+  --registration-error: #a01531;
+  --registration-wait: #735004;
+  gap: 16px;
+}
+.registrationPage > h1 { font-size: 28px; }
+.registrationTabs {
+  display: flex;
+  gap: 24px;
+  border-bottom: 1px solid var(--line);
+}
+.registrationTabs button {
+  min-height: 46px;
+  border-radius: 0;
+  background: transparent;
+  padding: 8px 0 11px;
+  text-align: left;
+  border-bottom: 3px solid transparent;
+  color: var(--muted);
+}
+.registrationTabs button:hover:enabled { color: var(--ink); background: transparent; }
+.registrationTabs button[aria-selected="true"] { border-color: var(--red); color: var(--ink); }
+.registrationPage .usersPanel > .heading { justify-content: flex-end; }
+.registrationSrOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.registrationContent { gap: 16px; }
+.registrationSend {
+  display: grid;
+  grid-template-columns: minmax(225px, 1fr) minmax(370px, 1.35fr);
+  align-items: center;
+  gap: 14px 24px;
+}
+.registrationSend > div > p { color: var(--muted); margin-top: 7px; }
+.registrationSendForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 10px;
+  align-items: end;
+}
+.registrationSendForm input, .registrationSendForm button,
+.registrationFilters button, .registrationSearch input { min-height: 44px; }
+.registrationSendForm .primary {
+  padding-inline: 14px;
+  background: #db002e;
+  white-space: nowrap;
+}
+.registrationSendForm .primary:hover:enabled { background: var(--registration-accent); }
+.registrationSendForm p { grid-column: 1 / -1; color: var(--registration-error); }
+.registrationSendForm input[aria-invalid="true"] { border-color: var(--registration-error); }
+.registrationNotice {
+  grid-column: 1 / -1;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #e8f5ed;
+  color: var(--registration-success);
+  overflow-wrap: anywhere;
+}
+.registrationToolbar {
+  display: flex;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.registrationFilters { display: flex; flex-wrap: wrap; gap: 6px; }
+.registrationFilters button {
+  background: transparent;
+  padding-inline: 11px;
+  border: 1px solid transparent;
+}
+.registrationFilters button[aria-pressed="true"] {
+  color: var(--registration-accent);
+  background: white;
+  border-color: var(--line);
+}
+.registrationSearch { position: relative; flex: 0 1 232px; justify-content: center; }
+.registrationSearch svg {
+  position: absolute;
+  color: var(--muted);
+  inset-inline-start: 12px;
+  pointer-events: none;
+}
+.registrationSearch input { padding-inline-start: 37px; }
+.registrationTableFrame.paper { padding: 0; overflow: hidden; }
+.registrationTable { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.registrationTable th, .registrationTable td {
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 13px;
+  overflow-wrap: anywhere;
+}
+.registrationTable thead th {
+  color: var(--muted);
+  background: #fafafd;
+  font-size: 13px;
+  font-weight: 500;
+  padding-block: 12px;
+}
+.registrationTable thead th:first-child { width: 37%; padding-inline-start: 25px; }
+.registrationTable thead th:nth-child(2) { width: 28%; }
+.registrationTable thead th:nth-child(3) { width: 14%; }
+.registrationTable tbody tr:last-child > * { border-bottom: 0; }
+.registrationRow[data-selected="true"] { background: #fafafd; }
+.registrationRow td { font-size: 14px; }
+.registrationRow .registrationUpdated { color: var(--muted); font-variant-numeric: tabular-nums; }
+.registrationRow th { padding-block: 5px; }
+.registrationAddress {
+  background: transparent;
+  min-height: 44px;
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 7px;
+  padding: 6px;
+  overflow-wrap: anywhere;
+}
+.registrationAddress svg { color: var(--muted); }
+.registrationAddress[aria-expanded="true"] svg { color: var(--registration-accent); }
+.registrationTable .mailBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.registrationTable .mailBadge svg { width: 15px; height: 15px; }
+.mailBadge[data-tone="waiting"] { background: #fff3d8; color: #735004; }
+.registrationMobileMeta { display: none; }
+.registrationTable .registrationDetailCell {
+  background: #f7f8fb;
+  padding: 14px 16px 16px;
+  vertical-align: top;
+}
+.registrationHistory { gap: 10px; }
+.registrationHistory .mailRequest { padding: 17px 19px; }
+.registrationTimeline {
+  list-style: none;
+  display: block;
+  padding: 0;
+}
+.registrationTimeline li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 19px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 3px 11px;
+  padding: 0 0 13px;
+  min-height: 33px;
+}
+.registrationTimeline li:last-child { padding-bottom: 0; }
+.registrationTimeline li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  width: 1px;
+  background: var(--line);
+  top: 19px;
+  bottom: 1px;
+  inset-inline-start: 8px;
+}
+.registrationTimeline li > div { margin: 0; }
+.registrationTimeline li > svg { margin-top: 1px; }
+.registrationEventDone { color: var(--registration-success); }
+.registrationEventError { color: var(--registration-error); }
+.registrationEventWaiting { color: var(--registration-wait); }
+.registrationTimeline time { white-space: nowrap; }
+.registrationTimeline small { margin-top: 3px; }
+.registrationHistory summary {
+  min-height: 44px;
+  padding: 12px 0;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 14px;
+}
+.registrationHistory summary:focus-visible { outline: 2px solid #5367d9; outline-offset: 2px; }
+.registrationHistory .mailTechnical { border-top: 1px solid var(--line); }
+.registrationRetry { align-self: flex-start; min-height: 44px; }
+.registrationPrevious { border-top: 1px solid var(--line); padding-top: 12px; }
+.registrationPrevious h3 { margin: 0; font-size: 14px; font-weight: 500; }
+.registrationTable .registrationEmpty { padding: 24px; color: var(--muted); }
+
+@media (max-width: 1050px) {
+  .registrationSend { grid-template-columns: 1fr; }
+  .registrationSendForm { max-width: 630px; }
+  .registrationTable thead th:first-child { width: 34%; }
+}
+@media (max-width: 660px) {
+  .registrationPage > h1 { font-size: 24px; }
+  .registrationTabs { gap: 18px; }
+  .registrationSend { padding: 15px; }
+  .registrationSendForm { grid-template-columns: 1fr; }
+  .registrationSendForm button { justify-self: start; }
+  .registrationSearch { flex-basis: 100%; }
+  .registrationTable .registrationWide { display: none; }
+  .registrationTable thead th:first-child { width: 56%; padding-inline-start: 13px; }
+  .registrationTable thead th:nth-child(2) { width: 44%; }
+  .registrationTable th, .registrationTable td { padding-inline: 8px; }
+  .registrationAddress { padding-inline: 2px; gap: 5px; }
+  .registrationAddress svg { width: 14px; height: 14px; }
+  .registrationMobileMeta { display: block; font-size: 12px; margin-top: 2px; }
+  .registrationTable .mailBadge { padding-inline: 7px; font-size: 12px; overflow-wrap: normal; }
+  .registrationTable .registrationDetailCell { padding: 8px; }
+  .registrationHistory .mailRequest { padding: 12px 10px; }
+  .registrationTimeline li { grid-template-columns: 17px minmax(0, 1fr); gap: 2px 7px; }
+  .registrationTimeline time { grid-column: 2; }
+  .registrationHistory .mailTechnical dl { grid-template-columns: 1fr; gap: 3px; }
+  .registrationHistory .mailTechnical dd + dt { margin-top: 4px; }
+}
 @media (max-width: 600px) {
   .mailSearch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mailSearch label:first-child, .mailSearch button { grid-column: 1 / -1; }

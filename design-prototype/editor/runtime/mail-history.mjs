@@ -23,7 +23,7 @@ const pageNumber = (query) => {
   return Number(page);
 };
 
-const latestProvider = `SELECT status FROM mail_request_events e
+const latestProvider = `SELECT status,at FROM mail_request_events e
   WHERE e.request_id=r.id AND e.source='provider'
   ORDER BY (status IN ('delivered','hard_bounced')) DESC, at DESC,
     array_position(ARRAY['accepted','sent','soft_bounced','delivered','hard_bounced'],status) DESC
@@ -40,6 +40,65 @@ const orders = {
   email: "email",
   status: "array_position(ARRAY['problem','pending','success','none'],category),created DESC NULLS LAST,email",
 };
+const registrationOperations = "(r.template='register' OR r.operation='login')";
+const registrationFilters = ["all", "pending", "problem", "sending"];
+
+export async function registrationRequests(db, query) {
+  if (!db.pg) return { managed: false, addresses: [] };
+  const search = string(query.get("q") ?? "", 160).toLowerCase();
+  check(!search.includes("\0"), "Проверьте запрос поиска");
+  const filter = query.get("status") ?? "all";
+  check(registrationFilters.includes(filter), "Проверьте фильтр заявок");
+  const page = pageNumber(query);
+  const now = Date.now();
+  const size = 30;
+  const { total, pages, current_page, addresses } = await db.get(`WITH latest AS (
+    SELECT DISTINCT ON (r.email) r.*
+    FROM mail_requests r
+    WHERE ${registrationOperations} AND r.email LIKE ? ESCAPE '!'
+      AND NOT EXISTS (SELECT 1 FROM participant_accounts a WHERE a.email=r.email)
+    ORDER BY r.email,(r.operation='resend' AND r.job_id IS NULL AND r.reason IS NULL
+      AND COALESCE(r.http_status,500)<400),r.created DESC,r.id DESC
+  ), states AS (
+    SELECT r.email,r.operation,r.id,COALESCE(r.reason,r.job->>'reason') AS reason,${currentStatus} AS mail_status,
+      greatest(r.created, (r.job->>'finished_at')::bigint, p.at) AS updated,
+      COALESCE(j.expires, active.expires) AS expires,
+      active.expires AS active_expires
+    FROM latest r
+    LEFT JOIN mail_jobs j ON j.id=r.job_id
+    LEFT JOIN LATERAL (
+      SELECT max(expires) AS expires FROM participant_auth_actions a
+      WHERE a.email=r.email AND a.purpose='register' AND a.expires>?
+    ) active ON true
+    LEFT JOIN LATERAL (${latestProvider}) p ON true
+  ), statuses AS (
+    SELECT email,id,operation,CASE
+        WHEN operation='login' THEN 'login_failed'
+        WHEN mail_status='delivered' AND active_expires IS NOT NULL AND COALESCE(expires,0)>?
+          THEN 'awaiting_confirmation'
+        WHEN mail_status IN ('accepted','sent','delivered','expired') AND active_expires IS NULL
+          AND reason IS DISTINCT FROM 'replaced' THEN 'link_expired'
+        ELSE mail_status END AS status,
+      CASE WHEN active_expires IS NULL AND expires<=? AND mail_status IN ('accepted','sent','delivered','expired')
+        THEN greatest(updated,expires) ELSE updated END AS updated
+    FROM states
+  ), filtered AS (
+    SELECT * FROM statuses WHERE ?='all' OR CASE
+      WHEN status IN ('awaiting_confirmation','delivered') THEN 'pending'
+      WHEN status IN ('failed','expired','rejected','soft_bounced','hard_bounced','link_expired','login_failed')
+        THEN 'problem' ELSE 'sending' END = ?
+  ), counts AS (
+    SELECT count(*)::integer AS total,
+      greatest(1,ceil(count(*)::numeric / ${size})::integer) AS pages FROM filtered
+  ), chosen AS (
+    SELECT email,id,operation,status,updated FROM filtered ORDER BY updated DESC,email
+    LIMIT ${size} OFFSET (SELECT (least(pages,?::integer)-1)*${size} FROM counts)
+  )
+  SELECT total,pages,least(pages,?::integer) AS current_page,
+    COALESCE((SELECT jsonb_agg(to_jsonb(chosen)) FROM chosen),'[]'::jsonb) AS addresses FROM counts`,
+  "%" + search.replace(/[!%_]/g, "!$&") + "%", now, now, now, filter, filter, page, page);
+  return { managed: true, total, pages, page: current_page, addresses };
+}
 
 export async function mailAddresses(db, query, deliveryTracking) {
   if (!db.pg) return { managed: false, addresses: [] };
@@ -80,25 +139,29 @@ export async function mailAddresses(db, query, deliveryTracking) {
   return { managed: true, deliveryTracking, total, pages, page: current_page, addresses };
 }
 
-export async function mailAddressHistory(db, query) {
+export async function mailAddressHistory(db, query, registration = false) {
   if (!db.pg) return { managed: false, requests: [] };
   const email = normalizeMailAddress(query.get("email"));
   check(email, "Проверьте адрес почты");
   const size = 15;
-  const { total } = await db.get("SELECT count(*)::integer AS total FROM mail_requests WHERE email=?", email);
+  const account = await db.get("SELECT registered_at FROM participant_accounts WHERE email=?", email);
+  const scope = registration ? ` AND ${registrationOperations}` : "";
+  const { total } = await db.get(`SELECT count(*)::integer AS total FROM mail_requests r WHERE email=?${scope}`, email);
   const pages = Math.max(1, Math.ceil(total / size));
   const page = Math.min(pageNumber(query), pages);
-  const account = await db.get("SELECT registered_at FROM participant_accounts WHERE email=?", email);
-  const requests = await db.all(`SELECT r.id,r.operation,r.template,r.created,r.http_status,r.reason,r.job,
+  const requests = await db.all(`SELECT r.id,r.operation,r.template,r.created,r.http_status,r.reason,r.job,j.expires,
       ${currentStatus} AS status,
       COALESCE((SELECT jsonb_agg(jsonb_build_object('source',e.source,'status',e.status,'at',e.at,
         'attempt',e.attempt,'reason',e.reason,'smtp',e.smtp) ORDER BY e.at,e.source DESC,
         array_position(ARRAY['queued','accepted','sent','soft_bounced','delivered','hard_bounced','failed','expired'],e.status))
         FROM mail_request_events e WHERE e.request_id=r.id),'[]'::jsonb) AS timeline
     FROM mail_requests r LEFT JOIN LATERAL (${latestProvider}) p ON true
-    WHERE r.email=? ORDER BY r.created DESC,r.id DESC LIMIT ? OFFSET ?`, email, size, (page - 1) * size);
+    LEFT JOIN mail_jobs j ON j.id=r.job_id
+    WHERE r.email=?${scope} ORDER BY r.created DESC,r.id DESC LIMIT ? OFFSET ?`, email, size, (page - 1) * size);
+  const active = registration && await db.get(`SELECT expires FROM participant_auth_actions
+      WHERE email=? AND purpose='register' AND expires>? ORDER BY expires DESC LIMIT 1`, email, Date.now());
   return { managed: true, email, registered: Boolean(account), registeredAt: account?.registered_at ?? null,
-    requests, total, page, pages };
+    ...(registration ? { activeExpires: active?.expires ?? null } : {}), requests, total, page, pages };
 }
 
 export async function saveProviderEvents(db, updates) {

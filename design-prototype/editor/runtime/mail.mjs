@@ -169,11 +169,15 @@ export async function startWorker({ pool, key, send, rate, metrics }) {
 
   async function deliver(job) {
     const expires = Number(job.expires);
-    const trace = (stage, result, durationMs, fields) => mailTrace(metrics, job, stage, result, durationMs, fields);
+    let preparedAt = null;
+    const trace = (stage, result, durationMs, fields) => {
+      if (stage === "configured" && result === "ok") preparedAt = Date.now();
+      mailTrace(metrics, job, stage, result, durationMs, fields);
+    };
     trace("claimed", "ok", Math.max(0, Date.now() - Number(job.created)));
     async function finish(state, reason = null, delay = 0, provider = {}) {
       const now = Date.now();
-      const updated = await pool.query(`UPDATE mail_jobs SET state=$2, reason=$3, due=$4,
+      const updated = await pool.query(`WITH updated AS (UPDATE mail_jobs SET state=$2, reason=$3, due=$4,
         attempts=attempts-$5, payload=CASE WHEN $2='queued' THEN payload ELSE NULL END,
         provider_job_id=COALESCE(provider_job_id,$7), provider_http=COALESCE($8,provider_http),
         provider_code=CASE WHEN $8::integer IS NULL THEN provider_code ELSE $9 END,
@@ -181,9 +185,17 @@ export async function startWorker({ pool, key, send, rate, metrics }) {
         provider_status=COALESCE(provider_status, CASE WHEN $2='sent' AND $7::text IS NOT NULL THEN 'accepted' END),
         finished_at=CASE WHEN $2='queued' THEN NULL ELSE $11::bigint END,
         recipient_smtp_code=COALESCE($12,recipient_smtp_code)
-        WHERE id=$1 AND state='sending' AND attempts=$6`,
+        WHERE id=$1 AND state='sending' AND attempts=$6 RETURNING id
+      ), prepared AS (
+        INSERT INTO mail_request_events(request_id,source,status,at,attempt)
+        SELECT r.id,'worker','prepared',$13::bigint,$6
+        FROM updated JOIN mail_requests r ON r.job_id=updated.id
+        WHERE $13::bigint IS NOT NULL AND r.template='register'
+        ON CONFLICT DO NOTHING
+      )
+      SELECT id FROM updated`,
       [job.id, state, reason, now + delay, Number(reason === "throttled"), job.attempts,
-        provider.jobId, provider.http, provider.code, provider.reason, now, provider.smtpCode]);
+        provider.jobId, provider.http, provider.code, provider.reason, now, provider.smtpCode, preparedAt]);
       if (!updated.rowCount) {
         trace("worker_result", "claim_expired", now - Number(job.created));
         return false;

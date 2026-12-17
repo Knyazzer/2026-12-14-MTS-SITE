@@ -244,6 +244,7 @@ export async function accountAction(db, context, identity) {
     await rate("password-email/" + digest(email), 12, 900000);
     await rate("password-browser/" + visitorHash, 25, 60000);
     const account = await findAccount(email);
+    if (!account && db.pg) trackMail({ email, operation: "login", template: "login", reason: "AUTH_NO_ACCOUNT" });
     const valid = await passwordMatches(password, account);
     check(valid && mayUse(email), "Проверь почту и пароль", 401);
     await lockAccount(db, email);
@@ -288,6 +289,7 @@ export async function accountAction(db, context, identity) {
   check(purpose, "Действие не найдено", 404);
   await rate("account-confirm/" + visitorHash, 15, 60000);
   let link = await action(purpose);
+  if (purpose === "register" && db.pg) trackMail({ email: link.email, operation: "complete", template: "register", failureOnly: true });
   const changingBrowserAccount = () => member && member.email !== link.email && b.switchAccount !== true;
   if (purpose !== "reset" && changingBrowserAccount())
     accountError(409, "AUTH_SWITCH_ACCOUNT", "В этом браузере уже открыт другой аккаунт.");

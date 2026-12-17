@@ -4,6 +4,7 @@ import { postgresStore } from "./postgres.mjs";
 import { startRelay } from "./relay.mjs";
 import { startGateway } from "./gateway.mjs";
 import { createMailSender, startWorker, maintain } from "./mail.mjs";
+import { startDeliveryReports } from "./mail-delivery-report.mjs";
 import { connect, diagnostics } from "./services.mjs";
 import { configuredAdmins } from "./auth.mjs";
 
@@ -36,7 +37,11 @@ async function start() {
   else if (role === "relay") service = await startRelay(deps);
   else if (accounts) {
     const send = createMailSender(env.MTS_PARTICIPANT_SMTP_URL, env.MTS_PARTICIPANT_MAIL_FROM, origin);
-    service = await startWorker({ ...deps, key, send });
+    const worker = await startWorker({ ...deps, key, send });
+    const reports = startDeliveryReports({ ...deps, store: postgresStore({ ...deps, key }),
+      smtpUrl: env.MTS_PARTICIPANT_SMTP_URL, sender: env.MTS_PARTICIPANT_MAIL_FROM,
+      backendId: env.MTS_PARTICIPANT_UNISENDER_BACKEND_ID });
+    service = { async close() { await Promise.all([reports.close(), worker.close()]); } };
   } else {
     const job = setInterval(() => maintain(deps.pool, deps.metrics, Date.now())
       .catch(() => deps.metrics.inc("maintenance_errors")), 30000);

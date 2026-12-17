@@ -19,6 +19,8 @@ import { connect, diagnostics } from "./services.mjs";
 import { startWorker } from "./mail.mjs";
 import { startRelay } from "./relay.mjs";
 import { startGateway } from "./gateway.mjs";
+import { applyMailDelivery } from "./mail-webhook.mjs";
+import { parseDeliveryReport } from "./mail-delivery-report.mjs";
 import { participantMail } from "../participant-code-mail.mjs";
 import { moscowDay } from "../daily-report.mjs";
 
@@ -127,11 +129,12 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.deepEqual(await guest.send("/documents/consent.pdf"), pdf);
   await guest.send("/admin/api/documents/rules", pdf, 401);
   const messages = new Map();
-  const worker = await startWorker({ ...deps, key, send: async (email, message, jobId) => {
+  const worker = await startWorker({ ...deps, key, send: async (email, message, jobId, signal, trace) => {
     if (email === "smtp-rejected@mts.ru") throw Object.assign(new Error("Fixture delivery rejection"), { responseCode: 550 });
     if (email === "suppressed@mts.ru") throw Object.assign(Error("Fixture suppression"), {
       mailFailure: "rejected", provider: { http: 400, code: 204, reason: "permanent_unavailable" },
     });
+    if (email === "invited@mts.ru") trace("configured", "ok", 1);
     messages.set(email, message);
     return { jobId: "provider-" + jobId, http: 200, code: null };
   } });
@@ -489,14 +492,35 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const invitePath = "/admin/api/account-invite";
   const invitedEmail = "invited@mts.ru";
   const inviteBody = { email: invitedEmail };
+  const registrations = "/admin/api/registration-requests";
+  const inviteSearch = registrations + "?q=" + encodeURIComponent(invitedEmail);
+  const inviteDetails = "/admin/api/registration-history?email=" + encodeURIComponent(invitedEmail);
   const inviteKey = randomUUID();
   await guest.send(invitePath, inviteBody, 401);
+  await guest.send(registrations, undefined, 401);
+  await guest.send(inviteDetails, undefined, 401);
   await admin.send(invitePath, { email: "outside@fixture.invalid" }, 403);
   await admin.send(invitePath, { email: "first@mts.ru" }, 409);
   const invitation = await admin.send(invitePath, inviteBody, 202, inviteKey);
   assert.equal(invitation.status, "queued");
   assert.deepEqual(await admin.send(invitePath, inviteBody, 202, inviteKey), invitation);
   await until(() => messages.has(invitedEmail), "registration invitation mail");
+  await until(async () => (await admin.send(inviteSearch)).addresses[0]?.status === "accepted", "provider acceptance");
+  assert.equal((await admin.send(inviteSearch + "&status=pending")).total, 0);
+  const providerId = "provider-" + invitation.job;
+  const at = new Date(Date.now() + 2000).toISOString().slice(0, 19).replace("T", " ");
+  const report = parseDeliveryReport([
+    "event_time,job_id,from_email,status,delivery_status,destination_response",
+    [at, providerId, "radio@radiomts.ru", "sent", "ok_sent", ""].join(","),
+    [at, providerId, "radio@radiomts.ru", "delivered", "ok_delivered", "250 2.0.0 accepted"].join(","),
+  ].join("\n"), "radio@radiomts.ru");
+  await store.transaction(false, db => applyMailDelivery(db, report.data));
+  await store.transaction(false, db => applyMailDelivery(db, report.data));
+  assert.equal((await admin.send(inviteSearch + "&status=pending")).addresses[0].status, "awaiting_confirmation");
+  const track = await admin.send(inviteDetails);
+  assert.ok(track.activeExpires > Date.now());
+  assert.deepEqual(track.requests[0].timeline.map(event => event.status).sort(), ["delivered", "prepared", "sent", "sent"]);
+  assert.doesNotMatch(JSON.stringify(track), /payload|code_hash|#token|password/);
   const invitedMessage = messages.get(invitedEmail);
   assert.equal(invitedMessage.invitation, true);
   const invitedLetter = participantMail(invitedMessage, origin);
@@ -514,6 +538,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await invited.state()).member, null);
   assert.deepEqual(await invited.send("/local/account-resend", inviteBody, 202),
     { status: "accepted", retryAfterSeconds: 60 });
+  assert.equal((await admin.send(inviteSearch)).addresses[0].status, "awaiting_confirmation");
   assert.equal((await invited.send("/local/account-link", { token: inviteToken })).invitationEmail, invitedEmail);
   await invited.send("/local/account-complete", { token: inviteToken, password: "012345" }, 422);
   const form = {
@@ -534,6 +559,8 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal(sentInvites.length, 1);
   assert.equal(sentInvites[0].job.id, invitation.job);
   assert.equal(inviteHistory.registered, true);
+  assert.equal((await admin.send(inviteSearch)).total, 0);
+  assert.equal((await admin.send("/admin/api/users?q=" + encodeURIComponent(invitedEmail))).users[0].email, invitedEmail);
   assert.doesNotMatch(JSON.stringify(inviteHistory), /payload|code_hash|#token|password/);
 
   const ordinary = client(port);
@@ -548,4 +575,8 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const ordinaryLink = await ordinary.send("/local/account-link", { token: messages.get(ordinaryEmail).token });
   assert.equal(ordinaryLink.purpose, "register");
   assert.equal(ordinaryLink.invitationEmail, undefined);
+  await ordinary.send("/local/account-login", { email: "never-registered@mts.ru", password: "012345" }, 401);
+  const problems = await admin.send(registrations + "?status=problem");
+  assert.equal(problems.addresses.find(row => row.email === "never-registered@mts.ru").status, "login_failed");
+  assert.equal(problems.addresses.find(row => row.email === "outside@fixture.invalid").status, "rejected");
 });

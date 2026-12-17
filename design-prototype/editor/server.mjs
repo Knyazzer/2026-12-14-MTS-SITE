@@ -266,7 +266,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
           const handler = path.startsWith("/local/") ? participant : editor;
           const response = await handler(db, context);
           if (!read && db.pg) await publishChanges(db, context, response);
-          if (mailRequest) await saveMailRequest(db, mailRequest, response.code);
+          if (mailRequest && !mailRequest.failureOnly) await saveMailRequest(db, mailRequest, response.code);
           return response;
         });
         // Neither the acknowledgement nor a session cookie may escape a rolled-back transaction.

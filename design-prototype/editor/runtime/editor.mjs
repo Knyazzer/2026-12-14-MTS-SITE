@@ -8,7 +8,7 @@ import { adminRevocation, binding, participantAuthor, readAdminSession } from ".
 import { inviteParticipant } from "./account.mjs";
 import { check, string, configOf, digest, token, unpack } from "./common.mjs";
 import { dailyReport } from "./daily-report.mjs";
-import { mailAddresses, mailAddressHistory } from "./mail-history.mjs";
+import { mailAddresses, mailAddressHistory, registrationRequests } from "./mail-history.mjs";
 import { operationId } from "./operations.mjs";
 import { uniSenderJobId } from "./unisender.mjs";
 import { listUsers } from "./user-search.mjs";
@@ -144,6 +144,8 @@ export async function editor(db, context) {
   }
   if (!post && path === "/admin/api/mail-addresses") return send(await mailAddresses(db, query, context.deliveryTracking));
   if (!post && path === "/admin/api/mail-address") return send(await mailAddressHistory(db, query));
+  if (!post && path === "/admin/api/registration-requests") return send(await registrationRequests(db, query));
+  if (!post && path === "/admin/api/registration-history") return send(await mailAddressHistory(db, query, true));
   async function decorateStories(rows) {
     const byId = new Map(rows.filter((r) => r.kind === "stories").map((r) => [r.id, r]));
     if (!byId.size) return;
