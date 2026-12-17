@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { accountLinkPath, accountPasswordPattern, accountTokenPattern } from "./account-contract.mjs";
 import { accountRequest, mailStatus } from "./participant";
 
@@ -65,13 +65,15 @@ function useRegistrationStatus(pending) {
   return (reply?.job === job && reply?.status) || pending?.status;
 }
 
-function PasswordInput({ title = "Пароль", value, change, existing = false, ...props }) {
+function PasswordInput({ title = "Пароль из 6 цифр", value, change, existing = false, "aria-describedby": describedBy, ...props }) {
+  const hint = useId();
   return (
     <label className="line">
       <span>{title}</span>
       <input type="password" inputMode="numeric" autoComplete={existing ? "current-password" : "new-password"}
         required pattern="[0-9]{6}" maxLength={6} value={value}
-        onChange={(e) => change(e.target.value)} {...props} />
+        onChange={(e) => change(e.target.value)} aria-label={title} aria-describedby={[hint, describedBy].filter(Boolean).join(" ")} {...props} />
+      <small id={hint}>Используй только цифры от 0 до 9</small>
     </label>
   );
 }
@@ -252,7 +254,8 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
         </Line>
       )}
       {passwordVisible && (
-        <PasswordInput title={view === "login" ? "Пароль" : "Новый пароль из 6 цифр"}
+        <PasswordInput title={view === "login" ? "Пароль из 6 цифр" : action?.purpose === "register"
+          ? "Придумай пароль из 6 цифр" : "Новый пароль из 6 цифр"}
           value={password} change={(value) => { setPassword(value); setError(""); }}
           existing={view === "login"} disabled={busy} aria-describedby={error ? "account-error" : undefined} />
       )}
@@ -329,7 +332,7 @@ export function PasswordChangeForm({ Btn, ErrorText, onSuccess }) {
   }
   return (
     <form className="stack loginForm accountForm" onSubmit={submit} aria-busy={busy}>
-      <PasswordInput title="Текущий пароль" existing value={current} change={setCurrent} disabled={busy} />
+      <PasswordInput title="Текущий пароль из 6 цифр" existing value={current} change={setCurrent} disabled={busy} />
       <PasswordInput title="Новый пароль из 6 цифр" value={password} change={setPassword} disabled={busy} />
       <p>После смены пароля другие сеансы завершатся.</p>
       <ErrorText text={error} />

@@ -46,12 +46,17 @@ test("Ссылка из письма открывает форму нового 
   const response = await page.goto(origin + "/auth/link#token=" + token);
   assert.equal(response.status(), 200);
   assert.match(response.headers()["cache-control"], /no-store/);
-  const password = page.getByLabel("Новый пароль из 6 цифр");
+  const password = page.getByLabel("Придумай пароль из 6 цифр");
   await password.waitFor();
   assert.equal(page.url(), origin + "/");
   assert.deepEqual(mutations, []);
   assert.equal(await page.getByLabel("Код входа").count(), 0);
+  const create = page.getByRole("button", { name: "Создать аккаунт", exact: true });
+  assert.equal(await create.isDisabled(), true);
+  await password.fill("abcdef");
+  assert.equal(await create.isDisabled(), true);
   await password.fill("012345");
+  assert.equal(await create.isEnabled(), true);
   await page.getByRole("button", { name: "Создать аккаунт", exact: true }).click();
   await page.locator("dialog").waitFor({ state: "detached" });
   assert.deepEqual(mutations, [{ token, password: "012345" }]);
