@@ -58,6 +58,7 @@ import {
 } from "./content";
 import { sound, stopSound, save, share, picture } from "./media";
 import { saveMedia } from "./download";
+import { startInteraction } from "./telemetry";
 import { mix, source } from "./jingle";
 import {
   accountLogin, adminPreview, allowedEmail, linked, logoutAccount, publicPreview, RequestForm,
@@ -68,7 +69,7 @@ import { adminPreviewPath, chatModerator, documentUrl, keepPrepositions, regions
 import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./audioMap";
 import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
-import { storyMaxLength, storyMinLength, storyTextError } from "./story-text.mjs";
+import { storyMaxLength, storyMinLength, storyProfanityError, storyTextError } from "./story-text.mjs";
 const Ctx = createContext(null),
   useDemo = () => useContext(Ctx);
 const kv = (k) => ART["img/kv/" + k + ".webp"],
@@ -321,8 +322,11 @@ function App() {
   }, []);
   const complete = (n, o = {}) => patch((old) => ({ ...o, done: [...new Set([...old.done, n])] }));
   const visit = (n) => {
+    const trace = startInteraction("door_" + n);
     patch((old) => ({ visited: [...new Set([...old.visited, n])] }));
+    trackEvent("doorOpen", n);
     go(n);
+    if (trace.id) requestAnimationFrame(() => requestAnimationFrame(() => trace.finish()));
   };
   const phaseTo = (v, open = null) => {
     stop();
@@ -357,20 +361,19 @@ function App() {
   };
   const create = async (photo, bg, tx, fail) => {
     const token = session.current;
-    patch({ job: "В очереди", jobMessage: "" });
-    await sleep(1300);
-    if (token !== session.current) return;
-    patch({ job: "Рисуем открытку…" });
-    await sleep(2100);
-    if (token !== session.current) return;
+    const measurement = startInteraction("card_ready");
+    const generation = startInteraction("card_generate", measurement.id);
+    patch({ job: "Готовим открытку…", jobMessage: "" });
     let objectUrl;
     try {
       if (fail) throw Error();
       if (photo instanceof File) objectUrl = URL.createObjectURL(photo);
       let file = await picture(6, { photo: objectUrl || photo, bg, tx });
+      generation.finish();
       if (token !== session.current) return;
       if (linked) {
-        const { id } = await portal.submit("cards", { text: captions[tx], media: file });
+        patch({ job: "Сохраняем открытку в профиле…" });
+        const { id } = await portal.submit("cards", { text: captions[tx], media: file }, measurement.id);
         if (accountLogin) file = cardUrl(id);
       }
       if (token !== session.current) return;
@@ -381,14 +384,21 @@ function App() {
         cardTimes: old.cards.includes(file) ? old.cardTimes : [stamp(), ...old.cardTimes],
         done: [...new Set([...old.done, 6])],
       }));
-      notify("Открытка готова и сохранена в профиле");
+      measurement.finish();
+      notify(accountLogin ? "Открытка готова и сохранена в профиле" : "Открытка готова");
     } catch (error) {
       if (token !== session.current) return;
+      generation.finish("failed");
+      measurement.finish("failed");
       const message = error.message || "Не удалось создать открытку. Попробуй ещё раз.";
       patch({ job: "Ошибка", jobMessage: message });
       setJobError(false);
       notify(message);
     } finally {
+      if (token !== session.current) {
+        generation.finish("cancelled");
+        measurement.finish("cancelled");
+      }
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     }
   };
@@ -1437,7 +1447,7 @@ function Info({ id }) {
     return (
       <div className="stack">
         {[
-          ["Зарегистрируйся", "Подтверди почту и придумай пароль для входа"],
+          ["Зарегистрируйся", "Подтверди почту и придумай пароль из 6 цифр для входа"],
           ["Открывай окошко каждый день", "6 дней до эфира, в каждом новое задание на пару минут"],
           [
             "Слушай эфир и пиши в чат",
@@ -1589,14 +1599,15 @@ function Success({ title, text, back, icon, children }) {
     </div>
   );
 }
-function Suggest({ label, items, initial, placeholder, choose, optionLimit = 7, searchAnywhere = false }) {
+function Suggest({ label, items, initial, placeholder, choose, optionLimit = 7, searchAnywhere = false, acceptExact = false, selectedIndex }) {
   const [value, type] = state(initial || ""),
     [open, show] = state(false),
-    [current, focus] = state(0);
+    [current, focus] = state(0),
+    [browseAll, setBrowseAll] = state(false);
   const query = norm(value);
   const filtered = items
     .map((it, i) => [it, i])
-    .filter(([it]) => !query || value === initial ||
+    .filter(([it]) => !query || browseAll ||
       (searchAnywhere ? norm(it[0]).includes(query) : norm(it[0]).startsWith(query)))
     .slice(0, optionLimit);
   if (label === "Компания" && !filtered.some(([it]) => it[0] === items.at(-1)[0]))
@@ -1607,13 +1618,17 @@ function Suggest({ label, items, initial, placeholder, choose, optionLimit = 7, 
   const pick = ([item, i]) => {
     type(item[0]);
     choose(i);
+    setBrowseAll(false);
     show(false);
   };
   return (
     <div
       className="line suggest"
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) show(false);
+        if (!e.currentTarget.contains(e.relatedTarget)) {
+          show(false);
+          if (acceptExact && initial && norm(value) === norm(initial)) type(initial);
+        }
       }}
     >
       <span>{label}</span>
@@ -1630,14 +1645,20 @@ function Suggest({ label, items, initial, placeholder, choose, optionLimit = 7, 
         onFocus={(e) => {
           show(true);
           focus(0);
+          setBrowseAll(value === initial);
           e.target.select();
         }}
         onClick={() => show(true)}
         onChange={(e) => {
-          type(e.target.value);
+          const text = e.target.value;
+          type(text);
           show(true);
           focus(0);
-          choose(-1);
+          setBrowseAll(false);
+          const matches = acceptExact && norm(text)
+            ? items.map((item, index) => [item, index]).filter(([item]) => norm(item[0]) === norm(text))
+            : [];
+          choose(matches.length === 1 ? matches[0][1] : -1);
         }}
         onKeyDown={(e) => {
           if (e.key === "Escape" && open) {
@@ -1667,6 +1688,7 @@ function Suggest({ label, items, initial, placeholder, choose, optionLimit = 7, 
                 role="option"
                 aria-selected={current === i}
                 key={j}
+                onPointerDown={(e) => e.preventDefault()}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick([it, j])}
               >
@@ -1677,6 +1699,10 @@ function Suggest({ label, items, initial, placeholder, choose, optionLimit = 7, 
             <small>Ничего не найдено</small>
           )}
         </div>
+      )}
+      {selectedIndex !== undefined && (
+        <small role="status">{items[selectedIndex] ? "Город выбран" :
+          query ? "Выбери подходящий город из списка" : ""}</small>
       )}
     </div>
   );
@@ -1732,14 +1758,14 @@ function RegistrationFields({ data, update, demo = false }) {
       </Line>
       <Suggest label="Компания" placeholder="Начни вводить или выбери" initial={data.company}
         items={companies.map((x) => [x])} optionLimit={demo ? undefined : companies.length}
-        searchAnywhere={!demo} choose={(i) => update({ company: companies[i] })} />
+        searchAnywhere={!demo} acceptExact choose={(i) => update({ company: companies[i] ?? "" })} />
       {data.company === "Другая компания" && (
         <Line title="Название компании">
           <input maxLength={120} value={data.other || ""} onChange={(e) => update({ other: e.target.value })} />
         </Line>
       )}
       <Suggest label="Город" placeholder="Начни вводить название города" initial={cities[data.city]?.[0] || ""}
-        items={cities} choose={(i) => update({ city: i })} />
+        items={cities} acceptExact selectedIndex={data.city} choose={(i) => update({ city: i })} />
       <RegistrationTerms checked={demo ? data.terms : data.consent}
         change={(checked) => update(demo ? { terms: checked } : { consent: checked })} />
     </>
@@ -1901,6 +1927,7 @@ function Quiz() {
     [busy, lock] = state(false);
   async function answer(idx) {
     if (busy) return;
+    const measurement = step === 4 ? startInteraction("quiz_result") : null;
     lock(true);
     let list = [...picks];
     list[step] = idx;
@@ -1919,6 +1946,7 @@ function Quiz() {
     trackEvent("quiz", quiz);
     complete(1, { quiz });
     show(6);
+    measurement?.finish();
   }
   if (step === -1)
     return (
@@ -1932,9 +1960,12 @@ function Quiz() {
     const i = s.quiz;
     const result = quizResults[i];
     async function saveResult() {
+      const measurement = startInteraction("quiz_download");
       try {
         save(await picture(1, { i }), `${result.name}.png`);
+        measurement.finish();
       } catch {
+        measurement.finish("failed");
         notify("Не удалось сохранить открытку. Попробуй ещё раз.");
       }
     }
@@ -2169,6 +2200,7 @@ function Forecast() {
   function catchForecast() {
     const i = needle;
     if (tuningTimer.current || (after && !s.forecasts[i])) return;
+    const measurement = startInteraction("forecast_result");
     setBusy(true);
     tuningTimer.current = setTimeout(() => {
       tuningTimer.current = null;
@@ -2181,13 +2213,17 @@ function Forecast() {
       }
       pick(i);
       setBusy(false);
+      measurement.finish();
     }, short() ? 100 : 1150);
   }
   async function saveForecast() {
+    const measurement = startInteraction("forecast_download");
     try {
       save(await picture(3, { i: index, text: prediction }), "Прогноз.png");
       trackEvent("forecastSave");
+      measurement.finish();
     } catch {
+      measurement.finish("failed");
       notify("Не удалось сохранить карточку. Попробуй ещё раз.");
     }
   }
@@ -2267,6 +2303,7 @@ function Stories() {
     [liking, setLiking] = state(false),
     [sending, setSending] = state(false),
     [ok, sent] = state(false);
+  const profanity = storyProfanityError(text);
   const visibleStories = feed
     .map(([author, story, count, id, category, liked]) => {
       const selected = linked ? liked : s.likes.includes(id);
@@ -2351,6 +2388,8 @@ function Stories() {
           <Line title="Какой момент 2026 года в МТС запомнился тебе больше всего?">
             <textarea
               data-dirty={!!text && text !== s.stories[editing]?.text}
+              aria-invalid={Boolean(profanity)}
+              aria-describedby={profanity ? "story-profanity-error" : undefined}
               maxLength={storyMaxLength}
               placeholder={`От\u00a0${storyMinLength} до\u00a0${storyMaxLength} знаков`}
               value={text}
@@ -2361,6 +2400,7 @@ function Stories() {
             />
             <small>{text.length} из&nbsp;{storyMaxLength}</small>
           </Line>
+          <ErrorText id="story-profanity-error" text={profanity} />
           <div className="storyOwner">
             <p className="muted">Данные из профиля</p>
             <dl>
@@ -2394,8 +2434,8 @@ function Stories() {
               <small id="story-air-consent">Разрешаю озвучить мою историю в&nbsp;эфире</small>
             </span>
           </label>
-          <ErrorText text={err} />
-          <Btn type="submit" disabled={sending}>{editing >= 0 ? "Сохранить изменения" : "Поделиться историей"}</Btn>
+          <ErrorText text={profanity ? "" : err} />
+          <Btn type="submit" disabled={sending || Boolean(profanity)}>{editing >= 0 ? "Сохранить изменения" : "Поделиться историей"}</Btn>
           {editing >= 0 && (
             <Btn
               soft
@@ -2536,6 +2576,7 @@ function Jingle() {
     }
   }
   async function make(report = true) {
+    const measurement = startInteraction("jingle_generate");
     lock(true);
     stop();
     audio.current?.pause();
@@ -2544,12 +2585,15 @@ function Jingle() {
       let url = await mix(picks);
       if (!mounted.current) {
         URL.revokeObjectURL(url);
+        measurement.finish("cancelled");
         return;
       }
       result(url);
       if (report) trackEvent("jingle", picks);
       complete(5, { mix: picks });
+      measurement.finish();
     } catch {
+      measurement.finish("failed");
       if (mounted.current) notify("Не удалось собрать джингл. Попробуй ещё раз");
     } finally {
       if (mounted.current) lock(false);
@@ -2595,8 +2639,15 @@ function Jingle() {
           <div className="row">
             <Btn
               onClick={() => {
-                trackEvent("jingleSave");
-                save(file, "Джингл.wav");
+                const measurement = startInteraction("jingle_download");
+                try {
+                  save(file, "Джингл.wav");
+                  trackEvent("jingleSave");
+                  measurement.finish();
+                } catch {
+                  measurement.finish("failed");
+                  notify("Не удалось сохранить джингл. Попробуй ещё раз.");
+                }
               }}
             >
               Скачать
@@ -2693,9 +2744,12 @@ function Cards() {
   const fail = s.job === "Ошибка";
   async function load(f) {
     if (!f) return;
+    const measurement = startInteraction("card_prepare");
     const version = ++loadVersion.current;
-    if (f.size > 10485760 || !["image/jpeg", "image/png"].includes(f.type))
+    if (f.size > 10485760 || !["image/jpeg", "image/png"].includes(f.type)) {
+      measurement.finish("failed");
       return error("Выбери фото JPEG или PNG до 10 МБ");
+    }
     const url = URL.createObjectURL(f);
     try {
       const im = new Image();
@@ -2705,12 +2759,15 @@ function Cards() {
         throw Error("Фото больше 40 мегапикселей. Выбери снимок меньшего размера.");
       if (loadVersion.current !== version) {
         URL.revokeObjectURL(url);
+        measurement.finish("cancelled");
         return;
       }
       selectedFile.current = f;
       usePhoto(url);
       error("");
+      measurement.finish();
     } catch (failure) {
+      measurement.finish(loadVersion.current === version ? "failed" : "cancelled");
       URL.revokeObjectURL(url);
       if (loadVersion.current === version)
         error(failure instanceof DOMException ? "Не удалось открыть снимок. Попробуй другое фото." : failure.message);
@@ -2853,7 +2910,7 @@ function Cards() {
           </label>
           <small>
             {linked
-              ? "Демо без ИИ. Готовая открытка сохранится в локальном кабинете. Используй демофото."
+              ? "Готовая открытка сохранится в твоём профиле."
               : "Демо без ИИ. Снимок остаётся на устройстве до перезагрузки."}
           </small>
           <ErrorText text={err} />

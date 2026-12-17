@@ -29,6 +29,7 @@ export const sections = {
   answers: "Ответы эфира",
   chat: "Чат",
   users: "Пользователи",
+  mail: "Почта",
   stats: "Статистика",
   settings: "Настройки",
 };

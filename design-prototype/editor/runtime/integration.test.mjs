@@ -20,6 +20,7 @@ import { startWorker } from "./mail.mjs";
 import { startRelay } from "./relay.mjs";
 import { startGateway } from "./gateway.mjs";
 import { participantMail } from "../participant-code-mail.mjs";
+import { moscowDay } from "../daily-report.mjs";
 
 const origin = "https://mts.test";
 const host = "mts.test";
@@ -72,7 +73,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const password = process.env.MTS_TEST_PASSWORD;
   assert.ok(password, "Запускать только через deploy/runtime/test.yaml");
   const owner = new pg.Pool({ database: "mts_test", host: "testdb", user: "postgres", password, max: 2 });
-  const appPassword = secret(), key = secret();
+  const appPassword = secret(), key = secret(), mailWebhookKey = secret();
   const dir = mkdtempSync(join(tmpdir(), "mts-import-"));
   const cleanups = [() => owner.end(), () => rmSync(dir, { recursive: true })];
   t.after(async () => { for (const stop of cleanups.reverse()) await stop(); });
@@ -82,17 +83,23 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const legacySession = secret();
   const legacy = { email: "legacy@mts.ru", first: "Мария", last: "Орлова", city: 1, cityName: "Санкт-Петербург",
     company: "МТС", verified: true };
+  const legacyAuthor = createHash("sha256").update("participant/" + legacy.email).digest("hex");
+  const midnight = Date.parse(moscowDay() + "T00:00:00+03:00");
+  const day = (offset) => moscowDay(new Date(midnight + offset * 86400000));
   await source.transaction(false, async ({ insert, run }) => {
     run("INSERT INTO site_documents(kind,name,file) VALUES(?,?,?)", "consent", "consent.pdf", pdf);
     run("INSERT INTO participant_cities(email,city) VALUES(?,?)", "first@mts.ru", 1);
     run("INSERT INTO participant_sessions VALUES(?,?,?)", createHash("sha256").update(legacySession).digest("hex"),
       JSON.stringify(legacy), Date.now() + 3600000);
+    run("INSERT INTO map_votes(author,city,region,fx,created) VALUES(?,?,?,?,?)", legacyAuthor, 1, 1, 5, midnight - 1);
     insert({ kind: "cards", status: "pending", author: "fixture", file: bytes, mime: "image/jpeg" });
   });
   source.close();
   const sqlitePath = join(dir, "radio.sqlite");
-  const { imported } = await migrate(owner, { appPassword, sqlitePath });
+  const { imported, version } = await migrate(owner, { appPassword, sqlitePath });
+  assert.equal(version, "007.sql");
   assert.equal(imported.entries, 1);
+  assert.equal(imported.map_votes, 1);
   await assert.rejects(migrate(owner, { appPassword, sqlitePath }));
   await migrate(owner, { appPassword });
   const url = "postgresql://mts_app:" + appPassword + "@testdb/mts_test";
@@ -111,7 +118,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await pool.query("SELECT 1 FROM event_outbox")).rowCount, 0);
   t.diagnostic("Проверены байты вложения, повторная миграция, запрет DDL и откат записи с outbox");
   const initialAdmins = new Set([legacy.email, "second@mts.ru"]);
-  const api = editorServer(null, { publicOrigin: origin, accounts: true, store, initialAdmins, metrics: deps.metrics });
+  const api = editorServer(null, { publicOrigin: origin, accounts: true, store, initialAdmins, mailWebhookKey, metrics: deps.metrics });
   const port = await listen(api);
   cleanups.push(() => api.close());
   const admin = client(port), a = client(port), other = client(port), guest = client(port);
@@ -120,12 +127,16 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.deepEqual(await guest.send("/documents/consent.pdf"), pdf);
   await guest.send("/admin/api/documents/rules", pdf, 401);
   const messages = new Map();
-  const worker = await startWorker({ ...deps, key, send: async (email, message) => {
+  const worker = await startWorker({ ...deps, key, send: async (email, message, jobId) => {
     if (email === "smtp-rejected@mts.ru") throw Object.assign(new Error("Fixture delivery rejection"), { responseCode: 550 });
+    if (email === "suppressed@mts.ru") throw Object.assign(Error("Fixture suppression"), {
+      mailFailure: "rejected", provider: { http: 400, code: 204, reason: "permanent_unavailable" },
+    });
     messages.set(email, message);
+    return { jobId: "provider-" + jobId, http: 200, code: null };
   } });
   cleanups.push(() => worker.close());
-  async function register(person, email, city) {
+  async function register(person, email, city, consentAt) {
     await person.state();
     const form = { email, first: "Тест", last: "Автор", company: "МТС", city, consent: true };
     const key = randomUUID();
@@ -142,11 +153,18 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
     const token = message.token;
     assert.equal((await guest.send("/local/account-link", { token })).purpose, "register");
     assert.equal((await guest.state()).member, null);
+    if (consentAt !== undefined) {
+      const pending = await pool.query(`UPDATE participant_auth_actions
+        SET data=jsonb_set(data::jsonb,'{at}',to_jsonb($1::bigint))::text
+        WHERE email=$2 AND purpose='register'`, [consentAt, email]);
+      assert.equal(pending.rowCount, 1);
+    }
     const { member } = await person.send("/local/account-complete", { token, password: "012345" });
     assert.equal(member.verified, true);
     await person.send("/local/account-complete", { token, password: "012345" }, 400);
+    return job.job;
   }
-  await register(a, "first@mts.ru", 0);
+  const firstMail = await register(a, "first@mts.ru", 0, midnight - 1);
   await register(other, "second@mts.ru", 0);
   await admin.state();
   assert.equal((await admin.send("/local/account-login", { email: "second@mts.ru", password: "012345" })).member.admin, true);
@@ -159,6 +177,63 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   ] });
   assert.equal((await admin.send("/admin/api/users?q=LEGACY%40MTS.RU")).users[0]?.email, legacy.email);
   assert.equal((await admin.send("/admin/api/users?q=%25")).total, 0);
+  await a.send("/admin/api/mail", undefined, 401);
+  const signedDelivery = (status) => {
+    const body = { auth: mailWebhookKey, events_by_user: [{ events: [{ event_name: "transactional_email_status", event_data: {
+      job_id: "provider-" + firstMail, status, event_time: new Date().toISOString().slice(0, 19).replace("T", " "),
+      delivery_info: { destination_response: "250 2.0.0 accepted", delivery_status: "ok_delivered" },
+    } }] }] };
+    body.auth = createHash("md5").update(JSON.stringify(body)).digest("hex");
+    return body;
+  };
+  await guest.send("/callbacks/unisender", { ...signedDelivery("delivered"), auth: "0".repeat(32) }, 403);
+  const delivered = signedDelivery("delivered");
+  await guest.send("/callbacks/unisender", delivered);
+  await guest.send("/callbacks/unisender", delivered);
+  await guest.send("/callbacks/unisender", signedDelivery("sent"));
+  const mail = (await admin.send("/admin/api/mail?id=" + firstMail)).jobs[0];
+  assert.equal(mail.provider_job_id, "provider-" + firstMail);
+  assert.equal(mail.provider_status, "delivered");
+  assert.equal(mail.recipient_smtp_code, 250);
+  assert.ok(mail.request_id);
+  assert.doesNotMatch(JSON.stringify(mail), /@mts|payload|token/);
+  assert.equal((await a.send("/local/mail-status", { job: firstMail })).status, "delivered");
+
+  const initialSettings = await admin.send("/admin/api/state");
+  const voting = { ...initialSettings.config, start: day(-6), date: day(1), time: "08:00", preview: false };
+  await admin.send("/admin/api/settings", { config: voting, version: initialSettings.version });
+  await guest.send("/local/map-vote", { city: 0, fx: 1 }, 401);
+  const savedVote = await a.send("/local/map-vote", { city: 0, fx: 1 });
+  assert.deepEqual(savedVote, { vote: { city: 0, region: 7, fx: 1 } });
+  assert.deepEqual(await a.send("/local/map-vote", { city: 1, fx: 2 }), savedVote);
+  assert.deepEqual((await a.state()).mapVote, savedVote.vote);
+  assert.equal((await other.state()).mapVote, null);
+  const { totals } = await other.send("/local/map-results");
+  assert.deepEqual(totals.sort((left, right) => left.region - right.region), [
+    { region: 1, fx: 5, count: 1 }, { region: 7, fx: 1, count: 1 },
+  ]);
+  const stats = await admin.send("/admin/api/statistics");
+  assert.equal(stats.metrics.registered, 3);
+  assert.equal(stats.metrics.logins, 1);
+  assert.ok(stats.events.some((event) => event.name === "map" && event.n === 1));
+  await a.send("/admin/api/daily-report?date=" + day(0), undefined, 401);
+  const todayReport = await admin.send("/admin/api/daily-report?date=" + day(0));
+  const firstActivity = todayReport.users.find((item) => item.email === "first@mts.ru");
+  assert.equal(firstActivity.registered, true);
+  assert.equal(firstActivity.counts.map, 1);
+  assert.equal(todayReport.registered, 2);
+  assert.equal(todayReport.unknownRegistrations, 1);
+  assert.equal(todayReport.totals.login, 1);
+  assert.equal(todayReport.totals.map, 1);
+  const yesterdayReport = await admin.send("/admin/api/daily-report?date=" + day(-1));
+  assert.equal(yesterdayReport.users.some((item) => item.email === "first@mts.ru"), false);
+  assert.equal(yesterdayReport.registered, 0);
+  assert.equal(yesterdayReport.totals.map, 1);
+  await admin.send("/admin/api/settings", { config: { ...voting, start: day(-8), date: day(-1) }, version: initialSettings.version + 1 });
+  await other.send("/local/map-vote", { city: 0, fx: 2 }, 409);
+  await admin.send("/admin/api/settings", { config: initialSettings.config, version: initialSettings.version + 2 });
+  await a.send("/local/telemetry", { operation: "card_generate", result: "failed", id: randomUUID(), durationMs: 120 });
+  await a.send("/local/telemetry", { operation: "arbitrary", result: "failed", id: randomUUID(), durationMs: 120 }, 422);
   const grantFirst = { email: "first@mts.ru", action: "grant" };
   const grantKey = randomUUID();
   await originalAdmin.send("/admin/api/user-role", grantFirst, 200, grantKey);
@@ -220,6 +295,17 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   }, 202);
   await until(async () => (await rejected.send("/local/mail-status", { job: rejectedJob.job })).status === "failed", "SMTP failure");
   assert.equal((await rejected.state()).member, null);
+  const suppressed = client(port);
+  await suppressed.state();
+  const suppressedJob = await suppressed.send("/local/account-register", {
+    email: "suppressed@mts.ru", first: "Тест", last: "Запрет", company: "МТС", city: 0, consent: true,
+  }, 202);
+  await until(async () => (await suppressed.send("/local/mail-status", { job: suppressedJob.job })).status === "address_rejected",
+    "recipient suppression");
+  const failure = (await admin.send("/admin/api/mail?id=" + suppressedJob.job)).jobs[0];
+  assert.equal(failure.provider_reason, "permanent_unavailable");
+  assert.equal(failure.provider_code, 204);
+  assert.equal(failure.attempts, 1);
   const gateway = await startGateway({ ...deps, origin, accounts: true, initialAdmins });
   const wsPort = await listen(gateway.server);
   cleanups.push(() => gateway.close());
@@ -352,5 +438,10 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await fetch(base + "/health/ready")).status, 200);
   const output = await (await fetch(base + "/metrics")).text();
   assert.match(output, /mts_write_seconds_count/);
+  const operationTotal = (name, stage, result) => output.split("\n").find((line) => line.startsWith("mts_operation_total{") &&
+    line.includes(`operation="${name}"`) && line.includes(`stage="${stage}"`) && line.includes(`result="${result}"`));
+  assert.match(operationTotal("card_generate", "browser", "failed") ?? "", / 1$/);
+  assert.match(operationTotal("mail_register", "delivery", "delivered") ?? "", / 1$/);
+  assert.doesNotMatch(output, /operation="arbitrary"/);
   assert.doesNotMatch(output, /@mts|radioMember|radioVisitor/);
 });

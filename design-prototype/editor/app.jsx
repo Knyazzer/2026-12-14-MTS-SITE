@@ -30,7 +30,8 @@ import {
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 import { command, watch, rankStories } from "./stream";
-const sidebarSections = ["tracks", "stories", "chat", "users", "stats", "settings"];
+import { dailyColumns, moscowDay } from "./daily-report.mjs";
+const sidebarSections = [...queues, "users", "mail", "stats", "settings"];
 const chatStates = { all: "Все", approved: "В чате", rejected: "Удалённые", pending: "Ожидают публикации" };
 const localTime = (ts) =>
   new Date(ts).toLocaleString("ru-RU", {
@@ -154,19 +155,22 @@ function Panel() {
   effect(start, []);
   effect(() => {
     if (!user?.login || tab !== "stats") return;
-    let active = true;
+    let active = true, updating = false;
     async function update() {
-      if (document.hidden) return;
+      if (document.hidden || updating) return;
+      updating = true;
       try {
         const stats = await api("statistics");
-        if (active) set((old) => old && { ...old, ...stats });
+        if (active) set((old) => old && { ...old, ...stats, statsStale: false });
       } catch (error) {
         if (active && error.status === 401) leave();
-      }
+        else if (active) set((old) => old && { ...old, statsStale: true });
+      } finally { updating = false; }
     }
     update();
     const timer = setInterval(update, 15000);
-    return () => { active = false; clearInterval(timer); };
+    document.addEventListener("visibilitychange", update);
+    return () => { active = false; clearInterval(timer); document.removeEventListener("visibilitychange", update); };
   }, [tab, user?.login]);
   effect(() => {
     if (!user?.login) return;
@@ -302,9 +306,11 @@ function Panel() {
             </div>
           )}
           {tab === "stats" ? (
-            <Stats {...props} />
+            <Stats {...props} onSessionExpired={leave} />
           ) : tab === "users" ? (
             <Users onSessionExpired={leave} mutate={mutate} busy={busy} />
+          ) : tab === "mail" ? (
+            <MailDiagnostics onSessionExpired={leave} />
           ) : tab === "settings" ? (
             <Settings {...props} />
           ) : (
@@ -1086,12 +1092,161 @@ function Users({ onSessionExpired, mutate, busy }) {
     </section>
   );
 }
-function Stats({ rows, data, jump }) {
+const mailTemplates = { register: "Подтверждение почты", recovery: "Восстановление", changed: "Смена пароля", legacy: "Код входа" };
+const mailStates = { queued: "В очереди", sending: "Передаём провайдеру", sent: "Принято провайдером", failed: "Ошибка отправки", expired: "Срок отправки истёк" };
+const deliveryStates = { accepted: "UniSender принял", sent: "UniSender отправил", delivered: "Принято сервером получателя",
+  soft_bounced: "Доставка задерживается", hard_bounced: "Письмо отклонено сервером получателя" };
+const mailReasons = { permanent_unavailable: "Адрес постоянно недоступен", temporary_unavailable: "Адрес временно недоступен",
+  unsubscribed: "Получатель отписан", invalid: "Некорректный адрес", complained: "Ранее была жалоба на спам",
+  blocked: "Адрес заблокирован провайдером", recipient_rejected: "Провайдер отклонил получателя", rate_limit: "Лимит провайдера",
+  replaced: "Заменено новым письмом", unconfirmed: "Не получена квитанция", timeout: "Истёк срок задания", retry: "Запланирован повтор" };
+
+function MailDiagnostics({ onSessionExpired }) {
+  const [query, edit] = state("");
+  const [data, set] = state(null);
+  const [loading, pending] = state(false);
+  const [error, fail] = state("");
+  async function load(id = "") {
+    pending(true);
+    fail("");
+    try { set(await api("mail" + (id ? "?id=" + encodeURIComponent(id) : ""))); }
+    catch (problem) {
+      if (problem.status === 401) onSessionExpired();
+      else fail(problem.message || "Не удалось получить журнал писем");
+    } finally { pending(false); }
+  }
+  effect(() => { load(); }, []);
+  return (
+    <section className="stack">
+      <h1>Почта</h1>
+      <form className="paper mailSearch" role="search" onSubmit={(event) => { event.preventDefault(); load(query.trim()); }}>
+        <label className="line">Идентификатор письма или запроса
+          <input type="search" value={query} maxLength={64} onChange={(event) => edit(event.target.value)} />
+        </label>
+        <button className="primary" disabled={loading}>{query.trim() ? "Найти" : "Обновить"}</button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+      {loading && <p role="status">Проверяем журнал…</p>}
+      {data && !data.managed && <p>Почтовая очередь доступна на стенде с PostgreSQL.</p>}
+      {data?.managed && !data.jobs.length && !loading && <p>Писем по запросу нет.</p>}
+      {data?.jobs.map((job) => {
+        const reason = job.provider_reason || job.reason;
+        return <article className="paper stack mailTrace" key={job.id}>
+          <div className="between"><strong>{mailTemplates[job.template] || job.template}</strong><time>{localTime(Number(job.created))} МСК</time></div>
+          <p>{deliveryStates[job.provider_status] || mailStates[job.state]} · Попыток отправки {job.attempts}</p>
+          {reason && <p>{mailReasons[reason] || reason}{mailReasons[reason] && <small> · {reason}</small>}</p>}
+          <dl>
+            <dt>Задание</dt><dd><code>{job.id}</code></dd>
+            {job.request_id && <><dt>Запрос сайта</dt><dd><code>{job.request_id}</code></dd></>}
+            {job.provider_job_id && <><dt>UniSender Job ID</dt><dd><code>{job.provider_job_id}</code></dd></>}
+            {job.provider_http && <><dt>Ответ UniSender API</dt><dd>HTTP {job.provider_http}{job.provider_code !== null ? ` · код ${job.provider_code}` : ""}</dd></>}
+            {job.recipient_smtp_code && <><dt>Код SMTP</dt><dd>{job.recipient_smtp_code}</dd></>}
+            {job.provider_at && <><dt>Событие доставки</dt><dd>{localTime(Number(job.provider_at))} МСК</dd></>}
+            {job.finished_at && <><dt>Обработка очереди</dt><dd>{localTime(Number(job.finished_at))} МСК</dd></>}
+          </dl>
+        </article>;
+      })}
+    </section>
+  );
+}
+
+function DailyStats({ onSessionExpired }) {
+  const [date, setDate] = state(moscowDay);
+  const [report, setReport] = state(null);
+  const [failure, setFailure] = state("");
+  const [refresh, reload] = state(0);
+  const [activeOnly, setActiveOnly] = state(false);
+  const [search, setSearch] = state("");
+  const [page, setPage] = state(1);
+  effect(() => {
+    let active = true;
+    setReport(null);
+    setFailure("");
+    if (date) api("daily-report?" + new URLSearchParams({ date })).then((result) => {
+      if (active) setReport(result);
+    }).catch((error) => {
+      if (!active) return;
+      if (error.status === 401) onSessionExpired();
+      else setFailure(error.message);
+    });
+    return () => { active = false; };
+  }, [date, refresh, onSessionExpired]);
+  const matching = (report?.users ?? []).filter(user =>
+    (!activeOnly || user.active) &&
+    (user.name + " " + user.email).toLowerCase().includes(search.trim().toLowerCase()));
+  const pages = Math.max(1, Math.ceil(matching.length / 25));
+  const visible = matching.slice((page - 1) * 25, page * 25);
+  function exportReport() {
+    download("Статистика-" + report.date, [
+      ["Дата", "Имя и фамилия", "Почта", "Зарегистрировался сегодня", "Активен", ...dailyColumns.map(([, title]) => title)],
+      ...report.users.map(user => [report.date, user.name, user.email,
+        user.registrationDateKnown ? yes(user.registered) : "Дата неизвестна", yes(user.active),
+        ...dailyColumns.map(([key]) => user.counts[key])]),
+      [report.date, "Всего", "", report.registered, report.active, ...dailyColumns.map(([key]) => report.totals[key])],
+    ]);
+  }
+  return (
+    <section className="paper stack dailyReport" aria-labelledby="daily-title">
+      <div className="between">
+        <h2 id="daily-title">Статистика по дням</h2>
+        <button className="primary" disabled={!report} onClick={exportReport}><Download aria-hidden="true" /> Скачать CSV</button>
+      </div>
+      <div className="dailyControls">
+        <label>Дата (МСК)<input type="date" value={date} max={moscowDay()} onChange={event => {
+          setDate(event.target.value); setPage(1);
+        }} /></label>
+        <button disabled={!date} onClick={() => { reload(n => n + 1); setPage(1); }}><RotateCw aria-hidden="true" /> Обновить</button>
+      </div>
+      {failure && <p role="alert">{failure}</p>}
+      {!report && !failure && date && <p role="status">Загружаем статистику…</p>}
+      {report && <>
+        <div className="dailySummary">
+          <div><strong>{report.users.length}</strong><span>Аккаунтов в отчёте</span></div>
+          <div><strong>{report.registered}</strong><span>Новых за день</span></div>
+          <div><strong>{report.active}</strong><span>Активных за день</span></div>
+        </div>
+        {report.unknownRegistrations > 0 && <small>У {report.unknownRegistrations} аккаунтов точная дата регистрации неизвестна.</small>}
+        <div className="dailyControls">
+          <label>Поиск по имени или почте<input type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} /></label>
+          <label className="dailyToggle"><input type="checkbox" checked={activeOnly} onChange={event => {
+            setActiveOnly(event.target.checked); setPage(1);
+          }} /> Только активные</label>
+        </div>
+        <small>Числа показывают количество действий за выбранный день. Открытия окошек считаются по уникальным номерам. Прокрутите таблицу вправо для просмотра всех активностей. Отчёт CSV включает всех участников за эту дату.</small>
+        <div className="dailyTableScroll" tabIndex={0} role="region" aria-label="Статистика участников по активностям">
+          <table className="dailyTable">
+            <thead><tr><th scope="col">Участник</th>{dailyColumns.map(([key, title]) => <th scope="col" key={key}>{title}</th>)}</tr></thead>
+            <tbody>
+              <tr className="dailyTotal"><th scope="row">Всего за день</th>{dailyColumns.map(([key]) => <td key={key}>{report.totals[key]}</td>)}</tr>
+              {visible.map(user => <tr key={user.email}><th scope="row">{user.name || user.email}<small>{user.name && user.email}</small></th>
+                {dailyColumns.map(([key]) => <td className={user.counts[key] ? "hasCount" : ""} key={key}>{user.counts[key]}</td>)}
+              </tr>)}
+            </tbody>
+          </table>
+        </div>
+        {!matching.length && <p>Участники не найдены</p>}
+        <div className="pager">
+          <span>{matching.length.toLocaleString("ru-RU")} участников</span>
+          {pages > 1 && <>
+            <button disabled={page === 1} onClick={() => setPage(n => n - 1)}>Назад</button>
+            <span>{page} из {pages}</span>
+            <button disabled={page === pages} onClick={() => setPage(n => n + 1)}>Далее</button>
+          </>}
+        </div>
+      </>}
+    </section>
+  );
+}
+function Stats({ rows, data, jump, onSessionExpired }) {
   const [region, select] = state("");
-  const { metrics, events } = data;
-  const total = (n) => events.filter((x) => x.name === n).reduce((a, x) => a + x.n, 0);
+  const [archive, showArchive] = state(false);
+  const { metrics, historicalEvents, updatedAt, statsStale } = data;
+  const events = archive ? historicalEvents ?? [] : data.events;
+  const actualRows = rows.filter((item) => !item.sample);
+  const total = (n) => events.filter((x) => x.name === n).reduce((a, x) => a + Number(x.n), 0);
   const panels = [
-    ["Типажи теста", "quiz", quizResults.map((result) => result.name), 0, "Прошли тест — " + total("quiz")],
+    ["Типажи теста", "quiz", quizResults.map((result) => result.name), 0,
+      "Прохождений — " + total("quiz") + (archive ? "" : " · Участников — " + metrics.quiz_people)],
     [
       "Частоты BRAIN",
       "forecast",
@@ -1099,9 +1254,9 @@ function Stats({ rows, data, jump }) {
       0,
       "Открыли — " +
         total("receiver") +
-        " · Получили прогноз — " +
-        metrics.listeners +
-        " · Скачали — " +
+        " · Прогнозов — " + total("forecast") +
+        (archive ? "" : " · Участников — " + metrics.listeners) +
+        " · Запросили скачивание — " +
         total("forecastSave"),
     ],
     ...(total("forecastCategory")
@@ -1120,9 +1275,8 @@ function Stats({ rows, data, jump }) {
       i === 0
         ? "Собрали — " +
           total("jingle") +
-          " · Участников — " +
-          metrics.makers +
-          " · Скачали — " +
+          (archive ? "" : " · Участников — " + metrics.makers) +
+          " · Запросили скачивание — " +
           total("jingleSave")
         : "",
     ]),
@@ -1131,21 +1285,29 @@ function Stats({ rows, data, jump }) {
   return (
     <div className="stack">
       <h1>Статистика</h1>
-      {rows.some((x) => x.sample) && (
-        <small>В количестве заявок и рейтингах учтены примеры. Их можно отключить в меню.</small>
-      )}
+      <p className="hint" role={statsStale ? "status" : undefined}>
+        {statsStale && "Обновить статистику не удалось. "}Последний срез {localTime(updatedAt)} МСК
+      </p>
       <div className="numbers">
         {[
-          [metrics.total, "Вошли на сайт"],
-          [metrics.today, "Были за сутки"],
-          [total("forecast") + total("forecastCategory"), "Предсказания"],
-          ...queues.map((k) => [rows.filter((x) => x.kind === k).length, sections[k], k]),
-        ].map(([n, label, key]) => (
-          <button key={label} disabled={!key} onClick={() => jump(key)} className="paper">
+          [metrics.registered, "Аккаунты", "users"],
+          [metrics.active, "Активные за 24 часа"],
+          [metrics.logins, "Успешные входы"],
+          [metrics.historical_authors, "Авторы архивных событий"],
+          ...queues.map((k) => [actualRows.filter((x) => x.kind === k).length, sections[k], k]),
+        ].map(([n, label, key]) => key ? (
+          <button key={label} onClick={() => jump(key)} className="paper">
             <strong>{n}</strong>
             <span>{label}</span>
           </button>
+        ) : (
+          <div key={label} className="paper"><strong>{n}</strong><span>{label}</span></div>
         ))}
+      </div>
+      <DailyStats onSessionExpired={onSessionExpired} />
+      <div className="pills" aria-label="Источник событий">
+        <button aria-pressed={!archive} onClick={() => showArchive(false)}>События аккаунтов</button>
+        <button aria-pressed={archive} onClick={() => showArchive(true)}>Архив событий</button>
       </div>
       <div className="chartsGrid">
         {panels.map(([title, event, labels, col, note]) => (
@@ -1154,7 +1316,7 @@ function Stats({ rows, data, jump }) {
             {labels.map((label, i) => {
               const n = events
                 .filter((x) => x.name === event && +x.value.split(",")[col] === i)
-                .reduce((a, x) => a + x.n, 0);
+                .reduce((a, x) => a + Number(x.n), 0);
               const pct = Math.round((100 * n) / (total(event) || 1));
               return (
                 <div key={i} className="metric">
@@ -1173,7 +1335,7 @@ function Stats({ rows, data, jump }) {
         ))}
       </div>
       <h2>Топ-10 треков по стране и регионам</h2>
-      <Leaders country rows={rows} region={region} chooseRegion={select} />
+      <Leaders country rows={actualRows} region={region} chooseRegion={select} />
     </div>
   );
 }

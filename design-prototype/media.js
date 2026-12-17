@@ -1,5 +1,6 @@
 import { quizNoteTitles, quizResults, backgrounds, captions, forecastStations } from "./content";
 import { save } from "./download";
+import { startInteraction } from "./telemetry";
 export { save };
 let current;
 export function stopSound() {
@@ -13,6 +14,7 @@ export function stopSound() {
   }
 }
 export async function sound(url, loop = false, ended = () => {}) {
+  const trace = startInteraction("audio_play");
   stopSound();
   const audio = new Audio(url);
   current = audio;
@@ -26,7 +28,9 @@ export async function sound(url, loop = false, ended = () => {}) {
   };
   try {
     await audio.play();
+    trace.finish(current === audio ? "ok" : "cancelled");
   } catch (error) {
+    trace.finish(current === audio ? "failed" : "cancelled");
     if (current !== audio) return;
     current = null;
     throw error;

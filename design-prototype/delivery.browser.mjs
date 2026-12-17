@@ -7,6 +7,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { publicDelivery } from "./editor/delivery.mjs";
 import { defaults } from "./editor/shared.mjs";
+import { profileCities } from "./editor/profile-cities.mjs";
 
 const { critical } = JSON.parse(readFileSync(new URL("./dist/manifest.json", import.meta.url)));
 const allowed = new Set(["/", ...critical.map((file) => "/" + file)]);
@@ -46,12 +47,30 @@ test("Ссылка из письма открывает форму нового 
   const response = await page.goto(origin + "/auth/link#token=" + token);
   assert.equal(response.status(), 200);
   assert.match(response.headers()["cache-control"], /no-store/);
-  const password = page.getByLabel("Новый пароль из 6 цифр");
+  const password = page.getByLabel("Придумай пароль из 6 цифр");
   await password.waitFor();
   assert.equal(page.url(), origin + "/");
   assert.deepEqual(mutations, []);
   assert.equal(await page.getByLabel("Код входа").count(), 0);
+  const create = page.getByRole("button", { name: "Создать аккаунт", exact: true });
+  assert.equal(await create.isDisabled(), true);
+  assert.equal(await page.locator(".passwordDigits > span").count(), 6);
+  await password.fill("abcdef");
+  assert.equal(await password.inputValue(), "");
+  assert.equal(await create.isDisabled(), true);
+  await password.fill("012");
+  await password.press("Backspace");
+  assert.equal(await password.inputValue(), "01");
+  await password.selectText();
+  await password.evaluate(input => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "012 345");
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  });
+  assert.equal(await password.inputValue(), "012345");
+  assert.equal(await page.locator(".passwordDigits > span").allTextContents().then(cells => cells.join("")), "••••••");
   await password.fill("012345");
+  assert.equal(await create.isEnabled(), true);
   await page.getByRole("button", { name: "Создать аккаунт", exact: true }).click();
   await page.locator("dialog").waitFor({ state: "detached" });
   assert.deepEqual(mutations, [{ token, password: "012345" }]);
@@ -244,6 +263,23 @@ for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 
       await consent.uncheck();
       assert.equal(await requestLink.isEnabled(), false);
       assert.equal(await page.getByRole("textbox", { name: "Код входа" }).count(), 0);
+      // A city typed in full is a valid selection even without another click.
+      await page.getByLabel("Имя", { exact: true }).fill("Тест");
+      await page.getByLabel("Фамилия", { exact: true }).fill("Участник");
+      await page.getByRole("combobox", { name: "Компания", exact: true }).fill("МТС");
+      await city.fill("Казань");
+      await city.press("Tab");
+      await page.getByText("Город выбран", { exact: true }).waitFor();
+      await consent.check();
+      let registration;
+      await page.route("**/local/account-register", async (route) => {
+        registration = route.request().postDataJSON();
+        await route.fulfill({ status: 202, json: { status: "accepted", retryAfterSeconds: 30 } });
+      });
+      await requestLink.click();
+      await page.getByRole("heading", { name: "Проверь рабочую почту", exact: true }).waitFor();
+      assert.equal(registration.city, profileCities.findIndex(({ name }) => name === "Казань"));
+      assert.equal(registration.company, "МТС");
     } else {
       await page.getByRole("button", { name: "Слушать эфир" }).click();
       await page.waitForFunction(() => window.blocked.includes("media-src"));

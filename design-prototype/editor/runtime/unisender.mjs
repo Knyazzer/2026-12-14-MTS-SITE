@@ -1,6 +1,9 @@
-function rejection(reason) {
-  return Object.assign(new Error("UniSender Go отклонил запрос на отправку"), { mailFailure: reason });
-}
+const recipientFailures = new Set([
+  "unsubscribed", "invalid", "duplicate", "temporary_unavailable", "permanent_unavailable", "complained", "blocked",
+]);
+
+export const uniSenderJobId = /^[a-zA-Z0-9-]{8,64}$/;
+export const isRecipientFailure = (status) => recipientFailures.has(status) || status === "recipient_rejected";
 
 export function createUniSenderTransport(smtp, backendId, senders) {
   const backend = Number(backendId);
@@ -43,14 +46,25 @@ export function createUniSenderTransport(smtp, backendId, senders) {
         redirect: "error",
         signal,
       });
-      if (response.status === 429) throw rejection("transient");
-      if (response.status >= 400 && response.status < 500 && response.status !== 408) throw rejection("rejected");
-      if (!response.ok) throw Error("Не удалось подтвердить приём письма через UniSender Go");
-      const receipt = await response.json();
-      if (receipt.status !== "success" || !receipt.job_id) throw Error("UniSender Go не вернул квитанцию");
-      if (Object.hasOwn(receipt.failed_emails ?? {}, to.address)
-          || (Array.isArray(receipt.emails) && !receipt.emails.includes(to.address))) throw rejection("rejected");
-      return { accepted: [to.address] };
+      const receipt = await response.json().catch(() => null);
+      const http = response.status;
+      const code = Number.isSafeInteger(receipt?.code) && receipt.code >= 0 && receipt.code <= 99999 ? receipt.code : null;
+      const jobId = typeof receipt?.job_id === "string" && uniSenderJobId.test(receipt.job_id) ? receipt.job_id : null;
+      const rejected = receipt?.failed_emails?.[to.address];
+      function fail(mailFailure, reason) {
+        throw Object.assign(Error("Не удалось подтвердить приём письма через UniSender Go"), {
+          mailFailure, provider: { jobId, http, code, reason },
+        });
+      }
+      if (http === 429) fail("transient", "rate_limit");
+      if (isRecipientFailure(rejected)) fail("rejected", rejected);
+      if (code === 204) fail("rejected", "recipient_rejected");
+      if (http >= 400 && http < 500 && http !== 408) fail("rejected", "request_rejected");
+      if (!response.ok) fail("unconfirmed", "no_acknowledgement");
+      if (rejected !== undefined || (Array.isArray(receipt?.emails) && !receipt.emails.includes(to.address)))
+        fail("rejected", "recipient_rejected");
+      if (receipt?.status !== "success" || !jobId) fail("unconfirmed", "invalid_receipt");
+      return { accepted: [to.address], provider: { jobId, http, code } };
     },
   };
 }

@@ -71,6 +71,7 @@ services:
       MTS_ROLE: api
       MTS_ADMIN_EMAILS: ${MTS_ADMIN_EMAILS:-}
       MTS_MAIL_KEY: ${MTS_MAIL_KEY:-}
+      MTS_UNISENDER_WEBHOOK_KEY: ${MTS_UNISENDER_WEBHOOK_KEY:-}
       MTS_MAIL_QUEUE_LIMIT: ${MTS_MAIL_QUEUE_LIMIT:-2000}
   gateway:
     <<: *node

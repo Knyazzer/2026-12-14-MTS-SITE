@@ -1,21 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { defaults } from "./shared.mjs";
 import { command, watch, updateSnapshot } from "./stream";
+import { requestError, startInteraction } from "../telemetry";
 const mode = document.querySelector('meta[name="radio-local"]')?.content;
 export const adminPreview = document.querySelector('meta[name="radio-admin-preview"]')?.content === "1";
 export const linked = !adminPreview && Boolean(mode);
 export const publicPreview = linked && mode === "public-preview";
 export const accountLogin = !adminPreview && document.querySelector('meta[name="radio-accounts"]')?.content === "email";
 export const cardUrl = (id) => "/local/media/" + id;
-async function local(path, data, signal) {
+async function local(path, data, signal, interactionId) {
   let r;
-  try { r = await command("/local/" + path, data, signal); }
+  try { r = await command("/local/" + path, data, signal, interactionId); }
   catch { throw Error("Нет связи с сайтом. Проверьте соединение и попробуйте ещё раз."); }
   const res = await r.json().catch(() => null);
-  if (!r.ok) throw Object.assign(
-    Error(res?.error || (r.status === 413 ? "Файл слишком большой" : "Сервис недоступен. Попробуйте позже.")),
-    { code: res?.code, retryAfterSeconds: res?.retryAfterSeconds },
-  );
+  if (!r.ok) {
+    const message = res?.error || (r.status === 413 ? "Файл слишком большой" : "Сервис недоступен. Попробуйте позже.");
+    const error = data?.media || path === "map-vote" || r.status >= 500 ? requestError(message, r) : Error(message);
+    throw Object.assign(error, { code: res?.code, retryAfterSeconds: res?.retryAfterSeconds });
+  }
   if (!res) throw Error("Сайт вернул неполный ответ. Попробуйте позже.");
   return res;
 }
@@ -73,7 +75,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
       resetAdvent(user.email);
     }
     resetAt.current = { email: user.email, value: data.adventReset };
-    const next = JSON.stringify([data.mine, data.stories, data.chat, data.blocked, data.chatBlocked, user.email, data.adventReset]);
+    const next = JSON.stringify([data.mine, data.stories, data.chat, data.blocked, data.chatBlocked, user.email, data.adventReset, data.mapVote]);
     if (saved.current === next) return;
     saved.current = next;
     const filter = (k) =>
@@ -110,12 +112,14 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
           ...(songs.length ? [2] : []),
           ...(stories.length ? [4] : []),
           ...(accountLogin && cards.length ? [6] : []),
+          ...(data.mapVote ? [7] : []),
           ...Object.keys(guesses).map(Number),
         ]),
       ],
     }));
     setMapData((old) => ({
       ...old,
+      ...(accountLogin ? { votes: data.mapVote ? [{ ...data.mapVote, account: user.email.trim().toLowerCase() }] : [] } : {}),
       traditions: traditions.map((x) => ({
         ...x,
         account: user.email.trim().toLowerCase(),
@@ -163,7 +167,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
       feed.current.close();
     };
   }, [user?.email, user?.verified, user?.city, user?.admin]);
-  async function submit(kind, data) {
+  async function submit(kind, data, interactionId) {
     if (!linked) return {};
     const request = {
       ...data,
@@ -172,20 +176,36 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
       city: cities[user.city]?.[0] || "",
       email: user.email,
     };
-    let result;
+    const measurement = startInteraction("entry_" + kind, interactionId);
     try {
-      result = await local("entry", request);
+      const result = await local("entry", request, undefined, measurement.id);
+      await refresh().catch(() => notify("Заявка сохранена. Ожидаем обновления списка"));
+      measurement.finish();
+      return result;
     } catch (e) {
-      throw Error(e.message || "Нет связи с редакцией");
+      measurement.finish("failed");
+      throw e;
     }
-    await refresh().catch(() => notify("Заявка сохранена. Ожидаем обновления списка"));
-    return result;
   }
   async function likeStory(story, liked) {
     await local("story-like", { story, liked, email: publicPreview ? undefined : user.email });
     await refresh().catch(() => notify("Оценка сохранена. Ожидаем обновления списка"));
   }
-  return { config, cities, documents, memberReady, submit, likeStory, refresh };
+  async function voteMap(city, fx) {
+    const measurement = startInteraction("map_vote");
+    try {
+      const { vote } = await local("map-vote", { city, fx }, undefined, measurement.id);
+      if (!vote) throw Error("Сайт не подтвердил выбор. Попробуй ещё раз.");
+      const account = user.email.trim().toLowerCase();
+      setMapData((old) => ({ ...old, votes: [...old.votes.filter((item) => item.account !== account), { ...vote, account }] }));
+      measurement.finish();
+      return vote;
+    } catch (error) {
+      measurement.finish("failed");
+      throw error;
+    }
+  }
+  return { config, cities, documents, memberReady, submit, likeStory, voteMap, refresh };
 }
 export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
   const [sent, done] = useState(false),
@@ -205,6 +225,7 @@ export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
     if (busy) return;
     lock(true);
     error("");
+    let preparation;
     try {
       const data = Object.fromEntries(new FormData(e.target));
       if (!air) {
@@ -212,6 +233,7 @@ export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
         const file = data.recording;
         delete data.recording;
         if (file?.size) {
+          preparation = startInteraction("greeting_file");
           if (file.size > 6000000) throw Error("Размер записи до 6 МБ");
           data.media = await new Promise((ok, fail) => {
             const reader = new FileReader();
@@ -219,11 +241,13 @@ export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
             reader.onerror = () => fail(Error("Ошибка чтения"));
             reader.readAsDataURL(file);
           });
+          preparation.finish();
         }
       }
-      await portal.submit(air ? "air" : "greetings", data);
+      await portal.submit(air ? "air" : "greetings", data, preparation?.id);
       done(true);
     } catch (e) {
+      preparation?.finish("failed");
       error(e.message);
     } finally {
       lock(false);

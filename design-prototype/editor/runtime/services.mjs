@@ -8,6 +8,12 @@ export function instrumentation(role) {
   const registry = new Registry();
   registry.setDefaultLabels({ role });
   collectDefaultMetrics({ register: registry });
+  const operations = new Counter({ name: "mts_operation_total", help: "Operation stages and outcomes",
+    labelNames: ["operation", "stage", "result"], registers: [registry] });
+  const operationTime = new Histogram({ name: "mts_operation_seconds", help: "Operation stage latency in seconds",
+    labelNames: ["operation", "stage"], buckets: [.01, .05, .1, .2, .5, 1, 2, 5, 10, 30, 60, 120], registers: [registry] });
+  const transferBytes = new Counter({ name: "mts_transfer_bytes_total", help: "HTTP media transfer bytes",
+    labelNames: ["operation", "direction"], registers: [registry] });
   const series = new Map();
   function metric(Kind, key) {
     if (!series.has(key)) series.set(key, new Kind({
@@ -20,6 +26,12 @@ export function instrumentation(role) {
     registry, set: (k, n) => metric(Gauge, k).set(n),
     observe: (k, n) => metric(Histogram, k).observe(n),
     inc: (k) => metric(Counter, k + "_total").inc(),
+    bytes: (operation, direction, size) => transferBytes.inc({ operation, direction }, size),
+    stage(operation, step, result, durationMs) {
+      operations.inc({ operation, stage: step, result });
+      if (Number.isFinite(durationMs) && durationMs >= 0 && result !== "started")
+        operationTime.observe({ operation, stage: step }, durationMs / 1000);
+    },
   };
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { accountLinkPath, accountPasswordPattern, accountTokenPattern } from "./account-contract.mjs";
 import { accountRequest, mailStatus } from "./participant";
 
@@ -50,14 +50,20 @@ function useRegistrationStatus(pending) {
     let active = true;
     let timer;
     let attempts = 0;
+    let confirmed = false;
     const controller = new AbortController();
     const poll = async () => {
       let data;
       try { data = await mailStatus(job, controller.signal); } catch {}
       if (!active) return;
-      if (data && data.status !== "queued") setReply({ job, status: data.status });
-      else if (++attempts >= 12) setReply({ job, status: "unknown" });
-      else timer = setTimeout(poll, 1000 * (data?.nextCheckAfterSeconds || 4));
+      if (data && data.status !== "queued") {
+        setReply({ job, status: data.status });
+        if (!["sent", "soft_bounced"].includes(data.status)) return;
+        confirmed = true;
+      }
+      if (++attempts >= 16) {
+        if (!confirmed) setReply({ job, status: "unknown" });
+      } else timer = setTimeout(poll, 1000 * (confirmed ? 8 : data?.nextCheckAfterSeconds || 4));
     };
     timer = setTimeout(poll, 1800);
     return () => { active = false; clearTimeout(timer); controller.abort(); };
@@ -65,20 +71,72 @@ function useRegistrationStatus(pending) {
   return (reply?.job === job && reply?.status) || pending?.status;
 }
 
-function PasswordInput({ title = "Пароль", value, change, existing = false, ...props }) {
+function PasswordInput({ title = "Пароль из 6 цифр", value, change, existing = false, "aria-describedby": describedBy, ...props }) {
+  const hint = useId();
+  const [caret, setCaret] = useState(0);
+  const digitsOnly = (text) => text.replace(/[^0-9]/g, "");
+  const syncCaret = (input) => setCaret(Math.min(input.selectionStart ?? value.length, 5));
+
+  function update(input, next, position) {
+    input.value = next;
+    input.setSelectionRange(position, position);
+    change(next);
+    setCaret(Math.min(position, 5));
+  }
+
   return (
     <label className="line">
       <span>{title}</span>
-      <input type="password" inputMode="numeric" autoComplete={existing ? "current-password" : "new-password"}
-        required pattern="[0-9]{6}" maxLength={6} value={value}
-        onChange={(e) => change(e.target.value)} {...props} />
+      <span className="passwordDigits">
+        {Array.from({ length: 6 }, (_, index) => (
+          <span key={index} aria-hidden="true" className={index === caret ? "currentDigit" : ""}>
+            {index < value.length ? "•" : ""}
+          </span>
+        ))}
+        <input type="password" inputMode="numeric" autoComplete={existing ? "current-password" : "new-password"}
+          required pattern="[0-9]{6}" maxLength={6} value={value}
+          onFocus={(event) => syncCaret(event.currentTarget)}
+          onSelect={(event) => syncCaret(event.currentTarget)}
+          onChange={(event) => {
+            const input = event.currentTarget;
+            const next = digitsOnly(input.value).slice(0, 6);
+            if (next === input.value) {
+              change(next);
+              syncCaret(input);
+            } else {
+              update(input, next, digitsOnly(input.value.slice(0, input.selectionStart)).length);
+            }
+          }}
+          onPaste={(event) => {
+            event.preventDefault();
+            const input = event.currentTarget;
+            const start = input.selectionStart ?? value.length;
+            const end = input.selectionEnd ?? start;
+            const pasted = digitsOnly(event.clipboardData.getData("text")).slice(0, 6 - value.length + end - start);
+            if (pasted) update(input, value.slice(0, start) + pasted + value.slice(end), start + pasted.length);
+          }}
+          onClick={(event) => {
+            if (event.detail > 1) return;
+            const input = event.currentTarget;
+            const rect = input.getBoundingClientRect();
+            const index = Math.min(value.length, Math.max(0, Math.floor(6 * (event.clientX - rect.left) / rect.width)));
+            input.setSelectionRange(index, Math.min(index + 1, value.length));
+            syncCaret(input);
+          }}
+          aria-label={title} aria-describedby={[hint, describedBy].filter(Boolean).join(" ")} {...props} />
+      </span>
+      <small id={hint}>Используй только цифры от 0 до 9</small>
     </label>
   );
 }
 
 const waitText = {
   queued: "Готовим письмо со ссылкой.",
-  sent: "Письмо отправлено. Открой рабочую почту и нажми «Подтвердить почту». Если письма нет, проверь папку «Спам».",
+  sent: "Почтовый сервис принял письмо. Проверь рабочую почту и папку «Спам».",
+  delivered: "Почтовый сервер принял письмо. Открой письмо и нажми «Подтвердить почту».",
+  soft_bounced: "Доставка задерживается. Почтовый сервис повторит попытку.",
+  undelivered: "Почтовый сервер отклонил письмо. Передай номер письма в поддержку.",
+  address_rejected: "Почтовый сервис отклонил адрес. Проверь его или передай номер письма в поддержку.",
   failed: "Не удалось отправить письмо. Попробуй ещё раз.",
   unknown: "Пока не удалось подтвердить отправку. Проверь рабочую почту. Если письма нет, запроси новое письмо.",
   expired: "Срок отправки истёк. Запроси новое письмо.",
@@ -216,7 +274,7 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
     if (view === "link") return finishLink();
     if (view === "register") {
       if (!form.first.trim() || !form.last.trim() || !form.email.trim()) return setError("Заполни имя, фамилию и почту");
-      const company = form.company === "Другая компания" ? form.other?.trim() : form.company.trim();
+      const company = form.company === "Другая компания" ? form.other?.trim() : form.company?.trim();
       if (!company) return setError("Укажи компанию");
       if (form.city < 0) return setError("Выбери город из списка");
       if (!form.consent) return setError("Подтверди согласие и правила акции");
@@ -252,7 +310,8 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
         </Line>
       )}
       {passwordVisible && (
-        <PasswordInput title={view === "login" ? "Пароль" : "Новый пароль из 6 цифр"}
+        <PasswordInput title={view === "login" ? "Пароль из 6 цифр" : action?.purpose === "register"
+          ? "Придумай пароль из 6 цифр" : "Новый пароль из 6 цифр"}
           value={password} change={(value) => { setPassword(value); setError(""); }}
           existing={view === "login"} disabled={busy} aria-describedby={error ? "account-error" : undefined} />
       )}
@@ -271,9 +330,12 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
         {action?.purpose !== "reset" && action?.switchAccount && <Btn soft disabled={busy} onClick={backToLogin}>Остаться в текущем аккаунте</Btn>}
       </>}
       {view === "waiting" && <>
-        <p role={["failed", "expired"].includes(status) ? "alert" : "status"}>
+        <p role={["failed", "expired", "undelivered", "address_rejected"].includes(status) ? "alert" : "status"}>
           {pending.kind === "recover" ? neutral : waitText[status] || waitText.queued}
         </p>
+        {pending.job && ["failed", "undelivered", "unknown", "soft_bounced", "address_rejected"].includes(status) && (
+          <small>Номер письма <span style={{ overflowWrap: "anywhere" }}>{pending.job}</span></small>
+        )}
         <div className="row loginActions">
           <Btn soft disabled={busy || seconds > 0} onClick={() => {
             const operation = pending.kind === "recover" ? "recover" : "resend";
@@ -329,7 +391,7 @@ export function PasswordChangeForm({ Btn, ErrorText, onSuccess }) {
   }
   return (
     <form className="stack loginForm accountForm" onSubmit={submit} aria-busy={busy}>
-      <PasswordInput title="Текущий пароль" existing value={current} change={setCurrent} disabled={busy} />
+      <PasswordInput title="Текущий пароль из 6 цифр" existing value={current} change={setCurrent} disabled={busy} />
       <PasswordInput title="Новый пароль из 6 цифр" value={password} change={setPassword} disabled={busy} />
       <p>После смены пароля другие сеансы завершатся.</p>
       <ErrorText text={error} />
