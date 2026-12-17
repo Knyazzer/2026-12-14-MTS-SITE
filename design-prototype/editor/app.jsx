@@ -31,7 +31,7 @@ import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 import { command, watch, rankStories } from "./stream";
 import { dailyColumns, moscowDay } from "./daily-report.mjs";
-const sidebarSections = [...queues, "users", "mail", "stats", "settings"];
+const sidebarSections = ["tracks", "stories", "chat", "users", "stats", "settings"];
 const chatStates = { all: "Все", approved: "В чате", rejected: "Удалённые", pending: "Ожидают публикации" };
 const localTime = (ts) =>
   new Date(ts).toLocaleString("ru-RU", {
