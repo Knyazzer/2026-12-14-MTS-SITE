@@ -7,6 +7,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { publicDelivery } from "./editor/delivery.mjs";
 import { defaults } from "./editor/shared.mjs";
+import { profileCities } from "./editor/profile-cities.mjs";
 
 const { critical } = JSON.parse(readFileSync(new URL("./dist/manifest.json", import.meta.url)));
 const allowed = new Set(["/", ...critical.map((file) => "/" + file)]);
@@ -262,6 +263,23 @@ for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 
       await consent.uncheck();
       assert.equal(await requestLink.isEnabled(), false);
       assert.equal(await page.getByRole("textbox", { name: "Код входа" }).count(), 0);
+      // A city typed in full is a valid selection even without another click.
+      await page.getByLabel("Имя", { exact: true }).fill("Тест");
+      await page.getByLabel("Фамилия", { exact: true }).fill("Участник");
+      await page.getByRole("combobox", { name: "Компания", exact: true }).fill("МТС");
+      await city.fill("Казань");
+      await city.press("Tab");
+      await page.getByText("Город выбран", { exact: true }).waitFor();
+      await consent.check();
+      let registration;
+      await page.route("**/local/account-register", async (route) => {
+        registration = route.request().postDataJSON();
+        await route.fulfill({ status: 202, json: { status: "accepted", retryAfterSeconds: 30 } });
+      });
+      await requestLink.click();
+      await page.getByRole("heading", { name: "Проверь рабочую почту", exact: true }).waitFor();
+      assert.equal(registration.city, profileCities.findIndex(({ name }) => name === "Казань"));
+      assert.equal(registration.company, "МТС");
     } else {
       await page.getByRole("button", { name: "Слушать эфир" }).click();
       await page.waitForFunction(() => window.blocked.includes("media-src"));

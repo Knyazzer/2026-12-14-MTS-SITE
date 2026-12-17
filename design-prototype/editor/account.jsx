@@ -264,7 +264,7 @@ export function AccountGate({ link, dismissLink, onLogin, openHelp, Btn, Line, E
     if (view === "link") return finishLink();
     if (view === "register") {
       if (!form.first.trim() || !form.last.trim() || !form.email.trim()) return setError("Заполни имя, фамилию и почту");
-      const company = form.company === "Другая компания" ? form.other?.trim() : form.company.trim();
+      const company = form.company === "Другая компания" ? form.other?.trim() : form.company?.trim();
       if (!company) return setError("Укажи компанию");
       if (form.city < 0) return setError("Выбери город из списка");
       if (!form.consent) return setError("Подтверди согласие и правила акции");
