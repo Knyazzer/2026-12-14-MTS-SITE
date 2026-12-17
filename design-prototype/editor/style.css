@@ -521,6 +521,17 @@ button.aired {
   flex: 1 1 180px;
   max-width: 370px;
 }
+.registrationInvite summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding-block: 8px;
+}
+.registrationInvite form {
+  margin-top: 12px;
+}
+.registrationInvite p {
+  margin: 8px 0 0;
+}
 .usersPanel button,
 .usersSearch input {
   min-height: 44px;
@@ -606,17 +617,98 @@ button.aired {
   align-items: end;
   gap: 12px;
 }
-.mailSearch label { flex: 1 1 240px; }
-.mailTrace { overflow-wrap: anywhere; }
-.mailTrace dl {
+.mailSearch label { flex: 1 1 130px; }
+.mailSearch label:first-child { flex: 2 1 225px; }
+.mailSearch button { min-height: 44px; }
+.mailTableFrame.paper { padding: 0; overflow: hidden; }
+.mailTable {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.mailTable th, .mailTable td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+.mailTable thead th {
+  color: var(--muted);
+  font-weight: 500;
+  background: #f7f8fb;
+}
+.mailTable thead th:first-child { width: 61%; }
+.mailTable tbody tr:last-child > * { border-bottom: 0; }
+.mailTable td[colspan] { background: #f7f8fb; padding: 16px; }
+.mailAddressButton {
+  max-width: 100%;
+  min-height: 44px;
+  justify-content: flex-start;
+  text-align: left;
+  background: transparent;
+  padding: 5px 8px;
+  margin: -4px 0 -4px -8px;
+  overflow-wrap: anywhere;
+}
+.mailAddressButton[aria-expanded="true"] { color: var(--blue); }
+.mailBadge {
+  display: inline-block;
+  max-width: 100%;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: #eef0f5;
+  color: #4a5064;
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.mailBadge[data-tone="success"] { background: #e8f5ed; color: #14603f; }
+.mailBadge[data-tone="problem"] { background: #fff0f2; color: #9c1932; }
+.mailBadge[data-tone="pending"] { background: #edf0ff; color: #39478a; }
+.mailRequest {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+  overflow-wrap: anywhere;
+}
+.mailRequestHead, .mailPages { flex-wrap: wrap; }
+.mailRequestHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mailTimeline {
   display: grid;
-  grid-template-columns: minmax(100px, max-content) minmax(0, 1fr);
+  gap: 9px;
+  margin: 0;
+  padding-left: 20px;
+}
+.mailTimeline li > div { margin-top: 2px; }
+.mailTimeline time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.mailTimeline strong { font-weight: 500; }
+.mailTechnical summary, .mailLookup summary {
+  cursor: pointer;
+  padding: 8px 0;
+  font-weight: 500;
+}
+.mailTechnical dl {
+  display: grid;
+  grid-template-columns: minmax(80px, max-content) minmax(0, 1fr);
   gap: 5px 12px;
   font-size: 14px;
   margin: 0;
 }
-.mailTrace dt { color: var(--muted); }
-.mailTrace dd { margin: 0; }
+.mailTechnical dt { color: var(--muted); }
+.mailTechnical dd { margin: 0; }
+.mailLookup > :not(summary) { margin-top: 10px; }
+@media (max-width: 600px) {
+  .mailSearch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mailSearch label:first-child, .mailSearch button { grid-column: 1 / -1; }
+  .mailSearch input, .mailSearch select { font-size: 16px; padding: 8px; }
+  .mailTable th, .mailTable td { padding-inline: 8px; }
+  .mailTable thead th:first-child { width: 55%; }
+  .mailAddressButton { margin-left: -5px; padding-inline: 5px; gap: 4px; }
+  .mailBadge { padding-inline: 6px; }
+  .mailTechnical dl { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
 .media {
   gap: 18px;
 }

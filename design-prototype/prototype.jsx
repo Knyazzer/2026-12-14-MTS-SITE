@@ -1734,7 +1734,7 @@ function RegistrationTerms({ checked, change }) {
   );
 }
 
-function RegistrationFields({ data, update, demo = false }) {
+function RegistrationFields({ data, update, demo = false, confirmedEmail }) {
   const { portal: { config, cities } } = useDemo();
   const companies = linked ? [...config.companies.split("\n").map((x) => x.trim())
     .filter((x) => x && x !== "Другая компания"), "Другая компания"] : defaultCompanies;
@@ -1751,9 +1751,9 @@ function RegistrationFields({ data, update, demo = false }) {
         </Line>
       </div>
       <Line title="Рабочая почта">
-        <input type="email" maxLength={160} value={data.email} placeholder={demo ? undefined : "name@mts.ru"}
-          autoComplete="email" onChange={(e) => update({ email: e.target.value })} />
-        <small>{demo ? "В макете письмо не отправляется. Используй тестовый профиль."
+        <input type="email" maxLength={160} value={confirmedEmail || data.email} placeholder={demo ? undefined : "name@mts.ru"}
+          autoComplete="email" readOnly={Boolean(confirmedEmail)} onChange={(e) => update({ email: e.target.value })} />
+        <small>{confirmedEmail ? "Почта подтверждена по ссылке из письма." : demo ? "В макете письмо не отправляется. Используй тестовый профиль."
           : "На этот адрес придёт письмо со ссылкой для подтверждения."}</small>
       </Line>
       <Suggest label="Компания" placeholder="Начни вводить или выбери" initial={data.company}

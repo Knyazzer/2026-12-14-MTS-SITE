@@ -97,7 +97,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   source.close();
   const sqlitePath = join(dir, "radio.sqlite");
   const { imported, version } = await migrate(owner, { appPassword, sqlitePath });
-  assert.equal(version, "007.sql");
+  assert.equal(version, "008.sql");
   assert.equal(imported.entries, 1);
   assert.equal(imported.map_votes, 1);
   await assert.rejects(migrate(owner, { appPassword, sqlitePath }));
@@ -178,9 +178,11 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await admin.send("/admin/api/users?q=LEGACY%40MTS.RU")).users[0]?.email, legacy.email);
   assert.equal((await admin.send("/admin/api/users?q=%25")).total, 0);
   await a.send("/admin/api/mail", undefined, 401);
-  const signedDelivery = (status) => {
+  await a.send("/admin/api/mail-addresses", undefined, 401);
+  await a.send("/admin/api/mail-address?email=first%40mts.ru", undefined, 401);
+  const signedDelivery = (status, at = Date.now()) => {
     const body = { auth: mailWebhookKey, events_by_user: [{ events: [{ event_name: "transactional_email_status", event_data: {
-      job_id: "provider-" + firstMail, status, event_time: new Date().toISOString().slice(0, 19).replace("T", " "),
+      job_id: "provider-" + firstMail, status, event_time: new Date(at).toISOString().slice(0, 19).replace("T", " "),
       delivery_info: { destination_response: "250 2.0.0 accepted", delivery_status: "ok_delivered" },
     } }] }] };
     body.auth = createHash("md5").update(JSON.stringify(body)).digest("hex");
@@ -198,6 +200,38 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.ok(mail.request_id);
   assert.doesNotMatch(JSON.stringify(mail), /@mts|payload|token/);
   assert.equal((await a.send("/local/mail-status", { job: firstMail })).status, "delivered");
+
+  const completeAddresses = await admin.send("/admin/api/mail-addresses?sort=email");
+  assert.deepEqual(completeAddresses.addresses.map(({ email, status }) => [email, status]), [
+    ["first@mts.ru", "delivered"], [legacy.email, "no_history"], ["second@mts.ru", "accepted"],
+  ]);
+  assert.equal((await admin.send("/admin/api/mail-addresses?status=success")).total, 1);
+  const firstHistory = await admin.send("/admin/api/mail-address?email=FIRST%40MTS.RU");
+  assert.equal(firstHistory.total, 1, "idempotent registration leaves one request");
+  assert.equal(firstHistory.registered, true);
+  const firstRequest = firstHistory.requests[0];
+  assert.equal(firstRequest.job.id, firstMail);
+  assert.equal(firstRequest.job.provider_job_id, "provider-" + firstMail);
+  assert.deepEqual(firstRequest.timeline.filter(step => step.source === "provider").map(step => step.status).sort(),
+    ["delivered", "sent"]);
+  assert.doesNotMatch(JSON.stringify(firstHistory), /payload|code_hash|visitor|#token|password/);
+
+  await guest.send("/local/account-register", { email: "refused@fixture.invalid" }, 403);
+  const refusedAddress = await admin.send("/admin/api/mail-addresses?status=problem&q=refused");
+  assert.deepEqual(refusedAddress.addresses, [{ email: "refused@fixture.invalid", status: "rejected", category: "problem" }]);
+  const refusedRequest = (await admin.send("/admin/api/mail-address?email=refused%40fixture.invalid")).requests[0];
+  assert.equal(refusedRequest.job, null);
+  assert.equal(refusedRequest.reason, "AUTH_ADDRESS_NOT_ALLOWED");
+  assert.equal(refusedRequest.http_status, 403);
+
+  // Queue cleanup must leave the audit trail and allow a later provider receipt.
+  await pool.query("DELETE FROM mail_jobs WHERE id=$1", [firstMail]);
+  await guest.send("/callbacks/unisender", signedDelivery("hard_bounced", Date.now() + 2000));
+  const archived = (await admin.send("/admin/api/mail-address?email=first%40mts.ru")).requests[0];
+  assert.equal(archived.status, "hard_bounced");
+  assert.equal(archived.job.id, firstMail);
+  assert.deepEqual(archived.timeline.filter(step => step.source === "provider").map(step => step.status).sort(),
+    ["delivered", "hard_bounced", "sent"]);
 
   const initialSettings = await admin.send("/admin/api/state");
   const voting = { ...initialSettings.config, start: day(-6), date: day(1), time: "08:00", preview: false };
@@ -444,4 +478,68 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.match(operationTotal("mail_register", "delivery", "delivered") ?? "", / 1$/);
   assert.doesNotMatch(output, /operation="arbitrary"/);
   assert.doesNotMatch(output, /@mts|radioMember|radioVisitor/);
+
+  assert.equal(page.registrationInvites, true);
+  const invitePath = "/admin/api/account-invite";
+  const invitedEmail = "invited@mts.ru";
+  const inviteBody = { email: invitedEmail };
+  const inviteKey = randomUUID();
+  await guest.send(invitePath, inviteBody, 401);
+  await admin.send(invitePath, { email: "outside@fixture.invalid" }, 403);
+  await admin.send(invitePath, { email: "first@mts.ru" }, 409);
+  const invitation = await admin.send(invitePath, inviteBody, 202, inviteKey);
+  assert.equal(invitation.status, "queued");
+  assert.deepEqual(await admin.send(invitePath, inviteBody, 202, inviteKey), invitation);
+  await until(() => messages.has(invitedEmail), "registration invitation mail");
+  const invitedMessage = messages.get(invitedEmail);
+  assert.equal(invitedMessage.invitation, true);
+  const invitedLetter = participantMail(invitedMessage, origin);
+  assert.match(invitedLetter.html, /Подтвердить почту/);
+  assert.match(invitedLetter.html, /скопируй ссылку/);
+  assert.match(invitedLetter.text, /заполни анкету/);
+
+  const invited = client(port);
+  await invited.state();
+  const inviteToken = invitedMessage.token;
+  const linkData = await invited.send("/local/account-link", { token: inviteToken });
+  assert.equal(linkData.purpose, "register");
+  assert.equal(linkData.invitationEmail, invitedEmail);
+  assert.equal(linkData.consentChanged, false);
+  assert.equal((await invited.state()).member, null);
+  assert.deepEqual(await invited.send("/local/account-resend", inviteBody, 202),
+    { status: "accepted", retryAfterSeconds: 60 });
+  assert.equal((await invited.send("/local/account-link", { token: inviteToken })).invitationEmail, invitedEmail);
+  await invited.send("/local/account-complete", { token: inviteToken, password: "012345" }, 422);
+  const form = {
+    token: inviteToken, email: "other-address@mts.ru", first: "Тест", last: "Приглашение",
+    company: "МТС", city: 0, password: "012345", consent: true, consentVersion: linkData.consentVersion,
+  };
+  const staleInviteConsent = await invited.send("/local/account-complete", { ...form, consentVersion: "stale" }, 409);
+  assert.equal(staleInviteConsent.code, "AUTH_CONSENT_CHANGED");
+  assert.equal((await pool.query("SELECT 1 FROM participant_accounts WHERE email=$1", [invitedEmail])).rowCount, 0);
+  const account = (await invited.send("/local/account-complete", form)).member;
+  assert.equal(account.email, invitedEmail);
+  assert.equal(account.verified, true);
+  assert.equal(account.admin, false);
+  await invited.send(invitePath, { email: "other-address@mts.ru" }, 401);
+  await invited.send("/local/account-link", { token: inviteToken }, 400);
+  const inviteHistory = await admin.send("/admin/api/mail-address?email=" + encodeURIComponent(invitedEmail));
+  const sentInvites = inviteHistory.requests.filter(({ operation }) => operation === "invite");
+  assert.equal(sentInvites.length, 1);
+  assert.equal(sentInvites[0].job.id, invitation.job);
+  assert.equal(inviteHistory.registered, true);
+  assert.doesNotMatch(JSON.stringify(inviteHistory), /payload|code_hash|#token|password/);
+
+  const ordinary = client(port);
+  await ordinary.state();
+  const ordinaryEmail = "pending-ordinary@mts.ru";
+  await ordinary.send("/local/account-register", {
+    email: ordinaryEmail, first: "Тест", last: "Регистрация", company: "МТС", city: 0, consent: true,
+  }, 202);
+  await until(() => messages.has(ordinaryEmail), "ordinary registration mail");
+  const pendingInvite = await admin.send(invitePath, { email: ordinaryEmail }, 409);
+  assert.equal(pendingInvite.code, "AUTH_REGISTRATION_PENDING");
+  const ordinaryLink = await ordinary.send("/local/account-link", { token: messages.get(ordinaryEmail).token });
+  assert.equal(ordinaryLink.purpose, "register");
+  assert.equal(ordinaryLink.invitationEmail, undefined);
 });

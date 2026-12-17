@@ -5,8 +5,10 @@ import { chatBlockKey, chatModerator, regions, keyFor, onAir, phaseAt } from "..
 import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "../answer-draw.mjs";
 import { profileCities, profileCityAt } from "../profile-cities.mjs";
 import { adminRevocation, binding, participantAuthor, readAdminSession } from "./auth.mjs";
+import { inviteParticipant } from "./account.mjs";
 import { check, string, configOf, digest, token, unpack } from "./common.mjs";
 import { dailyReport } from "./daily-report.mjs";
+import { mailAddresses, mailAddressHistory } from "./mail-history.mjs";
 import { operationId } from "./operations.mjs";
 import { uniSenderJobId } from "./unisender.mjs";
 
@@ -22,6 +24,12 @@ export async function editor(db, context) {
     return send({ login: admin?.member.email ?? null });
   check(admin, "Войдите на сайт с аккаунтом администратора", 401);
   const sid = admin.hash;
+  if (post && path === "/admin/api/account-invite") {
+    await db.lock("admin-roles", true);
+    const activeAdmin = await authenticate();
+    check(activeAdmin, "Войдите на сайт с аккаунтом администратора", 401);
+    return inviteParticipant(db, context, activeAdmin);
+  }
   if (!post && path === "/admin/api/daily-report") {
     return send(await dailyReport(db, query.get("date") ?? ""));
   }
@@ -163,6 +171,8 @@ export async function editor(db, context) {
       FROM mail_jobs${where} ORDER BY created DESC,id DESC LIMIT 25`, ...params);
     return send({ managed: true, jobs });
   }
+  if (!post && path === "/admin/api/mail-addresses") return send(await mailAddresses(db, query, context.deliveryTracking));
+  if (!post && path === "/admin/api/mail-address") return send(await mailAddressHistory(db, query));
   async function decorateStories(rows) {
     const byId = new Map(rows.filter((r) => r.kind === "stories").map((r) => [r.id, r]));
     if (!byId.size) return;
@@ -228,6 +238,7 @@ export async function editor(db, context) {
       rows, next, stream: await context.stream(binding("admin", sid)),
       config,
       version: settings.rev,
+      registrationInvites: db.pg === true && context.accounts,
       documents: Object.fromEntries((await all("SELECT kind,name FROM site_documents")).map(({ kind, name }) => [kind, name])),
       ...await counts(),
       blocked: (await all("SELECT author FROM blocks")).map((r) => r.author),

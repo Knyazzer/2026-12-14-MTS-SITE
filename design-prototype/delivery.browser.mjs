@@ -76,6 +76,64 @@ test("Ссылка из письма открывает форму нового 
   assert.deepEqual(mutations, [{ token, password: "012345" }]);
 });
 
+test("Ссылка из письма администратора открывает анкету с подтверждённым адресом", async (t) => {
+  const { origin } = await fixture(t, true);
+  const browser = await chromium.launch({
+    ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" }),
+    args: ["--disable-background-networking"],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+  page.setDefaultTimeout(7500);
+  const token = "B".repeat(43), email = "invited@mts.ru", requests = [];
+  const city = profileCities.findIndex(({ name }) => name === "Москва");
+  assert.ok(city >= 0);
+  let member = null;
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    switch (url.pathname) {
+      case "/local/state":
+        return route.fulfill({ json: { config: { ...defaults, companies: "МТС" }, phase: 0, member,
+          chat: [], mine: [], stories: [], documents: [], stream: { cursor: 0, binding: "test" } } });
+      case "/local/account-link":
+        assert.deepEqual(route.request().postDataJSON(), { token });
+        return route.fulfill({ json: { purpose: "register", invitationEmail: email, consentVersion: "v1", consentChanged: false } });
+      case "/local/account-complete": {
+        const request = route.request().postDataJSON();
+        requests.push(request);
+        member = { email, first: request.first, last: request.last, city, company: request.company, verified: true };
+        return route.fulfill({ json: { member } });
+      }
+      case "/local/event":
+        return route.fulfill({ json: { ok: true } });
+      default:
+        return url.pathname.startsWith("/local/") ? route.abort() : route.continue();
+    }
+  });
+
+  await page.goto(origin + "/auth/link#token=" + token);
+  const confirmedEmail = page.locator(".accountFields input[type=email]");
+  await confirmedEmail.waitFor();
+  assert.equal(await confirmedEmail.inputValue(), email);
+  assert.equal(await confirmedEmail.evaluate(input => input.readOnly), true);
+  assert.equal(requests.length, 0);
+  await page.getByLabel("Имя", { exact: true }).fill("Мария");
+  await page.getByLabel("Фамилия", { exact: true }).fill("Орлова");
+  await page.getByRole("combobox", { name: "Компания" }).fill("МТС");
+  await page.getByRole("option", { name: "МТС" }).click();
+  await page.getByRole("combobox", { name: "Город" }).fill("Москва");
+  await page.getByRole("option", { name: /^Москва/ }).first().click();
+  const complete = page.getByRole("button", { name: "Создать аккаунт", exact: true });
+  await page.getByLabel("Придумай пароль из 6 цифр").fill("012345");
+  assert.equal(await complete.isDisabled(), true);
+  await page.locator(".terms input[type=checkbox]").check();
+  await complete.click();
+  await page.locator("dialog").waitFor({ state: "detached" });
+  assert.deepEqual(requests, [{ token, password: "012345", first: "Мария", last: "Орлова", email,
+    company: "МТС", city, consent: true, consentVersion: "v1" }]);
+});
+
 for (const width of [390, 1440]) {
   test("Поддержка " + width + "px, гость, повтор и ответ без настоящей заявки", async (t) => {
     const { origin, transfers } = await fixture(t, width === 390);
