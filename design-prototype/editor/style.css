@@ -1017,6 +1017,26 @@ button.aired {
 .generationNumbers .paper {
   display: flex;
 }
+.cardSettingsDetails {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 12px 24px;
+  margin: 0;
+}
+.cardSettingsDetails dt {
+  color: var(--muted);
+}
+.cardSettingsDetails dd {
+  margin: 4px 0 0;
+  font-weight: 600;
+}
+.cardSettings .cardAccount {
+  padding: 16px 0 0;
+  border-top: 1px solid var(--line);
+}
+.cardAccount h3 {
+  margin: 0;
+}
 .cardAccount .actions {
   justify-content: flex-start;
   align-items: center;

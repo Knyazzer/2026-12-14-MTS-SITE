@@ -31,7 +31,7 @@ import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 import { MailPanel } from "./mail-panel";
 import { Registrations } from "./registration-panel";
-import { CardAccount } from "./card-account";
+import { CardGenerationSettings } from "./card-account";
 import { command, watch, rankStories } from "./stream";
 import { dailyColumns, moscowDay } from "./daily-report.mjs";
 const sidebarSections = ["tracks", "stories", "chat", "users", "stats", "settings"];
@@ -1472,7 +1472,7 @@ function Settings({ data, mutate, busy, toast, onSessionExpired }) {
   return (
     <div className="stack settings">
       <h1>Настройки</h1>
-      <CardAccount api={api} onSessionExpired={onSessionExpired} />
+      <CardGenerationSettings api={api} onSessionExpired={onSessionExpired} />
       <section className="paper stack">
         <h2>Документы акции</h2>
         <p>Загрузите отдельный PDF для каждого документа. После публикации файлы открываются из формы входа и подвала сайта. Максимальный размер файла — 10 МБ.</p>
@@ -1576,13 +1576,6 @@ function Settings({ data, mutate, busy, toast, onSessionExpired }) {
           )}
           <h2>Регистрация</h2>
           {input("companies", "Компании", "area", "По одной компании в строке.")}
-        </section>
-        <section className="paper stack">
-          <h2>ИИ-открытки</h2>
-          {checkbox("ai", "Запросить ИИ-обработку открыток")}
-          <small>
-            Сохранение параметра не подключает внешний сервис. В макете открытки создаются в браузере.
-          </small>
         </section>
         <div className="stickySave">
           <button disabled={busy} className="primary">

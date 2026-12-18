@@ -2,7 +2,43 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 const signInUrl = "https://auth.openai.com/codex/device";
 
-export function CardAccount({ api, onSessionExpired }) {
+export function CardGenerationSettings({ api, onSessionExpired }) {
+  const [settings, showSettings] = useState(null);
+  const [unavailable, setUnavailable] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api("card-generation").then((value) => {
+      if (active) showSettings(value);
+    }).catch((error) => {
+      if (!active) return;
+      if (error.status === 401) onSessionExpired();
+      else setUnavailable(true);
+    });
+    return () => { active = false; };
+  }, [api, onSessionExpired]);
+
+  return (
+    <section className="paper stack cardSettings" aria-labelledby="card-settings-title">
+      <h2 id="card-settings-title">Генерация открыток</h2>
+      {settings ? (
+        <dl className="cardSettingsDetails">
+          <div>
+            <dt>Приём заявок на замену одежды</dt>
+            <dd>{settings.enabled ? "Включён" : "Выключен"}</dd>
+          </div>
+          <div>
+            <dt>Лимит кампании</dt>
+            <dd>{settings.limit ? settings.limit.toLocaleString("ru-RU") : "Не задан"}</dd>
+          </div>
+        </dl>
+      ) : <p role="status">{unavailable ? "Не удалось получить состояние генерации." : "Проверяем состояние генерации…"}</p>}
+      <CardAccount api={api} onSessionExpired={onSessionExpired} />
+    </section>
+  );
+}
+
+function CardAccount({ api, onSessionExpired }) {
   const [account, show] = useState(null);
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
@@ -59,8 +95,8 @@ export function CardAccount({ api, onSessionExpired }) {
   const active = account?.active;
 
   return (
-    <section className="paper stack cardAccount" aria-labelledby="card-account-title">
-      <h2 id="card-account-title">ChatGPT для открыток</h2>
+    <section className="stack cardAccount" aria-labelledby="card-account-title">
+      <h3 id="card-account-title">ChatGPT для открыток</h3>
       {account && (
         <p role="status">{active ? <>Подключён <strong>{active.email}</strong>{active.planType && " · " + active.planType}</>
           : "Аккаунт пока не подключён."}</p>
