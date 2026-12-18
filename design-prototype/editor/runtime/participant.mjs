@@ -8,6 +8,8 @@ import { answerRounds } from "../answer-draw.mjs";
 import { binding, hasAdminRole, participantAuthor, readMemberSession, writeMemberCookie } from "./auth.mjs";
 import { check, string, list, token, digest, unpack, mediaOf } from "./common.mjs";
 import { isBrowserMeasurement, stage } from "./operations.mjs";
+import { cardGenerationPath, cardGenerationImagePath, cardGenerationInput, reserveCardGeneration,
+  cardGenerationStatus, cardGenerationImage } from "./card-generation.mjs";
 
 export async function participant(db, context) {
   const { get, all, run, insert, rate } = db;
@@ -53,6 +55,26 @@ export async function participant(db, context) {
     return send({ error: "Обнови страницу, чтобы войти по почте и паролю" }, undefined, 410);
   const profile = member?.email ?? string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
   const author = member ? participantAuthor(profile) : digest("visitor/" + id + "/" + profile);
+  if ([cardGenerationPath, cardGenerationImagePath].includes(path)) {
+    check(member?.verified, "Войди по рабочей почте, чтобы создать открытку", 401);
+    if (!post) {
+      const job = context.query.get("job");
+      if (path === cardGenerationImagePath) return send(await cardGenerationImage(db, author, job), "image/png");
+      return send(await cardGenerationStatus(db, author, job));
+    }
+    check(path === cardGenerationPath, "Метод не поддерживается", 405);
+    check(context.cardGenerationEnabled && db.pg, "Замена одежды пока недоступна", 503);
+    const phase = phaseAt(config);
+    check(config.preview || (phase >= 6 && phase < 13), "Создание открыток сейчас закрыто", 409);
+    await rate("card-generation/" + author, 6, 60000);
+    const source = cardGenerationInput(b);
+    await db.lock("author/" + author);
+    check(!await get("SELECT 1 FROM blocks WHERE author=?", author), "Отправка материалов недоступна", 403);
+    const cards = await get("SELECT count(*) AS n FROM entries WHERE kind='cards' AND author=?", author);
+    check(Number(cards.n) < 5, "Исчерпан лимит открыток", 429);
+    const job = await reserveCardGeneration(db, { author, source, limit: context.cardGenerationLimit, retry: b.retry === true });
+    return send(job, undefined, job.queued ? 202 : 200);
+  }
   if (!post && path.startsWith("/local/media/")) {
     check(member?.verified, "Войди по рабочей почте, чтобы скачать открытку", 401);
     const value = path.slice("/local/media/".length);

@@ -250,7 +250,7 @@ export async function picture(day, o) {
   g.strokeStyle = "#fff";
   g.lineWidth = 5;
   g.strokeRect(44, 170, 812, 812);
-  g.drawImage(photo, (900 - pw) / 2, 576 - ph / 2, pw, ph);
+  g.drawImage(photo, (900 - pw) / 2, o.cutout ? 960 - ph : 576 - ph / 2, pw, ph);
   g.restore();
   g.shadowColor = "#443e95";
   g.shadowBlur = 14;

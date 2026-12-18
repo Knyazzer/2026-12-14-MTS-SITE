@@ -12,6 +12,7 @@ import { mailAddresses, mailAddressHistory, registrationRequests } from "./mail-
 import { operationId } from "./operations.mjs";
 import { uniSenderJobId } from "./unisender.mjs";
 import { listUsers } from "./user-search.mjs";
+import { cardGenerationStats } from "./card-generation.mjs";
 
 export async function editor(db, context) {
   const { get, all, run, insert } = db;
@@ -33,6 +34,10 @@ export async function editor(db, context) {
   }
   if (!post && path === "/admin/api/daily-report") {
     return send(await dailyReport(db, query.get("date") ?? ""));
+  }
+  if (!post && path === "/admin/api/card-generation") {
+    return send({ ...await cardGenerationStats(db, context.cardGenerationLimit),
+      enabled: db.pg && context.cardGenerationEnabled });
   }
   if (post && path === "/admin/api/user-reset-advent") {
     await db.lock("admin-roles");

@@ -99,7 +99,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   source.close();
   const sqlitePath = join(dir, "radio.sqlite");
   const { imported, version } = await migrate(owner, { appPassword, sqlitePath });
-  assert.equal(version, "008.sql");
+  assert.equal(version, "009.sql");
   assert.equal(imported.entries, 1);
   assert.equal(imported.map_votes, 1);
   await assert.rejects(migrate(owner, { appPassword, sqlitePath }));
@@ -126,6 +126,10 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const admin = client(port), a = client(port), other = client(port), guest = client(port);
   const originalAdmin = client(port, { radioMember: legacySession });
   assert.deepEqual(await originalAdmin.send("/admin/api/session"), { login: legacy.email });
+  assert.deepEqual(await originalAdmin.send("/admin/api/card-generation"), {
+    limit: 0, remaining: 0, reserved: 0, waiting: 0, running: 0, spent: 0, uncertain: 0, ready: 0, failed: 0, enabled: false,
+  });
+  await guest.send("/admin/api/card-generation", undefined, 401);
   assert.deepEqual(await guest.send("/documents/consent.pdf"), pdf);
   await guest.send("/admin/api/documents/rules", pdf, 401);
   const messages = new Map();

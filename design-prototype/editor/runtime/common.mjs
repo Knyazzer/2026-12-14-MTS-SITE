@@ -96,8 +96,8 @@ export async function readBody(req, limit) {
   }
   return Buffer.concat(buffers, size);
 }
-async function body(req) {
-  const bytes = await readBody(req, req.url === "/local/entry" ? 8500000 : 80000);
+async function body(req, limit = req.url === "/local/entry" ? 8500000 : 80000) {
+  const bytes = await readBody(req, limit);
   let v;
   try {
     v = JSON.parse(bytes.toString());

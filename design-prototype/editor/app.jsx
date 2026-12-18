@@ -1212,6 +1212,66 @@ function DailyStats({ onSessionExpired }) {
     </section>
   );
 }
+function CardGenerationStats({ onSessionExpired }) {
+  const [stats, show] = state(null);
+  const [stale, markStale] = state(false);
+  effect(() => {
+    let active = true;
+    let loading = false;
+    async function update() {
+      if (document.hidden || loading) return;
+      loading = true;
+      try {
+        const value = await api("card-generation");
+        if (active) {
+          show(value);
+          markStale(false);
+        }
+      } catch (error) {
+        if (active && error.status === 401) onSessionExpired();
+        else if (active) markStale(true);
+      } finally {
+        loading = false;
+      }
+    }
+    update();
+    const timer = setInterval(update, 10000);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [onSessionExpired]);
+  return (
+    <section className="stack" aria-labelledby="card-generation-title">
+      <h2 id="card-generation-title">Генерация открыток</h2>
+      {stale && <p role="status" className="hint">{stats ? "Не удалось обновить данные. Показан последний срез." : "Не удалось загрузить данные."}</p>}
+      {!stats && !stale && <p className="hint" role="status">Загружаем данные…</p>}
+      {stats && (
+        <>
+          <p className="hint">{stats.enabled ? "Приём заявок включён." : "Приём заявок на замену одежды выключен."}</p>
+          <div className="numbers generationNumbers">
+            {[
+              [stats.limit ? stats.remaining : "—", "Осталось генераций"],
+              [stats.limit || "Не задан", "Лимит кампании"],
+              [stats.reserved, "В резерве"],
+              [stats.spent, "Списано"],
+              [stats.waiting, "В очереди"],
+              [stats.running, "В обработке"],
+              [stats.ready, "Готово"],
+              [stats.failed, "С ошибкой"],
+              ...(stats.uncertain ? [[stats.uncertain, "Списание требует сверки"]] : []),
+            ].map(([value, name]) => (
+              <div key={name} className="paper"><strong>{value}</strong><span>{name}</span></div>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 function Stats({ rows, data, jump, onSessionExpired }) {
   const [region, select] = state("");
   const [archive, showArchive] = state(false);
@@ -1279,6 +1339,7 @@ function Stats({ rows, data, jump, onSessionExpired }) {
           <div key={label} className="paper"><strong>{n}</strong><span>{label}</span></div>
         ))}
       </div>
+      <CardGenerationStats onSessionExpired={onSessionExpired} />
       <DailyStats onSessionExpired={onSessionExpired} />
       <div className="pills" aria-label="Источник событий">
         <button aria-pressed={!archive} onClick={() => showArchive(false)}>События аккаунтов</button>

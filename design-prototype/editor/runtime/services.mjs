@@ -40,7 +40,7 @@ export async function connect(role, databaseUrl, redisUrl) {
   const metrics = instrumentation(role);
   // PostgreSQL returns int8 as text. Counts, timestamps and cursors have a numeric HTTP contract.
   const pool = new pg.Pool({
-    connectionString: databaseUrl, max: { api: 20, gateway: 10, relay: 2, worker: 6 }[role],
+    connectionString: databaseUrl, max: { api: 20, gateway: 10, relay: 2, worker: 6, "card-worker": 4 }[role],
     types: { getTypeParser(oid, format) {
       if (oid !== 20 || format === "binary") return pg.types.getTypeParser(oid, format);
       return (text) => {

@@ -1011,6 +1011,12 @@ button.aired {
   font: 500 24px Wide;
   color: var(--ink);
 }
+.numbers.generationNumbers {
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+}
+.generationNumbers .paper {
+  display: flex;
+}
 .dailyReport {
   min-width: 0;
 }
