@@ -92,7 +92,16 @@ elif original.count(line) != 1:
 PY
 nginx -t
 systemctl reload nginx
-curl --silent --fail --max-time 5 --resolve agent-api.knzteam.ru:443:127.0.0.1 +    https://agent-api.knzteam.ru/mts-card-codex/healthz >/dev/null
+tls_origin=agent-api.knzteam.ru:443:127.0.0.1
+tls_health=https://agent-api.knzteam.ru/mts-card-codex/healthz
+tls_status=000
+for attempt in {1..10}; do
+    tls_status=$(curl --noproxy '*' -s -m 5 -o /dev/null -w '%{http_code}' --resolve "$tls_origin" "$tls_health") || tls_status=000
+    if [[ $tls_status == 200 ]]; then break; fi
+    sleep 1
+done
+printf 'MTS Codex TLS health HTTP %s\n' "$tls_status"
+[[ $tls_status == 200 ]]
 systemctl enable mts-card-codex.service
 trap - ERR
 printf 'MTS Codex bridge ready at %s\n' "$revision"
