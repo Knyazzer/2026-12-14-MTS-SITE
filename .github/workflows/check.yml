@@ -31,6 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I -B deploy/test_poll.py
+          python3 -B -m unittest discover -s deploy/card-codex -p 'test_*.py'
           node --check design-prototype/editor/runtime/smoke-origin.mjs
           for installer in deploy/release.sh deploy/runtime/release.sh; do
             bash -n "$installer"

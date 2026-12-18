@@ -20,6 +20,7 @@ import { applyMailDelivery, mailWebhookPath, readMailDelivery } from "./runtime/
 import { saveMailRequest } from "./runtime/mail-history.mjs";
 import { operationFor, operationId, stage } from "./runtime/operations.mjs";
 import { cardGenerationPath, cardGenerationImagePath, cardRequestLimit } from "./runtime/card-generation.mjs";
+import { cardAccountPath } from "./runtime/card-codex.mjs";
 import { adminPreviewPath, phaseAt, queues, siteDocuments, documentUrl, maxDocumentBytes } from "./shared.mjs";
 import { publicDelivery, withAdminPreview } from "./delivery.mjs";
 const root = fileURLToPath(new URL(".", import.meta.url));
@@ -72,7 +73,7 @@ function previewSocket(server, publicOrigin, authorizeAdmin) {
 
 export function editorServer(folder, { publicOrigin, sendParticipantMail,
   accounts = Boolean(sendParticipantMail), store, metrics, initialAdmins = new Set(), mailWebhookKey,
-  cardGenerationLimit = 0, cardGenerationEnabled = false } = {}) {
+  cardGenerationLimit = 0, cardGenerationEnabled = false, cardAccount } = {}) {
   if (publicOrigin) {
     const url = new URL(publicOrigin);
     check(url.protocol === "https:" && url.origin === publicOrigin, "Нужен канонический HTTPS-адрес");
@@ -223,6 +224,20 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
         if (!post && adminPreview) {
           check(await authorizeAdmin(req.headers), "Войдите на сайт с аккаунтом администратора", 401);
           return send(deliver?.adminPreview ?? withAdminPreview(localSite()), "text/html; charset=utf-8");
+        }
+        if (path === cardAccountPath) {
+          const admin = await authorizeAdmin(req.headers);
+          check(admin, "Войдите на сайт с аккаунтом администратора", 401);
+          if (!initialAdmins.has(admin.member.email) || !cardAccount) {
+            check(!post, "Управление аккаунтом ChatGPT недоступно", 403);
+            return send({ enabled: false });
+          }
+          let action;
+          if (post) {
+            action = (await body(req, 256)).action;
+            check(["connect", "cancel"].includes(action), "Проверьте действие");
+          }
+          return send(await cardAccount(admin.hash, action));
         }
         const cookies = [];
         const queuedMail = [];

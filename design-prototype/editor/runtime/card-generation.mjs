@@ -15,7 +15,7 @@ export const cardRequestLimit = Math.ceil(cardFileLimit * 4 / 3) + 1024;
 export const cardGenerationPath = "/local/card-generation";
 export const cardGenerationImagePath = cardGenerationPath + "/image";
 const reasons = new Set(["expired", "provider_timeout", "provider_rejected", "provider_busy",
-  "insufficient_funds", "unsafe_image", "invalid_result"]);
+  "insufficient_funds", "unsafe_image", "invalid_result", "account_required"]);
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 export function generationLimit(value) {
@@ -33,7 +33,7 @@ function png(data) {
   return width >= 32 && height >= 32 && width <= 2048 && height <= 2048 ? { width, height } : null;
 }
 
-function packCardGeneration(photo, mask) {
+export function packCardGeneration(photo, mask) {
   const size = png(photo);
   const maskSize = png(mask);
   check(size && maskSize && size.width === maskSize.width && size.height === maskSize.height &&
@@ -171,7 +171,7 @@ export async function processCardGenerations({ store, render, metrics, concurren
     let result, reason = null, charge;
     try {
       result = await render(job.source && unpackCardGeneration(job.source), {
-        providerId: job.provider_id, record, signal,
+        jobId: job.id, providerId: job.provider_id, record, signal,
       });
       if (!png(result)) throw generationError("invalid_result", "spent");
       charge = "spent";

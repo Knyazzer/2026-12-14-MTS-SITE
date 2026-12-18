@@ -1017,6 +1017,22 @@ button.aired {
 .generationNumbers .paper {
   display: flex;
 }
+.cardAccount .actions {
+  justify-content: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.cardDeviceLogin {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.cardDeviceLogin code {
+  color: var(--ink);
+  font-size: 19px;
+  font-weight: 600;
+  user-select: all;
+}
 .dailyReport {
   min-width: 0;
 }

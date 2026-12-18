@@ -3,6 +3,7 @@ const routes = new Map([
   ["/local/profile-city", "profile_city"], ["/local/story-like", "story_like"], ["/local/map-vote", "map_vote"],
   ["/local/map-results", "map_results"],
   ["/local/card-generation", "card_generation"], ["/admin/api/card-generation", "card_generation_stats"],
+  ["/admin/api/card-account", "card_account"],
   ["/local/account-register", "account_register"], ["/local/account-resend", "account_resend"],
   ["/local/account-recover", "account_recover"], ["/local/mail-status", "mail_status"],
   ["/local/account-link", "account_link"], ["/local/account-complete", "account_complete"],

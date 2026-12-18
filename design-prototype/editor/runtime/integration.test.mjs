@@ -120,7 +120,13 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await pool.query("SELECT 1 FROM event_outbox")).rowCount, 0);
   t.diagnostic("Проверены байты вложения, повторная миграция, запрет DDL и откат записи с outbox");
   const initialAdmins = new Set([legacy.email, "second@mts.ru"]);
-  const api = editorServer(null, { publicOrigin: origin, accounts: true, store, initialAdmins, mailWebhookKey, metrics: deps.metrics });
+  const accountCalls = [];
+  const cardAccount = async (owner, action) => {
+    accountCalls.push([owner, action]);
+    return { enabled: true, active: null, pending: action === "connect" ? { state: "starting" } : null };
+  };
+  const api = editorServer(null, { publicOrigin: origin, accounts: true, store, initialAdmins,
+    mailWebhookKey, metrics: deps.metrics, cardAccount });
   const port = await listen(api);
   cleanups.push(() => api.close());
   const admin = client(port), a = client(port), other = client(port), guest = client(port);
@@ -130,6 +136,11 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
     limit: 0, remaining: 0, reserved: 0, waiting: 0, running: 0, spent: 0, uncertain: 0, ready: 0, failed: 0, enabled: false,
   });
   await guest.send("/admin/api/card-generation", undefined, 401);
+  await guest.send("/admin/api/card-account", { action: "connect" }, 401);
+  await originalAdmin.send("/admin/api/card-account", { action: "password" }, 422);
+  assert.deepEqual(await originalAdmin.send("/admin/api/card-account", { action: "connect" }),
+    { enabled: true, active: null, pending: { state: "starting" } });
+  assert.deepEqual(accountCalls, [[createHash("sha256").update(legacySession).digest("hex"), "connect"]]);
   assert.deepEqual(await guest.send("/documents/consent.pdf"), pdf);
   await guest.send("/admin/api/documents/rules", pdf, 401);
   const messages = new Map();
