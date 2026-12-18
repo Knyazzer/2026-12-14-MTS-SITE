@@ -86,11 +86,15 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
     if (!sockets.length) return;
     const { rows: [state] } = await pool.query("SELECT cursor,floor FROM runtime_state WHERE id=1");
     const high = Number(state.cursor);
-    let cursor = high;
+    let cursor = high, liveCursor;
     for (const client of sockets) {
       if (expired(client.id) || client.cursor < Number(state.floor) || client.cursor > high ||
           high - client.cursor > maxReplay) reset(client);
-      else cursor = Math.min(cursor, client.cursor);
+      else {
+        cursor = Math.min(cursor, client.cursor);
+        // A subscriber awaiting its first batch can replay events already handled by this gateway.
+        if (client.sent) liveCursor = Math.max(liveCursor ?? client.cursor, client.cursor);
+      }
     }
     if (cursor === high) {
       const empty = new Map();
@@ -109,7 +113,13 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
       cursor += rows.length;
       const groups = group(rows);
       for (const client of sockets) deliver(client, groups, cursor);
-      metrics?.observe("delivery_seconds", Math.max(0, Date.now() - Number(rows[0].created)) / 1000);
+      if (metrics && liveCursor !== undefined) {
+        const processedAt = Date.now();
+        for (const row of rows) {
+          if (Number(row.seq) > liveCursor)
+            metrics.observe("delivery_seconds", Math.max(0, processedAt - Number(row.created)) / 1000);
+        }
+      }
     }
   }
 

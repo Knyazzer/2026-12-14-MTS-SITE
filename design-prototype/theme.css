@@ -2157,6 +2157,33 @@ audio {
   margin: auto;
   border-radius: 15px;
 }
+.cardExamplesGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.cardExamplesGrid figure {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  min-width: 0;
+}
+.cardExamplePreview {
+  overflow: hidden;
+  aspect-ratio: 3 / 4;
+  border-radius: 12px;
+  background: #e8ebff;
+}
+.cardExamplePreview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.cardExamplesGrid figcaption {
+  font-size: 13px;
+  font-weight: 500;
+}
 .toast {
   position: fixed;
   bottom: 55px;

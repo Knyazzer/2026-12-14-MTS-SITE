@@ -1,0 +1,129 @@
+import { timingSafeEqual } from "node:crypto";
+import { createServer } from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
+import { cardFileLimit, generationError, packCardGeneration } from "./card-generation.mjs";
+import { check } from "./common.mjs";
+
+export const cardAccountPath = "/admin/api/card-account";
+const controlAddress = "http://card-worker:9092";
+const bridgeOrigin = "https://agent-api.knzteam.ru";
+const bridgePath = bridgeOrigin + "/mts-card-codex/v1";
+const keyPattern = /^[a-f0-9]{64}$/;
+const accountActions = new Map([["connect", "/account/login"], ["cancel", "/account/cancel"]]);
+
+function request(url, { signal, ...options } = {}) {
+  const timeout = AbortSignal.timeout(15000);
+  return fetch(url, { ...options, signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: "error" });
+}
+
+export function createCardCodexBridge(key) {
+  if (!keyPattern.test(key ?? "")) throw Error("Нужен MTS_CARD_CODEX_BRIDGE_KEY");
+  const call = (path, params = {}) => request(bridgePath + path, {
+    ...params, headers: { Authorization: "Bearer " + key, ...params.headers },
+  });
+  return {
+    call,
+    async render(source, { jobId, providerId, record, signal }) {
+      const deadline = AbortSignal.timeout(5 * 60 * 1000);
+      const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
+      const path = "/jobs/" + jobId;
+      if (!providerId) {
+        const body = packCardGeneration(source.photo, source.mask);
+        let accepted = false;
+        let allBusy = true;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          // The remote job has the same UUID across transport retries.
+          const response = await call(path, { method: "POST", body, signal: stop,
+            headers: { "Content-Type": "application/octet-stream" } }).catch(() => null);
+          const status = response?.status;
+          allBusy &&= status === 429;
+          if (response?.ok) {
+            const job = await response.json();
+            if (job.id !== jobId) break;
+            await record(jobId);
+            accepted = true;
+            break;
+          }
+          await response?.body?.cancel();
+          if (status === 409) throw generationError("account_required");
+          if (status && status < 500 && status !== 429) throw generationError("provider_rejected");
+          if (attempt < 3) await sleep(2000 * (attempt + 1), undefined, { signal: stop });
+        }
+        if (!accepted) {
+          if (allBusy) throw generationError("provider_busy");
+          throw generationError("provider_timeout", "uncertain");
+        }
+      } else if (providerId !== jobId) {
+        throw generationError("provider_timeout", "uncertain");
+      }
+      while (!stop.aborted) {
+        const response = await call(path, { signal: stop }).catch(() => null);
+        if (response?.ok) {
+          const job = await response.json();
+          if (job.state === "failed") throw generationError(job.reason, job.charge);
+          if (job.state === "ready") {
+            try {
+              const file = await call(path + "/image", { signal: stop });
+              const size = Number(file.headers.get("content-length"));
+              if (!file.ok || size < 33 || size > cardFileLimit) {
+                await file.body?.cancel();
+                throw Error("Invalid image length");
+              }
+              return Buffer.from(await file.arrayBuffer());
+            } catch {
+              throw generationError("invalid_result", "spent");
+            }
+          }
+        } else {
+          await response?.body?.cancel();
+          if (response?.status === 404) throw generationError("provider_timeout", "uncertain");
+        }
+        await sleep(2500, undefined, { signal: stop });
+      }
+      throw generationError("provider_timeout", "uncertain");
+    },
+  };
+}
+
+export function createCardAccountClient(key) {
+  if (!keyPattern.test(key ?? "")) throw Error("Нужен MTS_CARD_CODEX_CONTROL_KEY");
+  return async (owner, action) => {
+    const path = action ? accountActions.get(action) : "/account";
+    check(path, "Проверьте действие");
+    let response, body;
+    try {
+      response = await request(controlAddress + path, { method: action ? "POST" : "GET",
+        headers: { Authorization: "Bearer " + key, "X-MTS-Admin": owner } });
+      body = await response.json();
+    } catch {
+      check(false, "Сервис подключения ChatGPT временно недоступен", 503);
+    }
+    if (response.status === 409) check(false, "Вход в ChatGPT уже начат. Дождитесь окончания подключения.", 409);
+    check(response.ok, "Сервис подключения ChatGPT временно недоступен", 503);
+    return { enabled: true, ...body };
+  };
+}
+
+export function cardAccountServer(bridge, key) {
+  if (!keyPattern.test(key ?? "")) throw Error("Нужен MTS_CARD_CODEX_CONTROL_KEY");
+  const credential = Buffer.from("Bearer " + key);
+  return createServer(async (req, res) => {
+    const send = (code, body) => {
+      res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    const supplied = Buffer.from(req.headers.authorization ?? "");
+    const owner = req.headers["x-mts-admin"];
+    if (supplied.length !== credential.length || !timingSafeEqual(supplied, credential) ||
+      typeof owner !== "string" || !keyPattern.test(owner)) return send(401, { error: "unauthorized" });
+    const allowed = req.method === "GET" && req.url === "/account" ||
+      req.method === "POST" && [...accountActions.values()].includes(req.url);
+    if (!allowed) return send(404, { error: "not_found" });
+    try {
+      const response = await bridge.call(req.url, { method: req.method, headers: { "X-MTS-Admin": owner } });
+      return send(response.status, await response.json());
+    } catch {
+      return send(503, { error: "unavailable" });
+    }
+  });
+}

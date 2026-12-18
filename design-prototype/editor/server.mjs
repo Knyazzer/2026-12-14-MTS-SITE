@@ -19,6 +19,8 @@ import { createMailSender } from "./runtime/mail.mjs";
 import { applyMailDelivery, mailWebhookPath, readMailDelivery } from "./runtime/mail-webhook.mjs";
 import { saveMailRequest } from "./runtime/mail-history.mjs";
 import { operationFor, operationId, stage } from "./runtime/operations.mjs";
+import { cardGenerationPath, cardGenerationImagePath, cardRequestLimit } from "./runtime/card-generation.mjs";
+import { cardAccountPath } from "./runtime/card-codex.mjs";
 import { adminPreviewPath, phaseAt, queues, siteDocuments, documentUrl, maxDocumentBytes } from "./shared.mjs";
 import { publicDelivery, withAdminPreview } from "./delivery.mjs";
 const root = fileURLToPath(new URL(".", import.meta.url));
@@ -70,7 +72,8 @@ function previewSocket(server, publicOrigin, authorizeAdmin) {
 }
 
 export function editorServer(folder, { publicOrigin, sendParticipantMail,
-  accounts = Boolean(sendParticipantMail), store, metrics, initialAdmins = new Set(), mailWebhookKey } = {}) {
+  accounts = Boolean(sendParticipantMail), store, metrics, initialAdmins = new Set(), mailWebhookKey,
+  cardGenerationLimit = 0, cardGenerationEnabled = false, cardAccount } = {}) {
   if (publicOrigin) {
     const url = new URL(publicOrigin);
     check(url.protocol === "https:" && url.origin === publicOrigin, "Нужен канонический HTTPS-адрес");
@@ -98,7 +101,10 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
     const home = resource === "/" || (accounts && resource === accountLinkPath);
     const adminPreview = resource === adminPreviewPath;
     const uploadDocument = post && Object.hasOwn(documentUploadRoutes, path) && documentUploadRoutes[path];
-    let mediaOperation = !post && resource.startsWith("/local/media/") ? "card_download"
+    const cardGenerationSubmit = post && path === cardGenerationPath;
+    let mediaOperation = cardGenerationSubmit ? "card_generation_upload"
+      : !post && resource === cardGenerationImagePath ? "card_generation_download"
+      : !post && resource.startsWith("/local/media/") ? "card_download"
       : !post && resource.startsWith("/admin/media/") ? "editor_media_download"
       : !post && Object.hasOwn(documentRoutes, resource) ? "document_download"
       : uploadDocument ? "document_upload"
@@ -212,11 +218,26 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
           "Запрос отклонен",
           403,
         );
+      if (cardGenerationSubmit) check(cardGenerationEnabled, "Замена одежды пока недоступна", 503);
       const release = admit(req);
       try {
         if (!post && adminPreview) {
           check(await authorizeAdmin(req.headers), "Войдите на сайт с аккаунтом администратора", 401);
           return send(deliver?.adminPreview ?? withAdminPreview(localSite()), "text/html; charset=utf-8");
+        }
+        if (path === cardAccountPath) {
+          const admin = await authorizeAdmin(req.headers);
+          check(admin, "Войдите на сайт с аккаунтом администратора", 401);
+          if (!initialAdmins.has(admin.member.email) || !cardAccount) {
+            check(!post, "Управление аккаунтом ChatGPT недоступно", 403);
+            return send({ enabled: false });
+          }
+          let action;
+          if (post) {
+            action = (await body(req, 256)).action;
+            check(["connect", "cancel"].includes(action), "Проверьте действие");
+          }
+          return send(await cardAccount(admin.hash, action));
         }
         const cookies = [];
         const queuedMail = [];
@@ -235,7 +256,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
           const file = await readBody(req, maxDocumentBytes);
           b = { file, filename: req.headers["x-document-name"] };
         } else if (post) {
-          b = await body(req);
+          b = await body(req, cardGenerationSubmit ? cardRequestLimit : undefined);
           if (path === "/local/entry") {
             if (b.kind === "cards") mediaOperation = "card_upload";
             else if (b.kind === "greetings" && b.media) mediaOperation = "greeting_upload";
@@ -249,6 +270,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
           const config = JSON.parse(settings.data);
           const context = {
             settings, config, b, post, root, uploadDocument, publicOrigin, accounts, sendParticipantMail, metrics, initialAdmins,
+            cardGenerationLimit, cardGenerationEnabled,
             path: post ? path : resource, query: new URLSearchParams(path.split("?")[1]),
             key: req.headers["idempotency-key"], requestId, trace, queuedMail,
             deliveryTracking: Boolean(mailWebhookKey),
@@ -272,6 +294,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
         // Neither the acknowledgement nor a session cookie may escape a rolled-back transaction.
         if (result.code < 300) {
           for (const job of queuedMail) trace("queued", "ok", job);
+          if (cardGenerationSubmit && result.content.queued) trace("queued", "ok", { jobId: result.content.id });
           for (const value of cookies) res.appendHeader("Set-Cookie", value);
           if (preview && !read && !["/local/event", "/local/account-register", "/local/account-recover", "/local/account-resend"].includes(path))
             preview.invalidate();

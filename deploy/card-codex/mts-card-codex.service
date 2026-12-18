@@ -1,0 +1,30 @@
+[Unit]
+Description=Radio MTS Codex image bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mts-card-codex
+Group=mts-card-codex
+StateDirectory=mts-card-codex
+StateDirectoryMode=0700
+UMask=0077
+LoadCredential=bridge-key:/etc/mts-card-codex/bridge-key
+ExecStart=/usr/bin/python3 -IB /srv/mts-card-codex/current/bridge.py --state /var/lib/mts-card-codex --codex /opt/codex-test/bin/codex --key-file ${CREDENTIALS_DIRECTORY}/bridge-key
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=15s
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LimitNOFILE=1024
+TasksMax=80
+MemoryMax=360M
+
+[Install]
+WantedBy=multi-user.target

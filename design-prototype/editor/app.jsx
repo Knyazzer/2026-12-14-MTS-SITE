@@ -31,6 +31,7 @@ import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
 import { MailPanel } from "./mail-panel";
 import { Registrations } from "./registration-panel";
+import { CardGenerationSettings } from "./card-account";
 import { command, watch, rankStories } from "./stream";
 import { dailyColumns, moscowDay } from "./daily-report.mjs";
 const sidebarSections = ["tracks", "stories", "chat", "users", "stats", "settings"];
@@ -314,7 +315,7 @@ function Panel() {
           ) : tab === "mail" ? (
             <MailPanel api={api} onSessionExpired={leave} />
           ) : tab === "settings" ? (
-            <Settings {...props} />
+            <Settings {...props} onSessionExpired={leave} />
           ) : (
             <Queue key={tab} {...props} />
           )}
@@ -1212,6 +1213,85 @@ function DailyStats({ onSessionExpired }) {
     </section>
   );
 }
+function CardGenerationStats({ onSessionExpired }) {
+  const [stats, show] = state(null);
+  const [stale, markStale] = state(false);
+  effect(() => {
+    let active = true;
+    let loading = false;
+    async function update() {
+      if (document.hidden || loading) return;
+      loading = true;
+      try {
+        const value = await api("card-generation");
+        if (active) {
+          show(value);
+          markStale(false);
+        }
+      } catch (error) {
+        if (active && error.status === 401) onSessionExpired();
+        else if (active) markStale(true);
+      } finally {
+        loading = false;
+      }
+    }
+    update();
+    const timer = setInterval(update, 10000);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [onSessionExpired]);
+  return (
+    <section className="stack" aria-labelledby="card-generation-title">
+      <h2 id="card-generation-title">Генерация открыток</h2>
+      {stale && <p role="status" className="hint">{stats ? "Не удалось обновить данные. Показан последний срез." : "Не удалось загрузить данные."}</p>}
+      {!stats && !stale && <p className="hint" role="status">Загружаем данные…</p>}
+      {stats && (
+        <>
+          <p className="hint">{stats.enabled ? "Приём заявок включён." : "Приём заявок на замену одежды выключен."}</p>
+          <div className="numbers generationNumbers">
+            {[
+              [stats.limit ? stats.remaining : "—", "Осталось генераций"],
+              [stats.limit || "Не задан", "Лимит кампании"],
+              [stats.reserved, "В резерве"],
+              [stats.spent, "Списано"],
+              [stats.waiting, "В очереди"],
+              [stats.running, "В обработке"],
+              [stats.ready, "Готово"],
+              [stats.failed, "С ошибкой"],
+              ...(stats.uncertain ? [[stats.uncertain, "Списание требует сверки"]] : []),
+            ].map(([value, name]) => (
+              <div key={name} className="paper"><strong>{value}</strong><span>{name}</span></div>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function CompanyStats({ companies = [], registered }) {
+  const format = (n) => n.toLocaleString("ru-RU");
+  return (
+    <section className="paper chart companyStats" aria-labelledby="company-stats-title">
+      <h2 id="company-stats-title">Регистрации по компаниям</h2>
+      <p className="hint">Всего зарегистрировано: {format(Number(registered))}</p>
+      {companies.length ? companies.map(({ company, count }) => {
+        const share = registered ? 100 * count / registered : 0;
+        return (
+          <div className="metric" key={company}>
+            <span>{company}</span>
+            <b>{format(count)} · {share.toLocaleString("ru-RU", { maximumFractionDigits: 2 })}%</b>
+            <div aria-hidden="true"><i style={{ width: share + "%" }} /></div>
+          </div>
+        );
+      }) : <p className="hint">Пока нет зарегистрированных пользователей</p>}
+    </section>
+  );
+}
 function Stats({ rows, data, jump, onSessionExpired }) {
   const [region, select] = state("");
   const [archive, showArchive] = state(false);
@@ -1279,6 +1359,8 @@ function Stats({ rows, data, jump, onSessionExpired }) {
           <div key={label} className="paper"><strong>{n}</strong><span>{label}</span></div>
         ))}
       </div>
+      <CompanyStats companies={data.companies} registered={metrics.registered} />
+      <CardGenerationStats onSessionExpired={onSessionExpired} />
       <DailyStats onSessionExpired={onSessionExpired} />
       <div className="pills" aria-label="Источник событий">
         <button aria-pressed={!archive} onClick={() => showArchive(false)}>События аккаунтов</button>
@@ -1354,7 +1436,7 @@ function DocumentUpload({ kind, published, mutate, busy }) {
     </form>
   );
 }
-function Settings({ data, mutate, busy, toast }) {
+function Settings({ data, mutate, busy, toast, onSessionExpired }) {
   const [c, change] = state(data.config),
     [version, rev] = state(data.version);
   function input(k, label, type = "text", hint = "") {
@@ -1390,6 +1472,7 @@ function Settings({ data, mutate, busy, toast }) {
   return (
     <div className="stack settings">
       <h1>Настройки</h1>
+      <CardGenerationSettings api={api} onSessionExpired={onSessionExpired} />
       <section className="paper stack">
         <h2>Документы акции</h2>
         <p>Загрузите отдельный PDF для каждого документа. После публикации файлы открываются из формы входа и подвала сайта. Максимальный размер файла — 10 МБ.</p>
@@ -1493,13 +1576,6 @@ function Settings({ data, mutate, busy, toast }) {
           )}
           <h2>Регистрация</h2>
           {input("companies", "Компании", "area", "По одной компании в строке.")}
-        </section>
-        <section className="paper stack">
-          <h2>ИИ-открытки</h2>
-          {checkbox("ai", "Запросить ИИ-обработку открыток")}
-          <small>
-            Сохранение параметра не подключает внешний сервис. В макете открытки создаются в браузере.
-          </small>
         </section>
         <div className="stickySave">
           <button disabled={busy} className="primary">

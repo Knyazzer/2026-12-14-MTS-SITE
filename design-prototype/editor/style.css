@@ -1011,6 +1011,48 @@ button.aired {
   font: 500 24px Wide;
   color: var(--ink);
 }
+.numbers.generationNumbers {
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+}
+.generationNumbers .paper {
+  display: flex;
+}
+.cardSettingsDetails {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 12px 24px;
+  margin: 0;
+}
+.cardSettingsDetails dt {
+  color: var(--muted);
+}
+.cardSettingsDetails dd {
+  margin: 4px 0 0;
+  font-weight: 600;
+}
+.cardSettings .cardAccount {
+  padding: 16px 0 0;
+  border-top: 1px solid var(--line);
+}
+.cardAccount h3 {
+  margin: 0;
+}
+.cardAccount .actions {
+  justify-content: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.cardDeviceLogin {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.cardDeviceLogin code {
+  color: var(--ink);
+  font-size: 19px;
+  font-weight: 600;
+  user-select: all;
+}
 .dailyReport {
   min-width: 0;
 }
@@ -1107,6 +1149,13 @@ button.aired {
   display: block;
   height: 100%;
   background: var(--red);
+}
+.companyStats .metric span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.companyStats .metric b {
+  white-space: nowrap;
 }
 .chart > small {
   margin-top: 12px;

@@ -2725,6 +2725,39 @@ function Gallery({ embedded = false }) {
     </div>
   );
 }
+const cardExamplePhotos = [
+  { file: "img/p13/card-example-portrait.webp", label: "Один человек" },
+  { file: "img/p13/card-example-team.webp", label: "Групповое фото" },
+];
+
+function CardExamples({ bg, tx }) {
+  const [images, setImages] = state([]);
+  effect(() => {
+    let active = true;
+    Promise.all(cardExamplePhotos.map(({ file }) => picture(6, { photo: ART[file], bg, tx, cutout: true })))
+      .then((result) => { if (active) setImages(result); })
+      .catch(() => { if (active) setImages(null); });
+    return () => { active = false; };
+  }, [bg, tx]);
+  return (
+    <section className="cardExamples stack" aria-label="Примеры открыток">
+      <h4>Примеры открыток</h4>
+      {images ? (
+        <div className="cardExamplesGrid" aria-busy={!images.length}>
+          {cardExamplePhotos.map(({ label }, i) => (
+            <figure key={label}>
+              <div className="cardExamplePreview">
+                {images[i] && <img src={images[i]} alt={label + " на новогодней открытке"} />}
+              </div>
+              <figcaption>{label}</figcaption>
+            </figure>
+          ))}
+        </div>
+      ) : <p role="status">Не удалось загрузить примеры. Ты можешь сделать открытку со своим фото.</p>}
+    </section>
+  );
+}
+
 function Cards() {
   const { s, patch, create, jobError, home, setJobError, after, notify } = useDemo(),
     [photo, usePhoto] = state(""),
@@ -2901,6 +2934,7 @@ function Cards() {
               </button>
             ))}
           </div>
+          <CardExamples bg={bg} tx={tx} />
           <label className="terms">
             <span className="termsControl">
               <input type="checkbox" checked={yes} onChange={(e) => agree(e.target.checked)} />

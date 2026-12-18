@@ -99,7 +99,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   source.close();
   const sqlitePath = join(dir, "radio.sqlite");
   const { imported, version } = await migrate(owner, { appPassword, sqlitePath });
-  assert.equal(version, "008.sql");
+  assert.equal(version, "009.sql");
   assert.equal(imported.entries, 1);
   assert.equal(imported.map_votes, 1);
   await assert.rejects(migrate(owner, { appPassword, sqlitePath }));
@@ -120,12 +120,27 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await pool.query("SELECT 1 FROM event_outbox")).rowCount, 0);
   t.diagnostic("Проверены байты вложения, повторная миграция, запрет DDL и откат записи с outbox");
   const initialAdmins = new Set([legacy.email, "second@mts.ru"]);
-  const api = editorServer(null, { publicOrigin: origin, accounts: true, store, initialAdmins, mailWebhookKey, metrics: deps.metrics });
+  const accountCalls = [];
+  const cardAccount = async (owner, action) => {
+    accountCalls.push([owner, action]);
+    return { enabled: true, active: null, pending: action === "connect" ? { state: "starting" } : null };
+  };
+  const api = editorServer(null, { publicOrigin: origin, accounts: true, store, initialAdmins,
+    mailWebhookKey, metrics: deps.metrics, cardAccount });
   const port = await listen(api);
   cleanups.push(() => api.close());
   const admin = client(port), a = client(port), other = client(port), guest = client(port);
   const originalAdmin = client(port, { radioMember: legacySession });
   assert.deepEqual(await originalAdmin.send("/admin/api/session"), { login: legacy.email });
+  assert.deepEqual(await originalAdmin.send("/admin/api/card-generation"), {
+    limit: 0, remaining: 0, reserved: 0, waiting: 0, running: 0, spent: 0, uncertain: 0, ready: 0, failed: 0, enabled: false,
+  });
+  await guest.send("/admin/api/card-generation", undefined, 401);
+  await guest.send("/admin/api/card-account", { action: "connect" }, 401);
+  await originalAdmin.send("/admin/api/card-account", { action: "password" }, 422);
+  assert.deepEqual(await originalAdmin.send("/admin/api/card-account", { action: "connect" }),
+    { enabled: true, active: null, pending: { state: "starting" } });
+  assert.deepEqual(accountCalls, [[createHash("sha256").update(legacySession).digest("hex"), "connect"]]);
   assert.deepEqual(await guest.send("/documents/consent.pdf"), pdf);
   await guest.send("/admin/api/documents/rules", pdf, 401);
   const messages = new Map();
@@ -257,6 +272,8 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   ]);
   const stats = await admin.send("/admin/api/statistics");
   assert.equal(stats.metrics.registered, 3);
+  assert.deepEqual(stats.companies, [{ company: "ПАО «МТС»", count: 3 }]);
+  await a.send("/admin/api/statistics", undefined, 401);
   assert.equal(stats.metrics.logins, 1);
   assert.ok(stats.events.some((event) => event.name === "map" && event.n === 1));
   await a.send("/admin/api/daily-report?date=" + day(0), undefined, 401);
@@ -349,7 +366,14 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal(failure.provider_reason, "permanent_unavailable");
   assert.equal(failure.provider_code, 204);
   assert.equal(failure.attempts, 1);
-  const gateway = await startGateway({ ...deps, origin, accounts: true, initialAdmins });
+  const deliveryAges = [];
+  const gateway = await startGateway({ ...deps, origin, accounts: true, initialAdmins, metrics: {
+    ...deps.metrics,
+    observe(name, value) {
+      if (name === "delivery_seconds") deliveryAges.push(value);
+      deps.metrics.observe(name, value);
+    },
+  } });
   const wsPort = await listen(gateway.server);
   cleanups.push(() => gateway.close());
   // Suppress Pub/Sub to prove that delivery survives the loss of a Redis wakeup.
@@ -365,6 +389,20 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const studio = await subscribe(wsPort, admin, (await admin.send("/admin/api/state")).stream, "admin");
   const firstAdminStream = (await a.send("/admin/api/state")).stream;
   const firstAdminSocket = await subscribe(wsPort, a, firstAdminStream, "admin");
+  const replayStream = { ...(await guest.state()).stream, cursor: spectator.messages.at(-1).cursor };
+  const sampleCount = deliveryAges.length;
+  await pool.query("INSERT INTO event_outbox(audience,payload,created) VALUES('public',$1,$2)",
+    [{ type: "latency-fixture" }, Date.now() - 65000]);
+  await relay.tick();
+  await until(() => spectator.events().some(e => e.type === "latency-fixture"), "late live event");
+  assert.equal(deliveryAges.length, sampleCount + 1);
+  assert.ok(deliveryAges.at(-1) >= 65);
+  const replay = await subscribe(wsPort, guest, replayStream);
+  assert.ok(replay.events().some(e => e.type === "latency-fixture"));
+  assert.equal(deliveryAges.length, sampleCount + 1, "replayed history must not affect live delivery latency");
+  const replayClosed = once(replay.socket, "close");
+  replay.socket.close();
+  await replayClosed;
   const chat = { kind: "chat", text: "Сообщение для проверки" };
   const id = randomUUID();
   const post = () => a.send("/local/entry", chat, 200, id);
