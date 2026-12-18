@@ -1114,6 +1114,13 @@ button.aired {
   height: 100%;
   background: var(--red);
 }
+.companyStats .metric span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.companyStats .metric b {
+  white-space: nowrap;
+}
 .chart > small {
   margin-top: 12px;
 }

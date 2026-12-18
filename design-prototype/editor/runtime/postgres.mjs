@@ -43,10 +43,10 @@ export function postgresStore({ pool, key, rate, mailRate, forget, redis, metric
           async statistics(load) {
             // Only aggregate counts can be shared. Sessions and participant snapshots always read PG.
             if (redis.status !== "ready") return load();
-            const cached = await redis.get("mts:statistics:v2").catch(() => null);
+            const cached = await redis.get("mts:statistics:v3").catch(() => null);
             if (cached) return JSON.parse(cached);
             const value = await load();
-            redis.set("mts:statistics:v2", JSON.stringify(value), "EX", 5).catch(() => metrics?.inc("cache_errors"));
+            redis.set("mts:statistics:v3", JSON.stringify(value), "EX", 5).catch(() => metrics?.inc("cache_errors"));
             return value;
           },
           enqueue: (job) => enqueueMail(client, job, key),

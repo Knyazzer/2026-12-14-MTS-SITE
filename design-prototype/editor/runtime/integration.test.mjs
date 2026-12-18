@@ -261,6 +261,8 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   ]);
   const stats = await admin.send("/admin/api/statistics");
   assert.equal(stats.metrics.registered, 3);
+  assert.deepEqual(stats.companies, [{ company: "ПАО «МТС»", count: 3 }]);
+  await a.send("/admin/api/statistics", undefined, 401);
   assert.equal(stats.metrics.logins, 1);
   assert.ok(stats.events.some((event) => event.name === "map" && event.n === 1));
   await a.send("/admin/api/daily-report?date=" + day(0), undefined, 401);

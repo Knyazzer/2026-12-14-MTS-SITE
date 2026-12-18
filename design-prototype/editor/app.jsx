@@ -1272,6 +1272,25 @@ function CardGenerationStats({ onSessionExpired }) {
   );
 }
 
+function CompanyStats({ companies = [], registered }) {
+  const format = (n) => n.toLocaleString("ru-RU");
+  return (
+    <section className="paper chart companyStats" aria-labelledby="company-stats-title">
+      <h2 id="company-stats-title">Регистрации по компаниям</h2>
+      <p className="hint">Всего зарегистрировано: {format(Number(registered))}</p>
+      {companies.length ? companies.map(({ company, count }) => {
+        const share = registered ? 100 * count / registered : 0;
+        return (
+          <div className="metric" key={company}>
+            <span>{company}</span>
+            <b>{format(count)} · {share.toLocaleString("ru-RU", { maximumFractionDigits: 2 })}%</b>
+            <div aria-hidden="true"><i style={{ width: share + "%" }} /></div>
+          </div>
+        );
+      }) : <p className="hint">Пока нет зарегистрированных пользователей</p>}
+    </section>
+  );
+}
 function Stats({ rows, data, jump, onSessionExpired }) {
   const [region, select] = state("");
   const [archive, showArchive] = state(false);
@@ -1339,6 +1358,7 @@ function Stats({ rows, data, jump, onSessionExpired }) {
           <div key={label} className="paper"><strong>{n}</strong><span>{label}</span></div>
         ))}
       </div>
+      <CompanyStats companies={data.companies} registered={metrics.registered} />
       <CardGenerationStats onSessionExpired={onSessionExpired} />
       <DailyStats onSessionExpired={onSessionExpired} />
       <div className="pills" aria-label="Источник событий">

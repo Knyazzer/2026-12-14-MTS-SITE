@@ -12,6 +12,7 @@ import { mailAddresses, mailAddressHistory, registrationRequests } from "./mail-
 import { operationId } from "./operations.mjs";
 import { uniSenderJobId } from "./unisender.mjs";
 import { listUsers } from "./user-search.mjs";
+import { registrationStatistics } from "./company-statistics.mjs";
 import { cardGenerationStats } from "./card-generation.mjs";
 
 export async function editor(db, context) {
@@ -194,12 +195,12 @@ export async function editor(db, context) {
       COUNT(DISTINCT CASE WHEN e.name='quiz' AND a.author IS NOT NULL THEN e.author END) AS quiz_people,
       COUNT(DISTINCT CASE WHEN e.name='jingle' AND a.author IS NOT NULL THEN e.author END) AS makers,
       COUNT(DISTINCT CASE WHEN e.name='forecast' AND a.author IS NOT NULL THEN e.author END) AS listeners ${from}`, updatedAt - 86400000);
-    const accounts = await get("SELECT COUNT(*) AS registered,COUNT(*)-COUNT(consent_at) AS migrated FROM participant_accounts");
+    const { companies, ...accounts } = await registrationStatistics(db);
     const votes = await all("SELECT region,fx,COUNT(*) AS n FROM map_votes GROUP BY region,fx");
     const events = grouped.filter((row) => row.enrolled);
     const historicalEvents = grouped.filter((row) => !row.enrolled);
     for (const vote of votes) events.push({ name: "map", value: `${vote.region},${vote.fx}`, n: Number(vote.n), people: Number(vote.n) });
-    return { events, historicalEvents, metrics: { ...activity, ...accounts }, updatedAt };
+    return { events, historicalEvents, metrics: { ...activity, ...accounts }, companies, updatedAt };
   }
   const counts = () => db.pg ? db.statistics(statistics) : statistics();
   if (!post && path === "/admin/api/statistics") return send(await counts());

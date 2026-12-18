@@ -149,6 +149,10 @@ test("Публичный сайт и кабинет с общей сессией
   assert.equal(result.headers["cache-control"], "no-store");
   assert.equal((await request("/admin")).headers["cache-control"], "no-store");
   assert.deepEqual((await result.json()).rows, []);
+  await request("/admin/api/statistics").then(response => assert.equal(response.status, 401));
+  const statistics = await request("/admin/api/statistics", { cookie: cookie.split(";")[0] });
+  assert.equal(statistics.status, 200);
+  assert.deepEqual(statistics.json().companies, [{ company: "ПАО «МТС»", count: 1 }]);
   const users = await request("/admin/api/users", { cookie: cookie.split(";")[0] });
   assert.equal(users.status, 200);
   assert.equal(users.headers["cache-control"], "no-store");
@@ -298,7 +302,8 @@ test("Подтвержденные ответы и неизменяемый пр
     const who = first === "Анна" ? "anna" : email;
     const minsk = first !== "Иван";
     const city = minsk ? profileCities.findIndex(({ name }) => name === "Минск") : first === "Иван" ? 0 : 1;
-    await send(who, "/local/account-register", { first, last, email, company: "МТС", city, consent: true }, 202);
+    const company = first === "Анна" ? "МТС" : first === "Иван" ? "ПАО «МТС-Банк»" : 'ПАО "МТС Банк"';
+    await send(who, "/local/account-register", { first, last, email, company, city, consent: true }, 202);
     await send(who, "/local/account-complete", { token: "invalid", password: "012345" }, 400);
     const { token } = messages.get(email);
     const { member } = await send(who, "/local/account-complete", { token, password: "012345" });
@@ -313,6 +318,13 @@ test("Подтвержденные ответы и неизменяемый пр
     await send(who, "/local/entry", { ...entry, text: response }, 422);
   }
   const admin = (route, data, status) => send("anna", "/admin/api/" + route, data, status);
+  await send("ivan@mts.ru", "/admin/api/statistics", undefined, 401);
+  const companyStats = await admin("statistics");
+  assert.deepEqual(companyStats.companies, [
+    { company: "ПАО «МТС-Банк»", count: 2 },
+    { company: "ПАО «МТС»", count: 1 },
+  ]);
+  assert.equal(companyStats.metrics.registered, 3);
   const foreignCity = { name: " Алматы ", country: "Казахстан", version: 0 };
   await send("ivan@mts.ru", "/admin/api/foreign-city", foreignCity, 401);
   assert.deepEqual(await admin("session"), { login: "anna@mts.ru" });
