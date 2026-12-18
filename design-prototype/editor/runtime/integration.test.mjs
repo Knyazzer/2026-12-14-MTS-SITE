@@ -349,7 +349,14 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal(failure.provider_reason, "permanent_unavailable");
   assert.equal(failure.provider_code, 204);
   assert.equal(failure.attempts, 1);
-  const gateway = await startGateway({ ...deps, origin, accounts: true, initialAdmins });
+  const deliveryAges = [];
+  const gateway = await startGateway({ ...deps, origin, accounts: true, initialAdmins, metrics: {
+    ...deps.metrics,
+    observe(name, value) {
+      if (name === "delivery_seconds") deliveryAges.push(value);
+      deps.metrics.observe(name, value);
+    },
+  } });
   const wsPort = await listen(gateway.server);
   cleanups.push(() => gateway.close());
   // Suppress Pub/Sub to prove that delivery survives the loss of a Redis wakeup.
@@ -365,6 +372,20 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const studio = await subscribe(wsPort, admin, (await admin.send("/admin/api/state")).stream, "admin");
   const firstAdminStream = (await a.send("/admin/api/state")).stream;
   const firstAdminSocket = await subscribe(wsPort, a, firstAdminStream, "admin");
+  const replayStream = { ...(await guest.state()).stream, cursor: spectator.messages.at(-1).cursor };
+  const sampleCount = deliveryAges.length;
+  await pool.query("INSERT INTO event_outbox(audience,payload,created) VALUES('public',$1,$2)",
+    [{ type: "latency-fixture" }, Date.now() - 65000]);
+  await relay.tick();
+  await until(() => spectator.events().some(e => e.type === "latency-fixture"), "late live event");
+  assert.equal(deliveryAges.length, sampleCount + 1);
+  assert.ok(deliveryAges.at(-1) >= 65);
+  const replay = await subscribe(wsPort, guest, replayStream);
+  assert.ok(replay.events().some(e => e.type === "latency-fixture"));
+  assert.equal(deliveryAges.length, sampleCount + 1, "replayed history must not affect live delivery latency");
+  const replayClosed = once(replay.socket, "close");
+  replay.socket.close();
+  await replayClosed;
   const chat = { kind: "chat", text: "Сообщение для проверки" };
   const id = randomUUID();
   const post = () => a.send("/local/entry", chat, 200, id);
