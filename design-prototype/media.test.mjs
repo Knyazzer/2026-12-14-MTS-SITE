@@ -8,7 +8,9 @@ import { radioStream, comdi } from "./media-config.mjs";
 import { defaults, keepPrepositions } from "./editor/shared.mjs";
 import { captions, days, forecastStations, predictions, questions, quizResults } from "./content.js";
 import { cityPoint, mapRegionOf } from "./map-geography.mjs";
-import { applyPortraitAlpha, portraitMatte, portraitSupport } from "./card-matte.js";
+import {
+  applyPortraitAlpha, clearPortraitBackdrop, portraitMatte, portraitSupport, reconcilePortraitBackdrop,
+} from "./card-matte.js";
 
 test("Маска открытки сохраняет две фигуры и убирает маленький фрагмент фона", () => {
   const width = 24, height = 16, foreground = new Float32Array(width * height);
@@ -24,6 +26,7 @@ test("Маска открытки сохраняет две фигуры и уб
   const fragment = 4 * width + 11;
   foreground[fragment] = foreground[fragment + 1] = 0.98;
   foreground[3 * width + 4] = 0.45;
+  apparel[3 * width + 4] = 0.44;
   const scores = { foreground, apparel, width, height };
   const support = portraitSupport(scores);
   assert.deepEqual(support.bounds, { left: 2, top: 4, right: 20, bottom: 11 });
@@ -34,6 +37,32 @@ test("Маска открытки сохраняет две фигуры и уб
   assert.ok(person[3 * width + 4] > 0 && person[3 * width + 4] < 255);
   assert.equal(clothes[6 * width + 4], 255);
   assert.equal(clothes[10 * width + 4], 0);
+  assert.equal(clothes[3 * width + 4], 0);
+});
+
+test("Контур убирает полосу стены и сохраняет контрастную деталь рядом", () => {
+  const person = Uint8ClampedArray.of(0, 255, 255, 255, 255);
+  const clothes = Uint8ClampedArray.of(255, 0, 0, 255, 0);
+  const foreground = Float32Array.of(0.06, 0.85, 0.9, 0.92, 0.98);
+  const data = Uint8ClampedArray.from([
+    167, 162, 158, 255, 164, 159, 155, 255, 158, 154, 150, 255,
+    37, 45, 59, 255, 156, 151, 147, 255,
+  ]);
+  clearPortraitBackdrop({ person, clothes, foreground }, { width: 5, height: 1, data });
+  assert.deepEqual([...person], [0, 0, 0, 255, 255]);
+  assert.deepEqual([...clothes], [255, 255, 255, 255, 0]);
+});
+
+test("Уточнение группового фото очищает проход к фону и сохраняет закрытый предмет", () => {
+  const width = 8, foreground = new Float32Array(width * 5).fill(0.94);
+  foreground[0] = 0.05;
+  const proposed = new Float32Array(foreground);
+  proposed[1] = proposed[2] = proposed[width + 2] = 0.15;
+  const laptop = 2 * width + 5;
+  proposed[laptop] = 0.15;
+  reconcilePortraitBackdrop(foreground, proposed, width);
+  assert.equal(foreground[width + 2], proposed[width + 2]);
+  assert.ok(foreground[laptop] > 0.9);
 });
 
 test("Цвет исходного фото уточняет границу маски и сохраняет пиксели портрета", () => {

@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
 import os
 import queue
@@ -10,9 +11,11 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 import uuid
 
-from bridge import AppServer, Bridge, DEVICE_URL, Problem
+from bridge import AppServer, Bridge, DEVICE_URL, Problem, Server
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", 48, 48) + bytes(12)
@@ -40,6 +43,8 @@ for line in sys.stdin:
     elif method == "turn/start":
         thread = params["threadId"]
         send({"method": "thread/tokenUsage/updated", "params": {"threadId": thread, "turnId": "turn-" + thread}})
+        send({"method": "item/completed", "params": {"threadId": thread, "turnId": "turn-" + thread,
+              "item": {"type": "agentMessage", "phase": "final_answer", "text": thread}}})
         send({"id": rpc, "result": {"turn": {"id": "turn-" + thread}}})
         send({"method": "turn/completed", "params": {"threadId": thread, "turn": {"id": "turn-" + thread}}})
     else:
@@ -48,10 +53,11 @@ for line in sys.stdin:
         spawn = subprocess.Popen
         with tempfile.TemporaryDirectory() as directory:
             profile = Path(directory)
-            def fixture(_args, **kwargs):
+            def fixture(args, **kwargs):
+                self.assertEqual(args[args.index("image_generation") - 1], "--disable")
                 return spawn([sys.executable, "-u", "-c", executable], **{**kwargs, "env": os.environ})
             with patch("bridge.subprocess.Popen", side_effect=fixture):
-                app = AppServer("fixture", profile, profile)
+                app = AppServer("fixture", profile, profile, review=True)
             try:
                 app.initialize()
                 def process(n):
@@ -60,6 +66,7 @@ for line in sys.stdin:
                     app.watch(thread)
                     turn = app.call("turn/start", {"threadId": thread}, timeout=5)["turn"]["id"]
                     self.assertEqual(app.event(time.monotonic() + 5, thread)["params"]["turnId"], turn)
+                    self.assertEqual(app.event(time.monotonic() + 5, thread)["params"]["item"]["text"], thread)
                     self.assertEqual(app.event(time.monotonic() + 5, thread)["params"]["turn"]["id"], turn)
                     app.unwatch(thread)
                 with ThreadPoolExecutor(max_workers=30) as workers:
@@ -69,8 +76,9 @@ for line in sys.stdin:
 
 
 class FixtureCodex:
-    def __init__(self, _executable, profile, cwd):
+    def __init__(self, _executable, profile, cwd, review=False):
         self.profile, self.cwd = profile, cwd
+        self.review = review
         self.events = queue.Queue()
         self.threads = {}
         self.closed = threading.Event()
@@ -91,10 +99,24 @@ class FixtureCodex:
                                             "image_gen": {"primary": {"usedPercent": 12}}}}
         if method == "thread/start":
             assert params["sandbox"] == "read-only" and params["ephemeral"]
+            assert ("developerInstructions" in params) == self.review
             return {"thread": {"id": str(uuid.uuid4())}}
         if method == "turn/start":
             thread_id = params["threadId"]
             events = self.threads[thread_id]
+            if "outputSchema" in params:
+                assert self.review
+                self.inspected.put(Path(params["input"][3]["path"]).read_bytes())
+                verdict = self.verdicts.get_nowait()
+                if not isinstance(verdict, str):
+                    verdict = json.dumps(verdict)
+                events.put({"method": "item/completed", "params": {"threadId": thread_id, "turnId": "fixture_turn",
+                            "item": {"type": "agentMessage", "phase": "final_answer", "text": verdict}}})
+                events.put({"method": "thread/tokenUsage/updated", "params": {"threadId": thread_id, "turnId": "fixture_turn",
+                            "tokenUsage": {"total": {"totalTokens": 15}}}})
+                events.put({"method": "turn/completed", "params": {"turn": {"id": "fixture_turn", "status": "completed"}}})
+                return {"turn": {"id": "fixture_turn"}}
+            assert not self.review
             artifact = self.profile / "generated_images" / thread_id / "example.png"
             artifact.parent.mkdir(parents=True, exist_ok=True)
             source = Path(params["input"][1]["path"]).read_bytes()
@@ -131,6 +153,7 @@ class BridgeTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         FixtureCodex.emails, FixtureCodex.signs, FixtureCodex.generations = queue.Queue(), queue.Queue(), queue.Queue()
+        FixtureCodex.verdicts, FixtureCodex.inspected = queue.Queue(), queue.Queue()
         self.bridge = Bridge(Path(self.directory.name), "unused", FixtureCodex)
 
     def until(self, read, condition):
@@ -155,6 +178,103 @@ class BridgeTests(unittest.TestCase):
 
     def complete_image(self, events):
         events.put({"method": "turn/completed", "params": {"turn": {"id": "fixture_turn", "status": "completed"}}})
+
+    def candidate(self, job, attempt):
+        _, events = FixtureCodex.generations.get(timeout=2)
+        self.complete_image(events)
+        self.until(lambda: self.bridge.job(job),
+                   lambda value: value["state"] == "candidate" and value["attempt"] == attempt)
+        self.assertEqual(self.bridge.job(job, attempt=attempt), PNG)
+        with self.assertRaises(Problem) as pending:
+            self.bridge.job(job, image=True)
+        self.assertEqual(pending.exception.code, "image_not_found")
+
+    def check_review(self, verdicts):
+        _, login = self.start_login("cards@example.org")
+        self.approve(login)
+        self.until(lambda: self.bridge.account(OWNER)["active"], bool)
+        job = str(uuid.uuid4())
+        self.bridge.submit(job, PREPARED, review=True)
+        for attempt, verdict in enumerate(verdicts, 1):
+            self.candidate(job, attempt)
+            self.assertEqual(self.bridge.capacity()["running"], 1)
+            FixtureCodex.verdicts.put(verdict)
+            preview = PNG + bytes((attempt,))
+            self.bridge.submit_review(job, attempt, preview)
+            self.bridge.submit_review(job, attempt, preview)
+            self.assertEqual(FixtureCodex.inspected.get(timeout=2), preview)
+        return job, self.until(lambda: self.bridge.job(job), lambda value: value["state"] in ("failed", "ready"))
+
+    def test_quality_approval_publishes_one_generation_with_no_intermediate_files(self):
+        job, final = self.check_review([{"defect": "none", "region": [0, 0, 0, 0]}])
+        self.assertEqual((final["state"], final["attempt"], final["tokens"]), ("ready", 1, 67))
+        self.assertTrue(FixtureCodex.generations.empty())
+        self.assertEqual(self.bridge.job(job, image=True), PNG)
+        folder = self.bridge.jobs / job
+        self.assertEqual({p.name for p in folder.iterdir()}, {"job.json", "result.png"})
+        with self.assertRaises(Problem) as altered:
+            self.bridge.submit_review(job, 1, PNG + b"altered")
+        self.assertEqual(altered.exception.code, "review_conflict")
+
+    def test_background_defect_reuses_the_job_and_checks_one_correction(self):
+        box = [340, 250, 510, 480]
+        job, final = self.check_review([{"defect": "background", "region": box},
+                                       {"defect": "none", "region": [0, 0, 0, 0]}])
+        self.assertEqual((final["state"], final["attempt"], final["tokens"]), ("ready", 2, 134))
+        self.assertEqual(final["trimRegion"], box)
+        self.assertEqual(final["repairReason"], "background")
+        self.assertEqual(self.bridge.submit(job, PREPARED, review=True)["state"], "ready")
+        self.assertTrue(FixtureCodex.generations.empty())
+
+    def test_second_defect_withholds_image_and_never_starts_a_third_generation(self):
+        verdict = {"defect": "clothing", "region": [100, 100, 400, 400]}
+        job, final = self.check_review([verdict, verdict])
+        self.assertEqual((final["state"], final["reason"], final["charge"]), ("failed", "quality_rejected", "spent"))
+        with self.assertRaises(Problem) as result:
+            self.bridge.job(job, image=True)
+        self.assertEqual(result.exception.code, "image_not_found")
+        self.assertTrue(FixtureCodex.generations.empty())
+        self.assertEqual({p.name for p in (self.bridge.jobs / job).iterdir()}, {"job.json"})
+
+    def test_malformed_quality_output_does_not_spend_a_repair_attempt(self):
+        _, final = self.check_review(["not a structured verdict"])
+        self.assertEqual((final["state"], final["reason"], final["attempt"]), ("failed", "quality_check_unavailable", 1))
+        self.assertTrue(FixtureCodex.generations.empty())
+
+    def test_quality_http_routes_only_expose_the_approved_image(self):
+        _, login = self.start_login("cards@example.org")
+        self.approve(login)
+        self.until(lambda: self.bridge.account(OWNER)["active"], bool)
+        key = "c" * 64
+        job = str(uuid.uuid4())
+        with Server(0, self.bridge, key) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            base = f"http://127.0.0.1:{server.server_port}/v1/jobs/{job}"
+
+            def request(suffix="", body=None, headers=None, authenticated=True):
+                supplied = {"Authorization": "Bearer " + key} if authenticated else {}
+                return urlopen(Request(base + suffix, data=body, headers={**supplied, **(headers or {})}), timeout=2)
+
+            try:
+                with request(body=PREPARED, headers={"X-MTS-Card-Review": "1"}) as response:
+                    self.assertEqual(json.load(response)["review"], 1)
+                self.candidate(job, 1)
+                with self.assertRaises(HTTPError) as denied:
+                    request("/candidate/1", authenticated=False)
+                self.assertEqual(denied.exception.code, 401)
+                denied.exception.close()
+                with request("/candidate/1") as response:
+                    self.assertEqual(response.read(), PNG)
+                FixtureCodex.verdicts.put({"defect": "none", "region": [0, 0, 0, 0]})
+                with request("/review/1", body=PNG) as response:
+                    self.assertEqual(response.status, 202)
+                self.until(lambda: self.bridge.job(job), lambda value: value["state"] == "ready")
+                with request("/image") as response:
+                    self.assertEqual((response.headers["Content-Type"], response.read()), ("image/png", PNG))
+            finally:
+                server.shutdown()
+                worker.join(timeout=2)
 
     def test_device_login_switch_preserves_running_job_and_replays_its_receipt(self):
         old, first = self.start_login("one@example.org")

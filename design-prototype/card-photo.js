@@ -1,5 +1,7 @@
 import { FilesetResolver, ImageSegmenter } from "@mediapipe/tasks-vision";
-import { applyPortraitAlpha, portraitMatte, portraitSupport } from "./card-matte.js";
+import {
+  applyPortraitAlpha, clearPortraitBackdrop, portraitMatte, portraitSupport, reconcilePortraitBackdrop, tightenPortraitEdge,
+} from "./card-matte.js";
 
 const assets = process.env.RADIO_CARD_PHOTO_ASSETS;
 const payloadLimit = 3 * 1024 * 1024;
@@ -48,6 +50,44 @@ function predict(engine, image, { x = 0, y = 0, w = image.width, h = image.heigh
   return scores;
 }
 
+function refineWidePortrait(engine, image, { foreground, apparel, width, height }, { left, top, right, bottom }, feet) {
+  const w = right - left, h = bottom - top;
+  const tileWidth = Math.ceil(w * 0.62);
+  const stride = w - tileWidth;
+  const sampleWeights = new Float32Array(foreground.length);
+  const people = new Float32Array(foreground.length);
+  const garments = new Float32Array(foreground.length);
+  const proposed = new Float32Array(foreground);
+  for (const shift of [0, stride]) {
+    const tile = predict(engine, image, {
+      x: (left + shift) * image.width / width, y: top * image.height / height,
+      w: tileWidth * image.width / width, h: h * image.height / height,
+    });
+    for (let y = top; y < bottom; y++) {
+      const row = Math.floor((y - top + 0.5) * tile.height / h) * tile.width;
+      for (let x = 0; x < tileWidth; x++) {
+        const weight = Math.min(1, (x + 1) / 12, (tileWidth - x) / 12);
+        const at = y * width + left + shift + x;
+        const sample = row + Math.floor((x + 0.5) * tile.width / tileWidth);
+        sampleWeights[at] += weight;
+        people[at] += tile.foreground[sample] * weight;
+        garments[at] += tile.apparel[sample] * weight;
+      }
+    }
+  }
+  for (let i = 0; i < foreground.length; i++) {
+    const weight = sampleWeights[i];
+    if (weight < 0.4) continue;
+    // A close crop can lose a held object that the full frame sees clearly.
+    if (foreground[i] >= 0.75 && foreground[i] - apparel[i] >= 0.37) continue;
+    const subject = people[i] / weight;
+    const preserve = i >= feet * width ? 0.65 : 0.24;
+    if (subject < foreground[i]) proposed[i] = foreground[i] * preserve + subject * (1 - preserve);
+    apparel[i] = (apparel[i] + garments[i] / weight) / 2;
+  }
+  reconcilePortraitBackdrop(foreground, proposed, width);
+}
+
 function refine(engine, image) {
   const scores = predict(engine, image);
   const { foreground, apparel, width, height } = scores;
@@ -78,11 +118,11 @@ function refine(engine, image) {
       apparel[i] = apparel[i] * 0.35 + detail.apparel[j] * 0.65;
     }
   }
+  const wide = (bounds.right - bounds.left) > (bounds.bottom - bounds.top) * 1.10;
+  if (wide) refineWidePortrait(engine, image, scores, { left, top, right, bottom },
+    Math.floor(bounds.bottom - (bounds.bottom - bounds.top) * 0.14));
   const support = portraitSupport(scores);
-  const { person, clothes } = portraitMatte(scores, support);
-  const selected = clothes.reduce((count, value) => count + (value < 128 ? 1 : 0), 0);
-  if (selected < clothes.length * 0.008) throw Error("Не удалось выделить одежду. Выбери фото, где хорошо виден человек.");
-  return { person, clothes, width, height };
+  return { ...portraitMatte(scores, support), foreground, width, height, wide };
 }
 
 export async function prepareCardPhoto(url) {
@@ -98,16 +138,16 @@ export async function prepareCardPhoto(url) {
   const matte = refine(engine, original);
   const guide = canvas(matte.width, matte.height), guideContext = guide.getContext("2d");
   guideContext.drawImage(original, 0, 0, guide.width, guide.height);
+  const guidePixels = guideContext.getImageData(0, 0, guide.width, guide.height);
+  clearPortraitBackdrop(matte, guidePixels);
+  if (!matte.wide) tightenPortraitEdge(matte);
+  const selected = matte.clothes.reduce((count, value) => count + (value < 128 ? 1 : 0), 0);
+  if (selected < matte.clothes.length * 0.008) throw Error("Не удалось выделить одежду. Выбери фото, где хорошо виден человек.");
+  const clothes = canvas(width, height), clothesContext = clothes.getContext("2d");
+  const maskPixels = clothesContext.createImageData(width, height);
   const pixels = originalContext.getImageData(0, 0, width, height);
-  applyPortraitAlpha(pixels, guideContext.getImageData(0, 0, guide.width, guide.height), matte.person);
+  applyPortraitAlpha(pixels, guidePixels, matte.person, matte.clothes, maskPixels.data);
   originalContext.putImageData(pixels, 0, 0);
-  const clothes = canvas(matte.width, matte.height), clothesContext = clothes.getContext("2d");
-  const maskPixels = clothesContext.createImageData(clothes.width, clothes.height);
-  for (let i = 0; i < matte.clothes.length; i++) {
-    const offset = i * 4;
-    maskPixels.data[offset] = maskPixels.data[offset + 1] = maskPixels.data[offset + 2] = matte.clothes[i];
-    maskPixels.data[offset + 3] = 255;
-  }
   clothesContext.putImageData(maskPixels, 0, 0);
   scale = 1;
   for (let attempt = 0; attempt < 5; attempt++, scale *= 0.8) {
