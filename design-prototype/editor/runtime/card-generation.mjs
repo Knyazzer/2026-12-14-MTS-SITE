@@ -21,7 +21,7 @@ export const cardRequestLimit = Math.ceil(cardFileLimit * 4 / 3) + 1024;
 export const cardGenerationPath = "/local/card-generation";
 export const cardGenerationImagePath = cardGenerationPath + "/image";
 const reasons = new Set(["expired", "provider_timeout", "provider_rejected", "provider_busy",
-  "insufficient_funds", "unsafe_image", "invalid_result", "account_required"]);
+  "insufficient_funds", "unsafe_image", "invalid_result", "mask_mismatch", "account_required"]);
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 export function generationLimit(value) {
@@ -277,9 +277,11 @@ export async function processCardGenerations({ store, render, metrics, concurren
       if (!png(result)) throw generationError("invalid_result", "spent");
       if (source) {
         const mergeStarted = performance.now();
-        result = await mergeCardClothing(source, result).catch(() => {
-          report("merge", "failed", { durationMs: Math.round(performance.now() - mergeStarted) });
-          throw generationError("invalid_result", "spent");
+        result = await mergeCardClothing(source, result).catch((error) => {
+          const reason = error?.code === "CARD_MASK_MISMATCH" ? "mask_mismatch" : "invalid_result";
+          report("merge", "failed", { reason, missingPercent: error?.missingPercent,
+            durationMs: Math.round(performance.now() - mergeStarted) });
+          throw generationError(reason, "spent");
         });
         if (!png(result, cardResultLimit)) throw generationError("invalid_result", "spent");
         report("merge", "ok", { durationMs: Math.round(performance.now() - mergeStarted), resultBytes: result.length });

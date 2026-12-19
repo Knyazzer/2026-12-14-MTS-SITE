@@ -2,11 +2,37 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import sharp from "sharp";
 import { defaults } from "../shared.mjs";
 import { editorServer } from "../server.mjs";
 import { digest } from "./common.mjs";
 import { diagnostics, instrumentation } from "./services.mjs";
+import { mergeCardClothing } from "./card-image.mjs";
 import { saveMedia } from "../../download.js";
+
+test("Склейка использует цвет новой одежды на полупрозрачном крае и закрывает мелкий разрыв", async () => {
+  const width = 32, height = 32;
+  const photo = Buffer.alloc(width * height * 4);
+  const edited = Buffer.alloc(photo.length);
+  const mask = Buffer.alloc(width * height);
+  for (let i = 0; i < mask.length; i++) {
+    const column = i % width;
+    photo.set([180, 191, 207, column === 0 ? 0 : column === 1 ? 128 : 255], i * 4);
+    edited.set([160, 14, 29, column === 1 ? 100 : 255], i * 4);
+    mask[i] = column < 16 ? 0 : 255;
+  }
+  const missing = 8 * width + 7;
+  edited[missing * 4 + 3] = 0;
+  const png = (data, channels) => sharp(data, { raw: { width, height, channels } }).png().toBuffer();
+  const source = { photo: await png(photo, 4), mask: await png(mask, 1) };
+  const result = await sharp(await mergeCardClothing(source, await png(edited, 4))).raw().toBuffer();
+  assert.equal(result[3], 0);
+  assert.deepEqual([...result.subarray(4, 8)], [160, 14, 29, 128]);
+  assert.deepEqual([...result.subarray(missing * 4, missing * 4 + 4)], [160, 14, 29, 255]);
+  assert.deepEqual([...result.subarray(16 * 4, 17 * 4)], [180, 191, 207, 255]);
+  for (let i = 0; i < mask.length; i++) if (i % width < 10) edited[i * 4 + 3] = 0;
+  await assert.rejects(mergeCardClothing(source, await png(edited, 4)), { code: "CARD_MASK_MISMATCH" });
+});
 
 test("Метрики открыток отделяют очередь админов от участников и показывают состояние моста", async (t) => {
   let available = true;
