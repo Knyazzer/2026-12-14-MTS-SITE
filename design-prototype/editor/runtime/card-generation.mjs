@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { check } from "./common.mjs";
 import { stage } from "./operations.mjs";
+import { mergeCardClothing } from "./card-image.mjs";
 
 const operation = "card_generation";
 const admissionLock = "card-generation/admission";
@@ -8,9 +9,11 @@ const defaultConcurrency = 4;
 const queueCapacity = 200;
 const mediaCapacity = 256;
 const resultLifetime = 60 * 60 * 1000;
-const queueLifetime = 30 * 60 * 1000;
+const queueLifetime = 4 * 60 * 60 * 1000;
 const leaseLifetime = 6 * 60 * 1000;
 export const cardFileLimit = 3 * 1024 * 1024;
+const cardResultLimit = 6 * 1024 * 1024;
+export const cardPhotoLimit = 5;
 export const cardRequestLimit = Math.ceil(cardFileLimit * 4 / 3) + 1024;
 export const cardGenerationPath = "/local/card-generation";
 export const cardGenerationImagePath = cardGenerationPath + "/image";
@@ -24,8 +27,8 @@ export function generationLimit(value) {
   return limit;
 }
 
-function png(data) {
-  if (!Buffer.isBuffer(data) || data.length < 33 || data.length > cardFileLimit ||
+function png(data, limit = cardFileLimit) {
+  if (!Buffer.isBuffer(data) || data.length < 33 || data.length > limit ||
       data.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a" ||
       data.subarray(12, 16).toString("ascii") !== "IHDR") return null;
   const width = data.readUInt32BE(16);
@@ -59,12 +62,13 @@ function unpackCardGeneration(source) {
 }
 
 async function counts(db) {
-  if (!db.pg) return { waiting: 0, running: 0, spent: 0, uncertain: 0, ready: 0, failed: 0, stored: 0 };
+  if (!db.pg) return { waiting: 0, running: 0, reserved: 0, spent: 0, uncertain: 0, ready: 0, failed: 0, stored: 0 };
   const row = await db.get(`SELECT
     COUNT(*) FILTER (WHERE state='queued') AS waiting,
     COUNT(*) FILTER (WHERE state='processing') AS running,
-    COUNT(*) FILTER (WHERE charge='spent') AS spent,
-    COUNT(*) FILTER (WHERE charge='uncertain') AS uncertain,
+    COUNT(*) FILTER (WHERE NOT admin_test AND state IN ('queued','processing')) AS reserved,
+    COUNT(*) FILTER (WHERE NOT admin_test AND charge='spent') AS spent,
+    COUNT(*) FILTER (WHERE NOT admin_test AND charge='uncertain') AS uncertain,
     COUNT(*) FILTER (WHERE state='ready') AS ready,
     COUNT(*) FILTER (WHERE state='failed') AS failed,
     COUNT(*) FILTER (WHERE result IS NOT NULL) AS stored
@@ -73,47 +77,75 @@ async function counts(db) {
 }
 
 export async function cardGenerationStats(db, limit) {
-  const { waiting, running, spent, uncertain, ready, failed } = await counts(db);
-  const reserved = waiting + running;
+  const { waiting, running, reserved, spent, uncertain, ready, failed } = await counts(db);
   return { limit, remaining: Math.max(0, limit - spent - uncertain - reserved),
     reserved, waiting, running, spent, uncertain, ready, failed };
 }
 
-const selected = "id,state,reason,expires";
-function view(row, now = Date.now()) {
+const selected = "id,state,reason,expires,created,started_at,finished_at,admin_test,charge,layout,card_entry";
+async function view(db, row, now = Date.now()) {
   const expiresAt = Number(row.expires);
   const expired = row.reason === "expired" || (["ready", "queued"].includes(row.state) && expiresAt <= now);
-  return { id: row.id, state: expired ? "expired" : row.state, reason: expired ? "expired" : row.reason, expiresAt };
+  const state = expired ? "expired" : row.state;
+  const created = Number(row.created);
+  const started = row.started_at == null ? null : Number(row.started_at);
+  const finished = row.finished_at == null ? null : Number(row.finished_at);
+  const position = state === "queued" ? 1 + Number((await db.get(`SELECT count(*) n FROM card_generation_jobs
+    WHERE state='queued' AND expires>? AND (created,id)<(?,?)`, now, created, row.id)).n) : null;
+  return {
+    id: row.id, state, reason: expired ? "expired" : row.reason, expiresAt, position, adminTest: row.admin_test,
+    waitMs: started != null ? Math.max(0, started - created) : state === "queued" ? Math.max(0, now - created) : null,
+    generationMs: started != null && (state === "processing" || finished != null)
+      ? Math.max(0, (finished ?? now) - started) : null,
+    retryable: row.state === "failed" && row.charge === "none", layout: row.layout,
+    cardId: row.card_entry == null ? null : Number(row.card_entry),
+  };
 }
 
-export async function reserveCardGeneration(db, { author, source, limit, retry = false, now = Date.now() }) {
-  check(db.pg && limit > 0, "Замена одежды пока недоступна", 503);
-  const inputHash = createHash("sha256").update(source).digest("hex");
+export async function cardPhotosRemaining(db, author) {
+  const { n } = await db.get("SELECT count(*) AS n FROM card_generation_jobs WHERE author=? AND NOT admin_test AND charge<>'none'", author);
+  return Math.max(0, cardPhotoLimit - Number(n));
+}
+
+export async function currentCardGeneration(db, author, adminTest, now = Date.now()) {
+  const row = await db.get(`SELECT ${selected} FROM card_generation_jobs
+    WHERE author=? AND admin_test=? AND card_entry IS NULL AND (state='processing' OR (state IN ('queued','ready') AND expires>?))
+    ORDER BY created DESC,id DESC LIMIT 1`, author, adminTest, now);
+  return row ? view(db, row, now) : null;
+}
+
+export async function reserveCardGeneration(db, {
+  author, source, limit, adminTest = false, requestId, layout = {}, retry = false, now = Date.now(),
+}) {
+  check(db.pg && (adminTest || limit > 0), "Замена одежды пока недоступна", 503);
+  if (adminTest) check(typeof requestId === "string" && uuid.test(requestId), "Нужен идентификатор теста", 422);
+  const identity = adminTest ? "test/" + requestId : "card/" + layout.bg + "/" + layout.tx;
+  const inputHash = createHash("sha256").update(identity + "/").update(source).digest("hex");
   await db.lock(admissionLock);
-  const previous = await db.get(`SELECT ${selected},charge FROM card_generation_jobs WHERE author=? AND input_hash=?`, author, inputHash);
-  if (previous && !(retry && previous.state === "failed" && previous.charge === "none")) return view(previous, now);
+  const previous = await db.get(`SELECT ${selected} FROM card_generation_jobs WHERE author=? AND input_hash=?`, author, inputHash);
+  if (previous && !(retry && previous.state === "failed" && previous.charge === "none")) return view(db, previous, now);
   const active = await db.get("SELECT 1 FROM card_generation_jobs WHERE author=? AND state IN ('queued','processing') LIMIT 1", author);
   check(!active, "Предыдущее фото ещё обрабатывается", 409);
-  const used = await db.get("SELECT count(*) AS n FROM card_generation_jobs WHERE author=? AND charge<>'none'", author);
-  check(Number(used.n) < 5, "Твои 5 генераций уже использованы", 429);
-  const { waiting, running, spent, uncertain, stored } = await counts(db);
-  check(limit > spent + uncertain + waiting + running, "Лимит генераций закончился", 429);
+  if (!adminTest) check(await cardPhotosRemaining(db, author) > 0, "Твои 5 генераций уже использованы", 429);
+  const { waiting, running, reserved, spent, uncertain, stored } = await counts(db);
+  if (!adminTest) check(limit > spent + uncertain + reserved, "Лимит генераций закончился", 429);
   check(waiting < queueCapacity && waiting + running + stored < mediaCapacity,
     "В очереди пока нет места. Попробуй чуть позже.", 429);
   const row = previous
-    ? await db.get(`UPDATE card_generation_jobs SET state='queued', created=?, expires=?, source=?, provider_id=NULL, reason=NULL
-      WHERE id=? RETURNING ${selected}`, now, now + queueLifetime, source, previous.id)
-    : await db.get(`INSERT INTO card_generation_jobs (id,author,input_hash,state,created,expires,source)
-      VALUES (?,?,?,'queued',?,?,?) RETURNING ${selected}`,
-    randomUUID(), author, inputHash, now, now + queueLifetime, source);
-  return { ...view(row, now), queued: true };
+    ? await db.get(`UPDATE card_generation_jobs SET state='queued', created=?, expires=?, source=?, provider_id=NULL,
+      reason=NULL, started_at=NULL, finished_at=NULL, layout=?::jsonb WHERE id=? RETURNING ${selected}`,
+    now, now + queueLifetime, source, JSON.stringify(layout), previous.id)
+    : await db.get(`INSERT INTO card_generation_jobs (id,author,input_hash,state,created,expires,source,admin_test,layout)
+      VALUES (?,?,?,'queued',?,?,?,?,?::jsonb) RETURNING ${selected}`,
+    randomUUID(), author, inputHash, now, now + queueLifetime, source, adminTest, JSON.stringify(layout));
+  return { ...await view(db, row, now), queued: true };
 }
 
 export async function cardGenerationStatus(db, author, id) {
   check(db.pg && uuid.test(id), "Задание недоступно", 404);
   const row = await db.get(`SELECT ${selected} FROM card_generation_jobs WHERE id=? AND author=?`, id, author);
   check(row, "Задание недоступно", 404);
-  return view(row);
+  return view(db, row);
 }
 
 export async function cardGenerationImage(db, author, id, now = Date.now()) {
@@ -124,12 +156,20 @@ export async function cardGenerationImage(db, author, id, now = Date.now()) {
   return row.result;
 }
 
+export async function cardGenerationForSave(db, author, id, now = Date.now()) {
+  check(db.pg && typeof id === "string" && uuid.test(id), "Открытка недоступна", 404);
+  const row = await db.get(`SELECT card_entry,expires,state FROM card_generation_jobs
+    WHERE id=? AND author=? AND NOT admin_test`, id, author);
+  check(row?.card_entry || row?.state === "ready" && Number(row.expires) > now, "Срок хранения фото истёк. Создай открытку заново.", 410);
+  return row;
+}
+
 export async function pruneCardGenerations(db, now = Date.now()) {
-  await db.run(`UPDATE card_generation_jobs SET state='failed', reason='expired', source=NULL
-    WHERE state='queued' AND expires<=?`, now);
+  await db.run(`UPDATE card_generation_jobs SET state='failed', reason='expired', source=NULL, finished_at=?
+    WHERE state='queued' AND expires<=?`, now, now);
   await db.run(`UPDATE card_generation_jobs SET state='failed', reason='provider_timeout', charge='uncertain',
-    source=NULL, lease_until=NULL, lease_id=NULL
-    WHERE state='processing' AND lease_until<=? AND (provider_id IS NULL OR expires<=?)`, now, now);
+    source=NULL, lease_until=NULL, lease_id=NULL, finished_at=?
+    WHERE state='processing' AND lease_until<=? AND (provider_id IS NULL OR expires<=?)`, now, now, now);
   await db.run("UPDATE card_generation_jobs SET result=NULL WHERE result IS NOT NULL AND expires<=?", now);
 }
 
@@ -145,9 +185,9 @@ async function leaseJobs(store, concurrency, now) {
       WHERE state='queued' OR (state='processing' AND provider_id IS NOT NULL AND lease_until<=?)
       ORDER BY created,id LIMIT ? FOR UPDATE SKIP LOCKED
     )
-    UPDATE card_generation_jobs j SET state='processing', lease_id=?, lease_until=?
-    FROM next WHERE j.id=next.id RETURNING j.id,j.lease_id,j.source,j.provider_id,j.created`,
-    now, slots, randomUUID(), now + leaseLifetime);
+    UPDATE card_generation_jobs j SET state='processing', lease_id=?, lease_until=?, started_at=COALESCE(j.started_at,?)
+    FROM next WHERE j.id=next.id RETURNING j.id,j.lease_id,j.source,j.provider_id,j.created,j.started_at`,
+    now, slots, randomUUID(), now + leaseLifetime, now);
   });
 }
 
@@ -157,12 +197,11 @@ export async function processCardGenerations({ store, render, metrics, concurren
   if (signal?.aborted) return 0;
   const jobs = await leaseJobs(store, concurrency, Date.now());
   await Promise.all(jobs.map(async (job) => {
-    const duration = () => Date.now() - Number(job.created);
-    const started = Date.now();
-    stage(metrics, operation, "queue", "dequeued", { jobId: job.id, durationMs: duration() });
+    const started = Number(job.started_at);
+    if (!job.provider_id) stage(metrics, operation, "queue", "dequeued", { jobId: job.id, durationMs: started - Number(job.created) });
     const record = async (providerId) => {
       await store.transaction(false, async (db) => {
-        const { changes } = await db.run("UPDATE card_generation_jobs SET provider_id=?, source=NULL WHERE id=? AND lease_id=?",
+        const { changes } = await db.run("UPDATE card_generation_jobs SET provider_id=? WHERE id=? AND lease_id=?",
           providerId, job.id, job.lease_id);
         if (!changes) throw generationError("provider_timeout", "uncertain");
       });
@@ -170,10 +209,15 @@ export async function processCardGenerations({ store, render, metrics, concurren
     };
     let result, reason = null, charge;
     try {
-      result = await render(job.source && unpackCardGeneration(job.source), {
+      const source = job.source && unpackCardGeneration(job.source);
+      result = await render(source, {
         jobId: job.id, providerId: job.provider_id, record, signal,
       });
       if (!png(result)) throw generationError("invalid_result", "spent");
+      if (source) {
+        result = await mergeCardClothing(source, result).catch(() => { throw generationError("invalid_result", "spent"); });
+        if (!png(result, cardResultLimit)) throw generationError("invalid_result", "spent");
+      }
       charge = "spent";
     } catch (error) {
       if (signal?.aborted) return;
@@ -181,14 +225,15 @@ export async function processCardGenerations({ store, render, metrics, concurren
       charge = error?.charge ?? "uncertain";
       result = null;
     }
+    const finished = Date.now();
     const saved = await store.transaction(false, async (db) => {
       const updated = await db.run(`UPDATE card_generation_jobs SET state=?, reason=?, charge=?, result=?,
-        source=NULL, lease_id=NULL, lease_until=NULL, expires=? WHERE id=? AND lease_id=?`,
-      result ? "ready" : "failed", reason, charge, result ?? null, Date.now() + resultLifetime, job.id, job.lease_id);
+        source=NULL, lease_id=NULL, lease_until=NULL, expires=?, finished_at=? WHERE id=? AND lease_id=?`,
+      result ? "ready" : "failed", reason, charge, result ?? null, finished + resultLifetime, finished, job.id, job.lease_id);
       return updated.changes > 0;
     });
     if (saved) stage(metrics, operation, "generation", result ? "ok" : "failed",
-      { jobId: job.id, reason, charge, durationMs: Date.now() - started });
+      { jobId: job.id, reason, charge, durationMs: finished - started });
   }));
   return jobs.length;
 }

@@ -73,7 +73,7 @@ function previewSocket(server, publicOrigin, authorizeAdmin) {
 
 export function editorServer(folder, { publicOrigin, sendParticipantMail,
   accounts = Boolean(sendParticipantMail), store, metrics, initialAdmins = new Set(), mailWebhookKey,
-  cardGenerationLimit = 0, cardGenerationEnabled = false, cardAccount } = {}) {
+  cardGenerationLimit = 0, cardGenerationEnabled = false, cardGenerationAdminEnabled = false, cardAccount } = {}) {
   if (publicOrigin) {
     const url = new URL(publicOrigin);
     check(url.protocol === "https:" && url.origin === publicOrigin, "Нужен канонический HTTPS-адрес");
@@ -218,9 +218,10 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
           "Запрос отклонен",
           403,
         );
-      if (cardGenerationSubmit) check(cardGenerationEnabled, "Замена одежды пока недоступна", 503);
       const release = admit(req);
       try {
+        if (cardGenerationSubmit && !cardGenerationEnabled)
+          check(cardGenerationAdminEnabled && await authorizeAdmin(req.headers), "Замена одежды пока недоступна", 503);
         if (!post && adminPreview) {
           check(await authorizeAdmin(req.headers), "Войдите на сайт с аккаунтом администратора", 401);
           return send(deliver?.adminPreview ?? withAdminPreview(localSite()), "text/html; charset=utf-8");
@@ -270,7 +271,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
           const config = JSON.parse(settings.data);
           const context = {
             settings, config, b, post, root, uploadDocument, publicOrigin, accounts, sendParticipantMail, metrics, initialAdmins,
-            cardGenerationLimit, cardGenerationEnabled,
+            cardGenerationLimit, cardGenerationEnabled, cardGenerationAdminEnabled,
             path: post ? path : resource, query: new URLSearchParams(path.split("?")[1]),
             key: req.headers["idempotency-key"], requestId, trace, queuedMail,
             deliveryTracking: Boolean(mailWebhookKey),

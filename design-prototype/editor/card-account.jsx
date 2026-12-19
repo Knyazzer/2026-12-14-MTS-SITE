@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { adminPreviewPath } from "./shared.mjs";
 
 const signInUrl = "https://auth.openai.com/codex/device";
 
@@ -22,16 +23,19 @@ export function CardGenerationSettings({ api, onSessionExpired }) {
     <section className="paper stack cardSettings" aria-labelledby="card-settings-title">
       <h2 id="card-settings-title">Генерация открыток</h2>
       {settings ? (
-        <dl className="cardSettingsDetails">
-          <div>
-            <dt>Приём заявок на замену одежды</dt>
-            <dd>{settings.enabled ? "Включён" : "Выключен"}</dd>
-          </div>
-          <div>
-            <dt>Лимит кампании</dt>
-            <dd>{settings.limit ? settings.limit.toLocaleString("ru-RU") : "Не задан"}</dd>
-          </div>
-        </dl>
+        <>
+          <dl className="cardSettingsDetails">
+            <div>
+              <dt>Приём заявок от участников</dt>
+              <dd>{settings.enabled ? "Включён" : "Выключен"}</dd>
+            </div>
+            <div>
+              <dt>Лимит кампании</dt>
+              <dd>{settings.limit ? settings.limit.toLocaleString("ru-RU") : "Не задан"}</dd>
+            </div>
+          </dl>
+          {settings.adminEnabled && <a className="link" href={adminPreviewPath + "?door=6"}>Проверить генерацию в окошке №6</a>}
+        </>
       ) : <p role="status">{unavailable ? "Не удалось получить состояние генерации." : "Проверяем состояние генерации…"}</p>}
       <CardAccount api={api} onSessionExpired={onSessionExpired} />
     </section>

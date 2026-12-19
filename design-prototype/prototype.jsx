@@ -7,6 +7,8 @@ import {
   createContext,
   createElement,
   useContext,
+  lazy,
+  Suspense,
 } from "react";
 import {
   Play,
@@ -57,6 +59,7 @@ import {
   messages,
 } from "./content";
 import { sound, stopSound, save, share, picture } from "./media";
+import { createCardExamples } from "./card-examples";
 import { saveMedia } from "./download";
 import { startInteraction } from "./telemetry";
 import { mix, source } from "./jingle";
@@ -72,6 +75,8 @@ import { ComdiPlayer, useRadioStream } from "./broadcast";
 import { storyMaxLength, storyMinLength, storyProfanityError, storyTextError } from "./story-text.mjs";
 const Ctx = createContext(null),
   useDemo = () => useContext(Ctx);
+const cardPhotoModule = process.env.RADIO_CARD_PHOTO_MODULE;
+const cardFlow = () => import(cardPhotoModule);
 const kv = (k) => ART["img/kv/" + k + ".webp"],
   door = (n, s = "d") => ART["img/dv2/" + s + n + ".webp"];
 const sleep = (t) => new Promise((r) => setTimeout(r, t)),
@@ -245,18 +250,22 @@ function App() {
     } else patch({ user });
   };
   const patch = (o) => set((old) => ({ ...old, ...(typeof o === "function" ? o(old) : o) }));
+  const cardRun = ref(null);
+  effect(() => () => cardRun.current?.abort(), [s.user?.email]);
   const notify = (m) => {
     clearTimeout(timer.current);
     note(m);
     timer.current = setTimeout(() => note(""), 3000);
   };
   function resetAdvent(email) {
+    cardRun.current?.abort();
     session.current++;
     setScene((value) => value + 1);
     setJobError(false);
     patch({
       visited: [], done: [], songs: [], stories: [], guesses: {}, cards: [], cardTimes: [],
       quiz: null, forecasts: {}, lastForecastStation: undefined, mix: null, job: null, jobMessage: undefined,
+      cardPreview: null, cardTiming: null, cardViewedJob: null,
     });
     setMapData((old) => ({ ...old, votes: old.votes.filter((vote) => vote.account !== norm(email)) }));
   }
@@ -359,35 +368,57 @@ function App() {
     phaseTo(0);
     start(true);
   };
-  const create = async (photo, bg, tx, fail) => {
+  const create = async (photo, bg, tx, fail, ai = null) => {
+    if (cardRun.current && !cardRun.current.signal.aborted) return;
+    const controller = new AbortController();
+    cardRun.current = controller;
+    const { signal } = controller;
     const token = session.current;
     const measurement = startInteraction("card_ready");
     const generation = startInteraction("card_generate", measurement.id);
-    patch({ job: "Готовим открытку…", jobMessage: "" });
-    let objectUrl;
+    patch({ job: "Готовим открытку…", jobMessage: "", cardTiming: null, cardPreview: null });
+    let objectUrl, generatedUrl, job, cardTiming;
     try {
       if (fail) throw Error();
       if (photo instanceof File) objectUrl = URL.createObjectURL(photo);
-      let file = await picture(6, { photo: objectUrl || photo, bg, tx });
+      if (ai) {
+        const { generateCardPhoto } = await cardFlow();
+        const result = await generateCardPhoto({
+          url: objectUrl || photo, bg, tx, signal, interactionId: generation.id, resume: ai.resume,
+          update: (job) => { if (token === session.current && !signal.aborted) patch({ job }); },
+        });
+        job = result.job;
+        cardTiming = result.timing;
+        if (result.image) generatedUrl = URL.createObjectURL(result.image);
+      }
+      let file = job?.cardId ? cardUrl(job.cardId)
+        : await picture(6, { photo: generatedUrl || objectUrl || photo, bg, tx, cutout: Boolean(generatedUrl) });
       generation.finish();
-      if (token !== session.current) return;
-      if (linked) {
+      if (token !== session.current || signal.aborted) return;
+      if (linked && !job?.adminTest && !job?.cardId) {
         patch({ job: "Сохраняем открытку в профиле…" });
-        const { id } = await portal.submit("cards", { text: captions[tx], media: file }, measurement.id);
+        const { id } = await portal.submit("cards", {
+          text: captions[tx], media: file, ...(job ? { generationJob: job.id } : {}),
+        }, measurement.id);
         if (accountLogin) file = cardUrl(id);
       }
-      if (token !== session.current) return;
+      if (token !== session.current || signal.aborted) return;
       setJobError(false);
       patch((old) => ({
         job: null,
-        cards: old.cards.includes(file) ? old.cards : [file, ...old.cards],
-        cardTimes: old.cards.includes(file) ? old.cardTimes : [stamp(), ...old.cardTimes],
-        done: [...new Set([...old.done, 6])],
+        cardTiming,
+        cardViewedJob: job?.id,
+        cardPreview: job ? file : null,
+        ...(!job?.adminTest ? {
+          cards: old.cards.includes(file) ? old.cards : [file, ...old.cards],
+          cardTimes: old.cards.includes(file) ? old.cardTimes : [stamp(), ...old.cardTimes],
+          done: [...new Set([...old.done, 6])],
+        } : {}),
       }));
       measurement.finish();
-      notify(accountLogin ? "Открытка готова и сохранена в профиле" : "Открытка готова");
+      notify(accountLogin && !job?.adminTest ? "Открытка готова и сохранена в профиле" : "Открытка готова");
     } catch (error) {
-      if (token !== session.current) return;
+      if (token !== session.current || signal.aborted) return;
       generation.finish("failed");
       measurement.finish("failed");
       const message = error.message || "Не удалось создать открытку. Попробуй ещё раз.";
@@ -395,11 +426,13 @@ function App() {
       setJobError(false);
       notify(message);
     } finally {
-      if (token !== session.current) {
+      if (cardRun.current === controller) cardRun.current = null;
+      if (token !== session.current || signal.aborted) {
         generation.finish("cancelled");
         measurement.finish("cancelled");
       }
       if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (generatedUrl) URL.revokeObjectURL(generatedUrl);
     }
   };
   const modal = screen || (!s.user ? "login" : null);
@@ -2725,38 +2758,11 @@ function Gallery({ embedded = false }) {
     </div>
   );
 }
-const cardExamplePhotos = [
-  { file: "img/p13/card-example-portrait.webp", label: "Один человек" },
-  { file: "img/p13/card-example-team.webp", label: "Групповое фото" },
-];
-
-function CardExamples({ bg, tx }) {
-  const [images, setImages] = state([]);
-  effect(() => {
-    let active = true;
-    Promise.all(cardExamplePhotos.map(({ file }) => picture(6, { photo: ART[file], bg, tx, cutout: true })))
-      .then((result) => { if (active) setImages(result); })
-      .catch(() => { if (active) setImages(null); });
-    return () => { active = false; };
-  }, [bg, tx]);
-  return (
-    <section className="cardExamples stack" aria-label="Примеры открыток">
-      <h4>Примеры открыток</h4>
-      {images ? (
-        <div className="cardExamplesGrid" aria-busy={!images.length}>
-          {cardExamplePhotos.map(({ label }, i) => (
-            <figure key={label}>
-              <div className="cardExamplePreview">
-                {images[i] && <img src={images[i]} alt={label + " на новогодней открытке"} />}
-              </div>
-              <figcaption>{label}</figcaption>
-            </figure>
-          ))}
-        </div>
-      ) : <p role="status">Не удалось загрузить примеры. Ты можешь сделать открытку со своим фото.</p>}
-    </section>
-  );
-}
+const cardExampleContext = { h: createElement, state, effect, picture, art: ART };
+const CardExamples = process.env.RADIO_CARD_PHOTO_MODULE
+  ? lazy(() => cardFlow().then((module) => ({ default: module.createCardExamples(cardExampleContext) }))
+    .catch(() => ({ default: () => null })))
+  : createCardExamples(cardExampleContext);
 
 function Cards() {
   const { s, patch, create, jobError, home, setJobError, after, notify } = useDemo(),
@@ -2767,9 +2773,36 @@ function Cards() {
     [err, error] = state(""),
     [count, previous] = state(s.cards.length),
     [downloading, setDownloading] = state(false),
+    [access, setAccess] = state(null),
+    [accessError, setAccessError] = state(""),
+    [accessRevision, reloadAccess] = state(0),
     upload = ref(),
     selectedFile = ref(),
     loadVersion = ref(0);
+  const connected = cardPhotoModule && (accountLogin || adminPreview);
+  const testing = access?.enabled && access.adminTest;
+  const remaining = Math.min(Math.max(0, 5 - s.cards.length), access?.remaining ?? 5);
+  const checking = connected && !access && !accessError;
+  const result = s.cardPreview || (s.cards.length > count ? s.cards[0] : null);
+  effect(() => {
+    if (!connected) return;
+    const controller = new AbortController();
+    setAccessError("");
+    cardFlow().then(({ cardAccess }) => cardAccess(controller.signal)).then((value) => {
+      if (controller.signal.aborted) return;
+      setAccess(value);
+      const current = value.current;
+      if (current && !s.job && s.cardViewedJob !== current.id) {
+        const { bg = 0, tx = 0 } = current.layout ?? {};
+        background(bg);
+        title(tx);
+        create(null, bg, tx, false, { resume: current });
+      }
+    }).catch((failure) => {
+      if (!controller.signal.aborted) setAccessError(failure.message);
+    });
+    return () => controller.abort();
+  }, [connected, s.user?.email, accessRevision]);
   effect(() => () => { loadVersion.current++; }, []);
   effect(() => () => {
     if (photo.startsWith("blob:")) URL.revokeObjectURL(photo);
@@ -2809,25 +2842,26 @@ function Cards() {
   function make(backup = false) {
     if (!photo) return error("Добавь фотографию");
     if (!yes) return error("Подтверди использование фото в макете");
-    create(selectedFile.current || photo, bg, tx, !backup && jobError);
+    create(selectedFile.current || photo, bg, tx, !backup && jobError, !backup && access?.enabled ? {} : null);
     document.querySelector("dialog").scrollTop = 0;
   }
   if (s.job && !fail)
     return (
       <div className="stack center">
         <Loader text={s.job} />
-        <p>Можешь закрыть окошко, открытка появится в профиле. Оставь вкладку открытой.</p>
+        <p>{access?.enabled ? "Можно вернуться к заданию из этого окошка." : "Можешь закрыть окошко. Оставь вкладку открытой."}</p>
         <Btn onClick={home}>К календарю</Btn>
       </div>
     );
-  if (s.cards.length > count)
+  if (result)
     return (
       <div className="stack success">
         <h3>Открытка готова!</h3>
-        <img src={s.cards[0]} className="postcard" alt="Готовая открытка" />
+        <img src={result} className="postcard" alt="Готовая открытка" />
+        {s.cardTiming && <p>{s.cardTiming}</p>}
         <Btn disabled={downloading} onClick={async () => {
           setDownloading(true);
-          try { await saveMedia(s.cards[0], "Открытка.jpg"); }
+          try { await saveMedia(result, "Открытка.jpg"); }
           catch (error) { notify(error.message); }
           finally { setDownloading(false); }
         }}>
@@ -2842,27 +2876,20 @@ function Cards() {
             selectedFile.current = null;
             usePhoto("");
             agree(false);
+            patch({ cardPreview: null, cardTiming: null });
+            reloadAccess((n) => n + 1);
           }}
         >
-          {s.cards.length < 5 ? "Сделать ещё" : "Мои открытки"}
+          {testing || s.cards.length < 5 ? "Сделать ещё" : "Мои открытки"}
         </Btn>
       </div>
     );
   return (
     <div className="stack">
-      {s.cards.length ? (
-        <Gallery embedded />
-      ) : (
-        <div className="spread">
-          <h4>Мои открытки</h4>
-          <small>Осталось 5 из 5</small>
-        </div>
-      )}
-      {s.cards.length >= 5 || after ? (
+      {testing ? <small>Тестовая генерация · открытку можно скачать</small> : s.cards.length > 0 && <Gallery embedded />}
+      {!testing && !checking && (remaining <= 0 || after) ? (
         <p>
-          {after
-            ? "Создание открыток завершено."
-            : "Все 5 открыток готовы. Нажми на любую, чтобы сохранить."}
+          {after ? "Создание открыток завершено." : "Лимит пяти фото исчерпан."}
         </p>
       ) : (
         <>
@@ -2872,9 +2899,9 @@ function Cards() {
               {photo ? (
                 <div className="row">
                   <Btn onClick={() => make()}>Повторить</Btn>
-                  <Btn soft onClick={() => make(true)}>
+                  {!access?.enabled && <Btn soft onClick={() => make(true)}>
                     Без ИИ
-                  </Btn>
+                  </Btn>}
                 </div>
               ) : (
                 <Btn onClick={() => patch({ job: null })}>Выбрать новое фото</Btn>
@@ -2934,24 +2961,27 @@ function Cards() {
               </button>
             ))}
           </div>
-          <CardExamples bg={bg} tx={tx} />
+          <Suspense fallback={null}><CardExamples bg={bg} tx={tx} /></Suspense>
           <label className="terms">
             <span className="termsControl">
               <input type="checkbox" checked={yes} onChange={(e) => agree(e.target.checked)} />
               <Check aria-hidden="true" />
             </span>
-            Разрешаю использовать фото для открытки
+            {access?.enabled ? "Разрешаю обработать фото для открытки" : "Разрешаю использовать фото для открытки"}
           </label>
-          <small>
+          {!testing && <small>
             {linked
               ? "Готовая открытка сохранится в твоём профиле."
               : "Демо без ИИ. Снимок остаётся на устройстве до перезагрузки."}
-          </small>
+          </small>}
           <ErrorText text={err} />
-          <Btn disabled={!photo || !yes} onClick={() => make()}>
+          {checking && <small role="status">Проверяем доступность обработки…</small>}
+          {accessError && <div className="stack"><ErrorText text={accessError} />
+            <Btn soft onClick={() => reloadAccess((n) => n + 1)}>Проверить ещё раз</Btn></div>}
+          <Btn disabled={!photo || !yes || checking || Boolean(accessError)} onClick={() => make()}>
             Сделать открытку
           </Btn>
-          <small>Осталось {5 - s.cards.length} из 5</small>
+          {!testing && <small>Осталось {remaining} из 5</small>}
         </>
       )}
     </div>

@@ -16,13 +16,35 @@ const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 function write(file, bytes, type) {
   fs.writeFileSync(path.join(output, file), bytes);
   const meta = { type, size: bytes.length };
-  if (type.startsWith("text/") || type === "image/svg+xml") {
+  if (type.startsWith("text/") || type === "image/svg+xml" || type === "application/wasm") {
     const compressed = gzipSync(bytes, { level: 9, memLevel: 6 });
     fs.writeFileSync(path.join(output, file + ".gz"), compressed);
     meta.gzip = compressed.length;
   }
   manifest[file] = meta;
   return "/" + file;
+}
+
+function cardPhotoModule() {
+  const fileset = (name) => {
+    const base = "node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_" + name;
+    return {
+      wasmLoaderPath: asset("js", fs.readFileSync(base + ".js"), "text/javascript; charset=utf-8"),
+      wasmBinaryPath: asset("wasm", fs.readFileSync(base + ".wasm"), "application/wasm"),
+    };
+  };
+  const model = fs.readFileSync("card-assets/selfie-multiclass.tflite");
+  if (digest(model) !== "c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0") throw Error("Проверьте модель выделения одежды");
+  const notice = asset("txt", fs.readFileSync("card-assets/LICENSE.txt"), "text/plain; charset=utf-8");
+  const assets = {
+    model: asset("tflite", model, "application/octet-stream"),
+    simd: fileset("internal"), fallback: fileset("nosimd_internal"),
+  };
+  const [script] = es.buildSync({ entryPoints: ["editor/card-generation.js"], bundle: true, format: "esm", minify: true, write: false,
+    define: { "process.env.RADIO_CARD_PHOTO_ASSETS": JSON.stringify(assets) },
+    banner: { js: `/*! MediaPipe and Selfie Multiclass model by Google. Apache-2.0: ${notice} */` },
+  }).outputFiles;
+  return asset("js", Buffer.from(script.contents), "text/javascript; charset=utf-8");
 }
 
 function asset(ext, bytes, type, initial) {
@@ -70,7 +92,7 @@ async function build() {
   const support = es.buildSync({ entryPoints: ["support.jsx"], bundle: true, format: "esm",
     jsxFactory: "h", minify: true, write: false }).outputFiles[0].contents;
   const moduleUrl = asset("js", Buffer.from(support), "text/javascript; charset=utf-8", false);
-  const js = "const ART=" + JSON.stringify(urls) + ",CITIES=" + JSON.stringify(cities) + ";\n" + bundle(moduleUrl)
+  const js = "const ART=" + JSON.stringify(urls) + ",CITIES=" + JSON.stringify(cities) + ";\n" + bundle(moduleUrl, cardPhotoModule())
     + "\n/*! " + license.replaceAll("*/", "* /") + " */\n";
   const script = asset("js", Buffer.from(js), "text/javascript; charset=utf-8", true);
 
@@ -81,7 +103,7 @@ async function build() {
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">
 <meta name="theme-color" content="#c5bdf4"><meta name="radio-local" content="public-preview">
 ${file === "email.html" ? '<meta name="radio-accounts" content="email">' : ""}
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' https: data: blob:; connect-src 'self' data: blob:; frame-src https:; form-action 'none'; base-uri 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' https: data: blob:; connect-src 'self' data: blob:; frame-src https:; form-action 'none'; base-uri 'none';">
 <title>Новогодняя распаковка — Радио МТС</title>
 <link rel="icon" href="${urls["img/kv/mts-logo.webp"]}"><link rel="stylesheet" href="${style}">
 <script defer src="${script}"></script></head><body>
