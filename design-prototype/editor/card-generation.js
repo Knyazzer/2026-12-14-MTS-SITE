@@ -11,14 +11,8 @@ const failure = {
   expired: "Срок хранения фото истёк. Загрузи фото ещё раз.",
   provider_busy: "Сервис обработки занят. Попробуй чуть позже.",
   provider_timeout: "Обработка заняла слишком много времени. Проверь статус чуть позже.",
-  provider_rejected: "Не удалось обработать это фото. Попробуй другой снимок.",
   account_required: "Сервис обработки фото ещё не подключён.",
   insufficient_funds: "Лимит сервиса обработки закончился.",
-  unsafe_image: "Сервис не смог обработать это фото. Выбери другой снимок.",
-  invalid_result: "Не удалось получить готовое фото. Попробуй другой снимок.",
-  mask_mismatch: "Не удалось аккуратно заменить одежду. Попробуй другой снимок.",
-  quality_rejected: "После обработки остались заметные дефекты. Попробуй другой снимок.",
-  quality_check_unavailable: "Проверка качества открытки временно недоступна.",
 };
 
 function deadline(signal) {
@@ -91,7 +85,7 @@ async function waitForCardPhoto(job, update, signal) {
       if (!error.temporary || ++failures >= 3) throw error;
     }
   }
-  if (job.state !== "ready") throw Error((failure[job.reason] || "Не удалось обработать фото.") + " Номер задачи " + job.id);
+  if (job.state !== "ready") throw Error((failure[job.reason] || "Не удалось завершить обработку фото.") + " Номер задачи " + job.id);
   return job;
 }
 

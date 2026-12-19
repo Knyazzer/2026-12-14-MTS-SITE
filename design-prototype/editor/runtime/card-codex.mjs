@@ -14,6 +14,7 @@ const keyPattern = /^[a-f0-9]{64}$/;
 const jobImagePath = /^\/jobs\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/image$/;
 const accountActions = new Map([["connect", "/account/login"], ["cancel", "/account/cancel"]]);
 const fallbackReasons = new Set(["quality_rejected", "quality_check_unavailable", "provider_timeout", "invalid_result", "mask_mismatch"]);
+const qualityOutcomes = new Set(["passed", "repaired", "fallback"]);
 
 export function codexConcurrency(value) {
   const count = Number(value ?? 1);
@@ -137,8 +138,10 @@ export function createCardCodexBridge(key) {
               if (job.review !== 1) return download("/image");
               if (!compose || ![1, 2].includes(job.attempt)) throw generationError("quality_check_unavailable", "spent");
               const image = usable?.attempt === job.attempt ? usable.image : await compose(await download("/image"), job.trimRegion);
-              if (job.qualityOutcome === "passed" || job.qualityOutcome === "fallback") {
-                report?.("quality_review", job.qualityOutcome, { reason: job.qualityReason, attempt: job.attempt, attempts });
+              if (qualityOutcomes.has(job.qualityOutcome)) {
+                report?.("quality_review", job.qualityOutcome, {
+                  reason: job.qualityReason, attempt: job.attempt, attempts, durationMs: job.reviewMs, tokens: job.reviewTokens,
+                });
               }
               return { image, composed: true };
             }

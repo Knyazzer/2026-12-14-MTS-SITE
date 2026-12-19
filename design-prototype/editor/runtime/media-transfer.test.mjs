@@ -41,11 +41,12 @@ test("Склейка использует цвет новой одежды на 
   await assert.rejects(mergeCardClothing(source, await png(edited, 4)), { code: "CARD_MASK_MISMATCH" });
 });
 
-test("Codex получает склеенное фото на проверку и возвращает правку с замечанием", async (t) => {
+test("На мост передаётся уменьшенный предпросмотр, правка и расход проверки учитываются отдельно", async (t) => {
   const jobId = "32654d18-267f-409b-b4bd-4eddf023284f";
   const trimRegion = [440, 380, 510, 650];
-  const picture = color => sharp({ create: { width: 48, height: 48, channels: 4, background: color } }).png().toBuffer();
-  const original = await picture("#232a3d");
+  const picture = (color, width = 48, height = width) =>
+    sharp({ create: { width, height, channels: 4, background: color } }).png().toBuffer();
+  const original = await picture("#232a3d", 960, 720);
   const candidate = await picture("#756a55");
   const corrected = await picture("#9d193a");
   const start = [], reviews = [], composites = [];
@@ -64,9 +65,11 @@ test("Codex получает склеенное фото на проверку �
     const current = state.attempt;
     const { data, info } = await sharp(options.body).raw().toBuffer({ resolveWithObject: true });
     assert.equal(info.channels, 3);
+    if (current === 1) assert.deepEqual([info.width, info.height], [640, 480]);
     reviews.push([...data.subarray(0, 3)]);
     state = current === 1 ? { ...state, attempt: 2, trimRegion } : {
-      ...state, state: "ready", tokens: 130, attempts: 2, qualityOutcome: "fallback", qualityReason: "quality_rejected",
+      ...state, state: "ready", tokens: 119, attempts: 2,
+      qualityOutcome: "repaired", qualityReason: null, reviewMs: 1200, reviewTokens: 15,
     };
     return Response.json(state, { status: 202 });
   });
@@ -86,8 +89,8 @@ test("Codex получает склеенное фото на проверку �
   assert.deepEqual(composites, [undefined, trimRegion]);
   assert.deepEqual(reviews, [[35, 42, 61], [157, 25, 58]]);
   assert.deepEqual(result, { image: corrected, composed: true });
-  assert.deepEqual(quality, [{ outcome: "fallback", reason: "quality_rejected", attempt: 2, attempts: 2 }]);
-  assert.equal(usage.at(-1), 130);
+  assert.deepEqual(quality, [{ outcome: "repaired", reason: null, attempt: 2, attempts: 2, durationMs: 1200, tokens: 15 }]);
+  assert.equal(usage.at(-1), 119);
 });
 
 test("Сбой передачи на проверку оставляет собранный портрет доступным", async (t) => {

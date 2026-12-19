@@ -106,7 +106,8 @@ class FixtureCodex:
             events = self.threads[thread_id]
             if "outputSchema" in params:
                 assert self.review
-                self.inspected.put(Path(params["input"][3]["path"]).read_bytes())
+                assert len(params["input"]) == 2 and params["effort"] == "low"
+                self.inspected.put(Path(params["input"][1]["path"]).read_bytes())
                 verdict = self.verdicts.get_nowait()
                 if not isinstance(verdict, str):
                     verdict = json.dumps(verdict)
@@ -198,18 +199,23 @@ class BridgeTests(unittest.TestCase):
         for attempt, verdict in enumerate(verdicts, 1):
             self.candidate(job, attempt)
             self.assertEqual(self.bridge.capacity()["running"], 1)
-            FixtureCodex.verdicts.put(verdict)
+            if verdict is not None:
+                FixtureCodex.verdicts.put(verdict)
             preview = PNG + bytes((attempt,))
             self.bridge.submit_review(job, attempt, preview, mask_mismatch=attempt in mismatch)
             self.bridge.submit_review(job, attempt, preview, mask_mismatch=attempt in mismatch)
-            self.assertEqual(FixtureCodex.inspected.get(timeout=2), preview)
-        return job, self.until(lambda: self.bridge.job(job), lambda value: value["state"] in ("failed", "ready"))
+            if verdict is not None:
+                self.assertEqual(FixtureCodex.inspected.get(timeout=2), preview)
+        final = self.until(lambda: self.bridge.job(job), lambda value: value["state"] in ("failed", "ready"))
+        self.assertTrue(FixtureCodex.inspected.empty())
+        self.assertTrue(FixtureCodex.generations.empty())
+        return job, final
 
     def test_quality_approval_publishes_one_generation_with_no_intermediate_files(self):
         job, final = self.check_review([{"defect": "none", "region": [0, 0, 0, 0]}])
         self.assertEqual((final["state"], final["attempt"], final["tokens"]), ("ready", 1, 67))
         self.assertEqual(final["qualityOutcome"], "passed")
-        self.assertTrue(FixtureCodex.generations.empty())
+        self.assertEqual(final["reviewTokens"], 15)
         self.assertEqual(self.bridge.job(job, image=True), PNG)
         folder = self.bridge.jobs / job
         self.assertEqual({p.name for p in folder.iterdir()}, {"job.json", "result.png"})
@@ -217,26 +223,32 @@ class BridgeTests(unittest.TestCase):
             self.bridge.submit_review(job, 1, PNG + b"altered")
         self.assertEqual(altered.exception.code, "review_conflict")
 
-    def test_background_defect_reuses_the_job_and_checks_one_correction(self):
+    def test_large_background_defect_reuses_the_job_for_one_correction_without_another_review(self):
         box = [340, 250, 510, 480]
-        job, final = self.check_review([{"defect": "background", "region": box},
-                                       {"defect": "none", "region": [0, 0, 0, 0]}])
-        self.assertEqual((final["state"], final["attempt"], final["tokens"]), ("ready", 2, 134))
+        job, final = self.check_review([{"defect": "background", "region": box}, None])
+        self.assertEqual((final["state"], final["attempt"], final["tokens"]), ("ready", 2, 119))
+        self.assertEqual((final["qualityOutcome"], final["qualityReason"], final["reviewTokens"]), ("repaired", None, 15))
         self.assertEqual(final["trimRegion"], box)
         self.assertEqual(final["repairReason"], "background")
-        self.assertEqual(self.bridge.submit(job, PREPARED, review=True)["state"], "ready")
-        self.assertTrue(FixtureCodex.generations.empty())
-
-    def test_second_defect_keeps_latest_usable_image_and_never_starts_a_third_generation(self):
-        verdict = {"defect": "background", "region": [310, 620, 370, 740]}
-        job, final = self.check_review([verdict, verdict])
-        self.assertEqual((final["state"], final["reason"], final["charge"]), ("ready", None, "spent"))
-        self.assertEqual((final["attempt"], final["attempts"], final["tokens"]), (2, 2, 134))
-        self.assertEqual((final["qualityOutcome"], final["qualityReason"]), ("fallback", "quality_rejected"))
-        self.assertEqual(final["trimRegion"], verdict["region"])
         self.assertEqual(self.bridge.job(job, image=True), PNG)
-        self.assertTrue(FixtureCodex.generations.empty())
+        self.assertEqual(self.bridge.submit(job, PREPARED, review=True)["state"], "ready")
         self.assertEqual({p.name for p in (self.bridge.jobs / job).iterdir()}, {"job.json", "result.png"})
+
+    def test_small_background_artifact_is_delivered_after_one_attempt(self):
+        verdict = {"defect": "background", "region": [310, 620, 350, 690]}
+        job, final = self.check_review([verdict])
+        self.assertEqual((final["state"], final["reason"], final["charge"]), ("ready", None, "spent"))
+        self.assertEqual((final["attempt"], final["attempts"], final["tokens"]), (1, 1, 67))
+        self.assertEqual((final["qualityOutcome"], final["reviewTokens"]), ("passed", 15))
+        self.assertNotIn("repairReason", final)
+        self.assertEqual(self.bridge.job(job, image=True), PNG)
+
+    def test_initial_mask_mismatch_skips_the_model_review(self):
+        job, final = self.check_review([None, None], mismatch=(1,))
+        self.assertEqual((final["state"], final["attempt"], final["tokens"]), ("ready", 2, 104))
+        self.assertEqual((final["qualityOutcome"], final["repairReason"]), ("repaired", "mask_mismatch"))
+        self.assertNotIn("reviewTokens", final)
+        self.assertEqual(self.bridge.job(job, image=True), PNG)
 
     def test_malformed_quality_output_keeps_first_image_without_a_repair_attempt(self):
         job, final = self.check_review(["not a structured verdict"])
@@ -247,15 +259,14 @@ class BridgeTests(unittest.TestCase):
 
     def test_failed_composition_of_repair_keeps_first_candidate_without_repair_trim(self):
         verdict = {"defect": "background", "region": [340, 250, 510, 480]}
-        job, final = self.check_review([verdict, verdict], mismatch=(2,))
+        job, final = self.check_review([verdict, None], mismatch=(2,))
         self.assertEqual((final["state"], final["attempt"], final["attempts"]), ("ready", 1, 2))
         self.assertEqual((final["qualityOutcome"], final["qualityReason"]), ("fallback", "mask_mismatch"))
         self.assertNotIn("trimRegion", final)
         self.assertEqual(self.bridge.job(job, image=True), PNG)
 
     def test_two_unusable_candidates_still_fail(self):
-        verdict = {"defect": "clothing", "region": [100, 100, 400, 400]}
-        job, final = self.check_review([verdict, verdict], mismatch=(1, 2))
+        job, final = self.check_review([None, None], mismatch=(1, 2))
         self.assertEqual((final["state"], final["reason"]), ("failed", "mask_mismatch"))
         with self.assertRaises(Problem) as result:
             self.bridge.job(job, image=True)
