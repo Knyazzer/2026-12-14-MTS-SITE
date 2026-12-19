@@ -1,4 +1,4 @@
-import { quizNoteTitles, quizResults, backgrounds, captions, forecastStations } from "./content";
+import { quizNoteTitles, quizResults, forecastStations } from "./content";
 import { save } from "./download";
 import { startInteraction } from "./telemetry";
 export { save };
@@ -217,43 +217,8 @@ async function forecastPostcard(frequency, prediction) {
 export async function picture(day, o) {
   if (day === 1) return quizPostcard(quizResults[o.i]);
   if (day === 3) return forecastPostcard(forecastStations[o.i].frequency, o.text);
-  const c = document.createElement("canvas");
-  c.width = 900;
-  c.height = 1200;
-  const g = c.getContext("2d");
-  await document.fonts.ready;
-  g.drawImage(await image(ART["img/p13/" + backgrounds[o.bg || 0] + ".webp"]), 0, 0, c.width, c.height);
-  g.textBaseline = "top";
-  function wrap(t, x, y, width, size) {
-    g.fillStyle = "#fff";
-    g.font = "500 " + size + "px Wide";
-    let line = "";
-    for (let s of t.split(" ")) {
-      if (line && g.measureText(line + " " + s).width > width) {
-        g.fillText(line, x, y);
-        line = "";
-        y += size * 1.14;
-      }
-      line += (line ? " " : "") + s;
-    }
-    g.fillText(line, x, y);
-  }
-  wrap("НОВОГОДНЯЯ РАСПАКОВКА", 48, 38, 435, 35);
-  g.drawImage(await image(ART["img/kv/mts-logo.webp"]), c.width - 128, 38, 80, 80);
-  const photo = await image(o.photo),
-    ratio = Math.min(788 / photo.width, 776 / photo.height),
-    pw = photo.width * ratio,
-    ph = photo.height * ratio;
-  g.save();
-  g.fillStyle = "rgba(255,255,255,.25)";
-  g.fillRect(44, 170, 812, 812);
-  g.strokeStyle = "#fff";
-  g.lineWidth = 5;
-  g.strokeRect(44, 170, 812, 812);
-  g.drawImage(photo, (900 - pw) / 2, o.cutout ? 960 - ph : 576 - ph / 2, pw, ph);
-  g.restore();
-  g.shadowColor = "#443e95";
-  g.shadowBlur = 14;
-  wrap(captions[o.tx].toUpperCase(), 44, 1010, 812, 48);
-  return c.toDataURL("image/jpeg", 0.93);
+  const moduleUrl = process.env.RADIO_CARD_PHOTO_MODULE;
+  const { renderPhotoCard } = await (process.env.RADIO_CARD_PHOTO_MODULE
+    ? import(moduleUrl) : import("./postcard.js"));
+  return renderPhotoCard(o, ART, image);
 }

@@ -2,6 +2,7 @@ import { command } from "./stream";
 import { requestError, startInteraction } from "../telemetry";
 import { prepareCardPhoto } from "../card-photo";
 export { createCardExamples } from "../card-examples";
+export { renderPhotoCard } from "../postcard.js";
 export { createCardGallery } from "../card-gallery";
 
 const path = "/local/card-generation";
