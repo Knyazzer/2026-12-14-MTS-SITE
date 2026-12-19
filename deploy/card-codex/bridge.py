@@ -50,6 +50,21 @@ def atomic_json(path, value):
     os.replace(temp, path)
 
 
+def memory_capacity():
+    """Read memory for the entire service, including its Codex child processes."""
+    try:
+        entry = next(line[3:] for line in Path("/proc/self/cgroup").read_text().splitlines() if line.startswith("0::"))
+        root = Path("/sys/fs/cgroup").resolve()
+        group = (root / entry.lstrip("/")).resolve()
+        if not group.is_relative_to(root):
+            return {}
+        limit = (group / "memory.max").read_text().strip()
+        current = int((group / "memory.current").read_text())
+        return {"memory_bytes": current, "memory_limit_bytes": int(limit) if limit.isdecimal() else None}
+    except (OSError, StopIteration, ValueError):
+        return {}
+
+
 def png_size(data):
     if not (33 <= len(data) <= MAX_IMAGE and data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR"):
         return None
@@ -296,7 +311,9 @@ class Bridge:
 
     def capacity(self):
         with self.lock:
-            return {"slots": self.concurrency, "profile": self.active["profile"]} if self.active else {"slots": 0}
+            slots = {"slots": self.concurrency, "profile": self.active["profile"]} if self.active else {"slots": 0}
+            snapshots = {**slots, "running": len(self.running)}
+        return {**snapshots, **memory_capacity()}
 
     def begin_login(self, owner):
         with self.lock:
@@ -490,8 +507,9 @@ class Bridge:
 
     @staticmethod
     def view(job):
+        elapsed = round((job["finished"] - job["created"]) * 1000) if "finished" in job and "created" in job else None
         return {"id": job["id"], "state": job["state"], "reason": job.get("reason"), "charge": job.get("charge"),
-                "profile": job["profile"], "tokens": job.get("tokens")}
+                "profile": job["profile"], "tokens": job.get("tokens"), "elapsedMs": elapsed}
 
     def job(self, job_id, image=False):
         folder = self.jobs / job_id
@@ -512,8 +530,16 @@ class Bridge:
             path = folder / "job.json"
             if path.is_file() and json.loads(path.read_text())["state"] == "running":
                 raise Problem(409, "job_running")
+            removed = 0
             for name in ("photo.png", "mask.png", "result.png"):
-                (folder / name).unlink(missing_ok=True)
+                try:
+                    (folder / name).unlink()
+                except FileNotFoundError:
+                    continue
+                removed += 1
+            if removed:
+                print(json.dumps({"event": "card_codex_cleanup", "jobId": job_id,
+                                  "reason": "deleted", "files": removed}), flush=True)
             return {"deleted": True}
 
     def prune(self):
@@ -538,7 +564,11 @@ class Bridge:
                 if finished and finished + RECORD_TTL <= now:
                     shutil.rmtree(entry)
                 elif finished and finished + RESULT_TTL <= now:
-                    (entry / "result.png").unlink(missing_ok=True)
+                    result = entry / "result.png"
+                    if result.is_file():
+                        result.unlink(missing_ok=True)
+                        print(json.dumps({"event": "card_codex_cleanup", "jobId": entry.name,
+                                          "reason": "expired", "files": 1}), flush=True)
 
 
 class Handler(BaseHTTPRequestHandler):

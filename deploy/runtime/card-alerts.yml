@@ -1,0 +1,66 @@
+groups:
+  - name: mts-card-generation
+    interval: 30s
+    rules:
+      - alert: MtsCardWorkerUnavailable
+        expr: |
+          (up{site="mts",environment="production",job="mts-runtime",service="card-worker"} == 0)
+          or absent_over_time(up{site="mts",environment="production",job="mts-runtime",service="card-worker"}[2m])
+        for: 2m
+        labels:
+          severity: warning
+          notification_scope: mts
+          site: mts
+          environment: production
+          project: websites
+        annotations:
+          summary: "Радио МТС. Нет метрик обработчика открыток"
+      - alert: MtsCardBridgeUnavailable
+        expr: |
+          mts_card_bridge_up{site="mts",environment="production",job="mts-runtime",service="card-worker"} == 0
+        for: 2m
+        labels:
+          severity: warning
+          notification_scope: mts
+          site: mts
+          environment: production
+          project: websites
+        annotations:
+          summary: "Радио МТС. Обработчик открыток потерял связь с мостом Codex"
+      - alert: MtsCardQueueDelayed
+        expr: |
+          mts_card_queue_oldest_seconds{site="mts",environment="production",job="mts-runtime",service="card-worker",state="queued"} > 120
+        for: 1m
+        labels:
+          severity: warning
+          notification_scope: mts
+          site: mts
+          environment: production
+          project: websites
+        annotations:
+          summary: "Радио МТС. Открытка ждёт обработки больше двух минут"
+      - alert: MtsCardGenerationStalled
+        expr: |
+          mts_card_queue_oldest_seconds{site="mts",environment="production",job="mts-runtime",service="card-worker",state="processing"} > 300
+        for: 1m
+        labels:
+          severity: critical
+          notification_scope: mts
+          site: mts
+          environment: production
+          project: websites
+        annotations:
+          summary: "Радио МТС. Обработка открытки идёт больше пяти минут"
+      - alert: MtsCardBridgeMemoryHigh
+        expr: |
+          mts_card_bridge_memory_bytes{site="mts",environment="production",job="mts-runtime",service="card-worker"}
+          / (mts_card_bridge_memory_limit_bytes{site="mts",environment="production",job="mts-runtime",service="card-worker"} > 0) > 0.9
+        for: 2m
+        labels:
+          severity: warning
+          notification_scope: mts
+          site: mts
+          environment: production
+          project: websites
+        annotations:
+          summary: "Радио МТС. Мост Codex использует больше 90% лимита памяти"

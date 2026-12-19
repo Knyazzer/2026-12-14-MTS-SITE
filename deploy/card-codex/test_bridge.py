@@ -212,7 +212,9 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.bridge.account(OWNER)["active"]["email"], "one@example.org")
 
     def test_missing_account_rejects_before_persisting_photo(self):
-        self.assertEqual(self.bridge.capacity(), {"slots": 0})
+        capacity = self.bridge.capacity()
+        self.assertEqual((capacity["slots"], capacity["running"]), (0, 0))
+        self.assertNotIn("profile", capacity)
         with self.assertRaises(Problem) as failure:
             self.bridge.submit(str(uuid.uuid4()), PREPARED)
         self.assertEqual(failure.exception.code, "account_required")
@@ -223,7 +225,8 @@ class BridgeTests(unittest.TestCase):
         profile, login = self.start_login("cards@example.org")
         self.approve(login)
         self.until(lambda: self.bridge.account(OWNER)["active"], bool)
-        self.assertEqual(self.bridge.capacity(), {"slots": 30, "profile": profile.name})
+        capacity = self.bridge.capacity()
+        self.assertEqual((capacity["slots"], capacity["running"], capacity["profile"]), (30, 0, profile.name))
         quota = self.bridge.account(OWNER, include_quota=True)["quota"]
         self.assertEqual([(row["limit"], row["usedPercent"]) for row in quota["windows"]],
                          [("codex", 33), ("image_gen", 12)])
@@ -237,6 +240,7 @@ class BridgeTests(unittest.TestCase):
                 submitted[job] = photo
             active = [FixtureCodex.generations.get(timeout=3) for _ in range(batch)]
             self.assertEqual(len(self.bridge.running), batch)
+            self.assertEqual(self.bridge.capacity()["running"], batch)
             self.assertEqual(len(self.bridge.sessions), 1)
             if batch == 30:
                 with self.assertRaises(Problem) as failure:
@@ -247,4 +251,5 @@ class BridgeTests(unittest.TestCase):
             for job, photo in submitted.items():
                 ready = self.until(lambda: self.bridge.job(job), lambda value: value["state"] == "ready")
                 self.assertEqual((ready["profile"], ready["tokens"]), (profile.name, 52))
+                self.assertGreaterEqual(ready["elapsedMs"], 0)
                 self.assertEqual(self.bridge.job(job, image=True), photo)

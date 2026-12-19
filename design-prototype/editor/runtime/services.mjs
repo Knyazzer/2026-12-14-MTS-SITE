@@ -11,7 +11,7 @@ export function instrumentation(role) {
   const operations = new Counter({ name: "mts_operation_total", help: "Operation stages and outcomes",
     labelNames: ["operation", "stage", "result"], registers: [registry] });
   const operationTime = new Histogram({ name: "mts_operation_seconds", help: "Operation stage latency in seconds",
-    labelNames: ["operation", "stage"], buckets: [.01, .05, .1, .2, .5, 1, 2, 5, 10, 30, 60, 120], registers: [registry] });
+    labelNames: ["operation", "stage"], buckets: [.01, .05, .1, .2, .5, 1, 2, 5, 10, 30, 60, 120, 180, 240, 300, 600], registers: [registry] });
   const transferBytes = new Counter({ name: "mts_transfer_bytes_total", help: "HTTP media transfer bytes",
     labelNames: ["operation", "direction"], registers: [registry] });
   const series = new Map();
@@ -25,7 +25,7 @@ export function instrumentation(role) {
   return {
     registry, set: (k, n) => metric(Gauge, k).set(n),
     observe: (k, n) => metric(Histogram, k).observe(n),
-    inc: (k) => metric(Counter, k + "_total").inc(),
+    inc: (k, count = 1) => metric(Counter, k + "_total").inc(count),
     bytes: (operation, direction, size) => transferBytes.inc({ operation, direction }, size),
     stage(operation, step, result, durationMs) {
       operations.inc({ operation, stage: step, result });
@@ -71,7 +71,57 @@ export async function connect(role, databaseUrl, redisUrl) {
     async close() { redis.disconnect(); await pool.end(); } };
 }
 
-export function diagnostics({ pool, redis, metrics }, role) {
+function cardDiagnostics(pool, metrics, concurrency, bridge) {
+  const queue = new Gauge({ name: "mts_card_queue_jobs", help: "Card jobs by queue state and audience",
+    labelNames: ["state", "audience"], registers: [metrics.registry] });
+  const oldest = new Gauge({ name: "mts_card_queue_oldest_seconds", help: "Age of oldest card job in state",
+    labelNames: ["state", "audience"], registers: [metrics.registry] });
+  if (Number.isInteger(concurrency)) metrics.set("card_worker_slots", concurrency);
+  return async () => {
+    const now = Date.now();
+    const [stats, capacity] = await Promise.all([
+      pool.query(`
+        SELECT admin_test,
+          count(*) FILTER (WHERE state='queued') AS queued,
+          count(*) FILTER (WHERE state='queued' AND retry_at>$1) AS deferred,
+          count(*) FILTER (WHERE state='processing') AS processing,
+          count(*) FILTER (WHERE state='processing' AND lease_until<=$1) AS expired_lease,
+          count(*) FILTER (WHERE state='ready' AND expires>$1) AS ready_unsaved,
+          count(*) FILTER (WHERE state='ready' AND expires<=$1) AS expired_image,
+          min(created) FILTER (WHERE state='queued') AS queued_at,
+          min(started_at) FILTER (WHERE state='processing') AS processing_at,
+          min(finished_at) FILTER (WHERE state='ready' AND expires>$1) AS ready_unsaved_at
+        FROM card_generation_jobs
+        WHERE state IN ('queued','processing')
+           OR (state='ready' AND card_entry IS NULL AND result IS NOT NULL)
+        GROUP BY admin_test`, [now]),
+      bridge ? bridge.call("/capacity", { signal: AbortSignal.timeout(2000) })
+        .then((response) => response.ok ? response.json() : null).catch(() => null) : null,
+    ]);
+    for (const admin of [false, true]) {
+      const audience = admin ? "admin" : "participant";
+      const row = stats.rows.find((entry) => entry.admin_test === admin) ?? {};
+      for (const state of ["queued", "deferred", "processing", "expired_lease", "ready_unsaved", "expired_image"]) {
+        queue.set({ audience, state }, Number(row[state] ?? 0));
+      }
+      for (const state of ["queued", "processing", "ready_unsaved"]) {
+        const since = row[state + "_at"];
+        oldest.set({ audience, state }, since == null ? 0 : Math.max(0, now - Number(since)) / 1000);
+      }
+    }
+    if (!bridge) return;
+    const reachable = Number.isInteger(capacity?.slots) && capacity.slots >= 0 && capacity.slots <= 30;
+    metrics.set("card_bridge_up", Number(reachable));
+    metrics.set("card_effective_slots", reachable ? Math.min(capacity.slots, concurrency) : 0);
+    for (const field of ["running", "memory_bytes", "memory_limit_bytes"]) {
+      const value = reachable ? capacity[field] : null;
+      metrics.set("card_bridge_" + field, Number.isSafeInteger(value) && value >= 0 ? value : NaN);
+    }
+  };
+}
+
+export function diagnostics({ pool, redis, metrics }, role, { cardConcurrency, cardBridge } = {}) {
+  const updateCards = role === "card-worker" ? cardDiagnostics(pool, metrics, cardConcurrency, cardBridge) : null;
   return createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     if (req.url === "/health/live") return res.end("ok");
@@ -92,6 +142,7 @@ export function diagnostics({ pool, redis, metrics }, role) {
         metrics.set("outbox_pending", stats.n);
         metrics.set("outbox_oldest_seconds", stats.oldest ? (Date.now() - stats.oldest) / 1000 : 0);
       }
+      if (updateCards) await updateCards();
       res.setHeader("Content-Type", metrics.registry.contentType);
       res.end(await metrics.registry.metrics());
     } catch {

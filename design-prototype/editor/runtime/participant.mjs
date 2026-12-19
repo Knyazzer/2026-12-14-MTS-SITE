@@ -111,10 +111,11 @@ export async function participant(db, context) {
     const { bg = 0, tx = 0 } = b;
     check(Number.isInteger(bg) && bg >= 0 && bg < backgrounds.length &&
       Number.isInteger(tx) && tx >= 0 && tx < captions.length, "Выбери фон и текст открытки", 422);
-    const job = await reserveCardGeneration(db, {
+    const { admission, ...job } = await reserveCardGeneration(db, {
       author, source, limit: context.cardGenerationLimit, adminTest: Boolean(adminTest), requestId: b.requestId,
       layout: { bg, tx }, retry: b.retry === true, capacity: context.capacity,
     });
+    if (job.queued) context.trackCard?.({ jobId: job.id, ...admission });
     return send(job, undefined, job.queued ? 202 : 200);
   }
   if (!post && path.startsWith("/local/media/")) {
@@ -228,7 +229,9 @@ export async function participant(db, context) {
     check(member?.verified, "Войдите с подтверждённой почтой", 401);
     check(isBrowserMeasurement(b), "Некорректное измерение");
     await rate("telemetry/" + author, 120, 60000);
-    stage(context.metrics, b.operation, "browser", b.result, { interactionId: b.id, durationMs: b.durationMs }, b.result !== "ok");
+    const cardTrace = ["card_mask", "card_ready", "card_download"].includes(b.operation);
+    stage(context.metrics, b.operation, "browser", b.result,
+      { interactionId: b.id, durationMs: b.durationMs }, b.result !== "ok" || cardTrace);
     return send({ ok: true });
   }
   if (path === "/local/profile-city") {

@@ -5,7 +5,46 @@ import test from "node:test";
 import { defaults } from "../shared.mjs";
 import { editorServer } from "../server.mjs";
 import { digest } from "./common.mjs";
+import { diagnostics, instrumentation } from "./services.mjs";
 import { saveMedia } from "../../download.js";
+
+test("Метрики открыток отделяют очередь админов от участников и показывают состояние моста", async (t) => {
+  let available = true;
+  const metrics = instrumentation("card-worker");
+  const pool = { waitingCount: 0, totalCount: 1, async query(sql, [now]) {
+    assert.match(sql, /card_generation_jobs/);
+    return { rows: [{ admin_test: true, queued: 2, deferred: 1, processing: 1, queued_at: now - 54000 }] };
+  } };
+  const cardBridge = { async call(path) {
+    assert.equal(path, "/capacity");
+    if (!available) throw Error("offline");
+    return { ok: true, async json() { return { slots: 3, running: 1, memory_bytes: 190000000, memory_limit_bytes: 350000000 }; } };
+  } };
+  const server = diagnostics({ pool, metrics, redis: { status: "ready" } }, "card-worker",
+    { cardConcurrency: 2, cardBridge }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const url = "http://127.0.0.1:" + server.address().port + "/metrics";
+  const response = await fetch(url);
+  assert.equal(response.status, 200);
+  const text = await response.text();
+  const sample = (body, name, labels = {}) => {
+    const line = body.split("\n").find((entry) => entry.startsWith(name + "{") &&
+      Object.entries(labels).every(([key, value]) => entry.includes(key + '="' + value + '"')));
+    assert.ok(line, "Missing " + name);
+    return Number(line.slice(line.lastIndexOf(" ") + 1));
+  };
+  assert.equal(sample(text, "mts_card_queue_jobs", { state: "queued", audience: "admin" }), 2);
+  assert.equal(sample(text, "mts_card_queue_jobs", { state: "queued", audience: "participant" }), 0);
+  assert.equal(sample(text, "mts_card_queue_oldest_seconds", { state: "queued", audience: "admin" }), 54);
+  assert.equal(sample(text, "mts_card_effective_slots"), 2);
+  assert.equal(sample(text, "mts_card_bridge_running"), 1);
+  assert.equal(sample(text, "mts_card_bridge_memory_limit_bytes"), 350000000);
+  available = false;
+  const offline = await (await fetch(url)).text();
+  assert.equal(sample(offline, "mts_card_bridge_up"), 0);
+  assert.equal(sample(offline, "mts_card_effective_slots"), 0);
+});
 
 test("Личная открытка доступна после нового запроса состояния только ее владельцу", async (t) => {
   const db = new DatabaseSync(":memory:");

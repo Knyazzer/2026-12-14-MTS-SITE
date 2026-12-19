@@ -8,6 +8,42 @@ import { radioStream, comdi } from "./media-config.mjs";
 import { defaults, keepPrepositions } from "./editor/shared.mjs";
 import { captions, days, forecastStations, predictions, questions, quizResults } from "./content.js";
 import { cityPoint, mapRegionOf } from "./map-geography.mjs";
+import { applyPortraitAlpha, portraitMatte, portraitSupport } from "./card-matte.js";
+
+test("Маска открытки сохраняет две фигуры и убирает маленький фрагмент фона", () => {
+  const width = 24, height = 16, foreground = new Float32Array(width * height);
+  const apparel = new Float32Array(foreground.length);
+  for (const left of [2, 15]) {
+    for (let y = 4; y < 12; y++) {
+      for (let x = left; x < left + 6; x++) {
+        foreground[y * width + x] = y === 4 ? 0.65 : 0.92;
+        if (y > 8) apparel[y * width + x] = 0.95;
+      }
+    }
+  }
+  const fragment = 4 * width + 11;
+  foreground[fragment] = foreground[fragment + 1] = 0.98;
+  foreground[3 * width + 4] = 0.45;
+  const scores = { foreground, apparel, width, height };
+  const support = portraitSupport(scores);
+  assert.deepEqual(support.bounds, { left: 2, top: 4, right: 20, bottom: 11 });
+  const { person, clothes } = portraitMatte(scores, support);
+  assert.equal(person[fragment], 0);
+  assert.equal(person[6 * width + 4], 255);
+  assert.equal(person[6 * width + 17], 255);
+  assert.ok(person[3 * width + 4] > 0 && person[3 * width + 4] < 255);
+  assert.equal(clothes[6 * width + 4], 255);
+  assert.equal(clothes[10 * width + 4], 0);
+});
+
+test("Цвет исходного фото уточняет границу маски и сохраняет пиксели портрета", () => {
+  const pixels = Uint8ClampedArray.from([240, 240, 240, 255, 240, 240, 240, 255, 35, 18, 12, 255, 35, 18, 12, 190]);
+  const colors = Uint8ClampedArray.from([240, 240, 240, 255, 35, 18, 12, 255]);
+  applyPortraitAlpha({ data: pixels, width: 4, height: 1 }, { data: colors, width: 2, height: 1 }, Uint8Array.of(0, 255));
+  assert.ok(pixels[7] < 15);
+  assert.ok(pixels[11] > 240);
+  assert.deepEqual([...pixels.slice(12)], [35, 18, 12, 190]);
+});
 
 test("Метки городов попадают в контуры восьми зон музыкальной карты", () => {
   const svg = readFileSync(new URL("./assets/img/map/russia.svg", import.meta.url), "utf8");
