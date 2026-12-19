@@ -2,6 +2,7 @@ import { command } from "./stream";
 import { requestError, startInteraction } from "../telemetry";
 import { prepareCardPhoto } from "../card-photo";
 export { createCardExamples } from "../card-examples";
+export { createCardGallery } from "../card-gallery";
 
 const path = "/local/card-generation";
 const pending = (job) => job.state === "queued" || job.state === "processing";
@@ -33,6 +34,7 @@ async function response(url, signal, data, interactionId) {
     const body = await result.json().catch(() => null);
     const seconds = Number(result.headers.get("Retry-After")) || 3;
     throw Object.assign(requestError(body?.error || "Обработка фото временно недоступна.", result), {
+      status: result.status,
       temporary: result.status >= 500,
       busy: result.status === 503 && body?.code === "ADMISSION_BUSY",
       retryMs: 1000 * Math.min(15, Math.max(1, seconds)),
@@ -41,7 +43,19 @@ async function response(url, signal, data, interactionId) {
   return result;
 }
 
-export const cardAccess = (signal) => response(path, signal).then((result) => result.json());
+export async function cardAccess(signal) {
+  const state = await response(path, signal).then((result) => result.json());
+  if (state.cards) state.gallery = {
+    cards: state.cards.map(({ id }) => "/local/media/" + id),
+    cardTimes: state.cards.map(({ created }) => new Date(created).toLocaleTimeString("ru-RU", {
+      timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit",
+    })),
+  };
+  return state;
+}
+
+export const saveAdminCard = (data, signal, interactionId) =>
+  response("/local/entry", signal, { kind: "cards", ...data }, interactionId).then(result => result.json());
 
 async function submitCardPhoto(prepared, bg, tx, signal, interactionId, update) {
   const data = {
@@ -106,6 +120,14 @@ export async function generateCardPhoto({ url, bg, tx, signal, interactionId, re
   const timing = "В очереди " + duration(job.waitMs) + " · Обработка " + duration(job.generationMs);
   if (job.cardId) return { job, timing };
   update("Собираем открытку…");
-  const image = await response(path + "/image?job=" + encodeURIComponent(job.id), signal).then(result => result.blob());
-  return { job, image, timing };
+  const query = "?job=" + encodeURIComponent(job.id);
+  try {
+    const image = await response(path + "/image" + query, signal).then(result => result.blob());
+    return { job, image, timing };
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    const current = await response(path + query, signal).then(result => result.json());
+    if (current.cardId) return { job: current, timing };
+    throw error;
+  }
 }

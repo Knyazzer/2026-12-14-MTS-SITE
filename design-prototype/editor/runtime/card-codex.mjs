@@ -10,6 +10,7 @@ const capacityPath = "/capacity";
 const bridgeOrigin = "https://agent-api.knzteam.ru";
 const bridgePath = bridgeOrigin + "/mts-card-codex/v1";
 const keyPattern = /^[a-f0-9]{64}$/;
+const jobImagePath = /^\/jobs\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/image$/;
 const accountActions = new Map([["connect", "/account/login"], ["cancel", "/account/cancel"]]);
 
 export function codexConcurrency(value) {
@@ -136,6 +137,19 @@ export function createCardCapacityClient(key) {
   };
 }
 
+export function createCardImageDeleteClient(key) {
+  if (!keyPattern.test(key ?? "")) throw Error("Нужен MTS_CARD_CODEX_CONTROL_KEY");
+  return async (jobId) => {
+    const path = "/jobs/" + jobId + "/image";
+    check(jobImagePath.test(path), "Некорректный номер задания");
+    const deleted = await request(controlAddress + path, { method: "DELETE", signal: AbortSignal.timeout(6000),
+      headers: { Authorization: "Bearer " + key } })
+      .then(async (response) => response.ok && (await response.json()).deleted === true)
+      .catch(() => false);
+    check(deleted, "Не удалось удалить временный файл открытки. Попробуй ещё раз.", 503);
+  };
+}
+
 export function cardAccountServer(bridge, key, concurrency = 1) {
   if (!keyPattern.test(key ?? "")) throw Error("Нужен MTS_CARD_CODEX_CONTROL_KEY");
   const credential = Buffer.from("Bearer " + key);
@@ -147,6 +161,14 @@ export function cardAccountServer(bridge, key, concurrency = 1) {
     const supplied = Buffer.from(req.headers.authorization ?? "");
     if (supplied.length !== credential.length || !timingSafeEqual(supplied, credential))
       return send(401, { error: "unauthorized" });
+    if (req.method === "DELETE" && jobImagePath.test(req.url)) {
+      try {
+        const response = await bridge.call(req.url, { method: "DELETE", signal: AbortSignal.timeout(4000) });
+        return send(response.status, await response.json());
+      } catch {
+        return send(503, { error: "unavailable" });
+      }
+    }
     if (req.method === "GET" && req.url === capacityPath) {
       try {
         const response = await bridge.call(capacityPath, { signal: AbortSignal.timeout(2000) });

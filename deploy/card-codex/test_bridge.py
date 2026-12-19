@@ -168,6 +168,9 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaises(Problem) as failure:
             self.bridge.submit(str(uuid.uuid4()), PREPARED)
         self.assertEqual(failure.exception.status, 429)
+        with self.assertRaises(Problem) as deletion:
+            self.bridge.delete_image(job)
+        self.assertEqual(deletion.exception.status, 409)
 
         new, second = self.start_login("two@example.org")
         self.assertEqual(self.bridge.account(OWNER)["active"]["email"], "one@example.org")
@@ -178,6 +181,12 @@ class BridgeTests(unittest.TestCase):
         self.until(lambda: self.bridge.job(job), lambda value: value["state"] == "ready")
         self.assertEqual(self.bridge.job(job, image=True), PNG)
         self.assertEqual(self.bridge.submit(job, PREPARED)["state"], "ready")
+        self.assertEqual(self.bridge.job(job)["tokens"], 52)
+        self.assertEqual(self.bridge.delete_image(job), {"deleted": True})
+        self.assertEqual(self.bridge.delete_image(job), {"deleted": True})
+        with self.assertRaises(Problem) as missing:
+            self.bridge.job(job, image=True)
+        self.assertEqual(missing.exception.status, 404)
         self.assertEqual(self.bridge.job(job)["tokens"], 52)
         self.until(old.exists, lambda exists: not exists)
         self.assertFalse((self.bridge.jobs / job / "photo.png").exists())

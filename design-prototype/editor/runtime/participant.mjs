@@ -56,6 +56,27 @@ export async function participant(db, context) {
     return send({ error: "Обнови страницу, чтобы войти по почте и паролю" }, undefined, 410);
   const profile = member?.email ?? string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
   const author = member ? participantAuthor(profile) : digest("visitor/" + id + "/" + profile);
+  if (post && path === "/local/card-delete") {
+    check(member?.verified && db.pg, "Войди с аккаунтом администратора", 401);
+    await db.lock("admin-roles", true);
+    check(await hasAdminRole(get, profile, initialAdmins), "Удаление доступно администратору", 403);
+    check(Number.isSafeInteger(b.id) && b.id > 0 && b.id <= 2147483647, "Открытка недоступна", 404);
+    await db.lock("author/" + author);
+    const card = await get("SELECT id FROM entries WHERE id=? AND author=? AND kind='cards'", b.id, author);
+    if (!card) return send({ ok: true });
+    const job = await get(`SELECT provider_id FROM card_generation_jobs
+      WHERE card_entry=? AND author=? AND provider_id=id::text`, b.id, author);
+    if (job) {
+      check(context.deleteCardImage, "Не удалось удалить временный файл открытки. Попробуй ещё раз.", 503);
+      await context.deleteCardImage(job.provider_id);
+    }
+    await run(`UPDATE card_generation_jobs SET result=NULL,source=NULL,expires=GREATEST(created+1,?)
+      WHERE card_entry=? AND author=?`, Date.now(), b.id, author);
+    await run("DELETE FROM entries WHERE id=? AND author=? AND kind='cards'", b.id, author);
+    await db.emit("user:" + author, { type: "mine" });
+    await db.emit("admin", { type: "update", id: b.id });
+    return send({ ok: true });
+  }
   if ([cardGenerationPath, cardGenerationImagePath].includes(path)) {
     check(member?.verified, "Войди по рабочей почте, чтобы создать открытку", 401);
     if (!post && (context.query.has("job") || path === cardGenerationImagePath)) {
@@ -75,7 +96,11 @@ export async function participant(db, context) {
     if (!post) {
       const current = db.pg ? await currentCardGeneration(db, author, Boolean(adminTest)) : null;
       const remaining = enabled && !adminTest ? Math.min(await freeCards(), await cardPhotosRemaining(db, author)) : null;
-      return send({ enabled: Boolean(enabled), adminTest: Boolean(adminTest), remaining, current });
+      const cards = adminTest && (await all(`SELECT id,data FROM entries
+        WHERE author=? AND kind='cards' AND mime='image/jpeg' AND file IS NOT NULL ORDER BY id DESC`, author))
+        .map(row => ({ id: row.id, created: JSON.parse(row.data).created }));
+      return send({ enabled: Boolean(enabled), adminTest: Boolean(adminTest), remaining, current,
+        ...(cards ? { cards } : {}) });
     }
     check(enabled, open || adminTest ? "Замена одежды пока недоступна" : "Создание открыток сейчас закрыто", open || adminTest ? 503 : 409);
     await rate("card-generation/" + author, 6, 60000);
@@ -113,6 +138,7 @@ export async function participant(db, context) {
     );
   }
   if (post && path === "/local/entry" && b.kind === "answers") await db.lock("round/" + b.round, true);
+  if (post && path === "/local/entry" && b.kind === "cards" && db.pg && member) await db.lock("admin-roles", true);
   if (post && ["/local/entry", "/local/profile-city", "/local/story-like", "/local/event", "/local/map-vote"].includes(path)) {
     await db.lock("author/" + author);
   }
@@ -303,7 +329,9 @@ export async function participant(db, context) {
   const kind = b.kind,
     phase = phaseAt(config);
   validEmail();
-  const generation = kind === "cards" && b.generationJob ? await cardGenerationForSave(db, author, b.generationJob) : null;
+  const adminCard = kind === "cards" && db.pg && member && await hasAdminRole(get, member.email, initialAdmins);
+  const generation = kind === "cards" && b.generationJob
+    ? await cardGenerationForSave(db, author, b.generationJob, Boolean(adminCard)) : null;
   if (generation?.card_entry) return send({ id: Number(generation.card_entry) });
   const email = profile;
   check(member || b.email, "Выберите рабочую почту");
@@ -319,7 +347,7 @@ export async function participant(db, context) {
     status: kind === "chat" ? "approved" : "pending",
     ...mediaOf(kind, b.media),
   };
-  const mine = ["chat", "air", "greetings"].includes(kind) ? [] : (await all(
+  const mine = adminCard || ["chat", "air", "greetings"].includes(kind) ? [] : (await all(
     "SELECT id,kind,author,status,data,rev FROM entries WHERE kind=? AND author=?" + db.forUpdate,
     kind,
     author,
@@ -329,7 +357,7 @@ export async function participant(db, context) {
       check(phase >= 8 && phase <= 12, "Доступно во время эфира");
     if (kind === "answers") check(phase === b.round, "Приём ответов завершён");
     const door = { stories: 4, tracks: 2, cards: 6 }[kind];
-    if (door && !generation) check(phase >= door && phase < 13, "Приём закрыт");
+    if (door && !generation && !adminCard) check(phase >= door && phase < 13, "Приём закрыт");
   }
   if (kind === "chat") check(config.chat, "Чат отключён");
   if (kind === "air")
@@ -374,7 +402,7 @@ export async function participant(db, context) {
     row.city = city.name;
     row.region = region;
   }
-  if (kind === "cards") check(mine.length < cardPhotoLimit, "Исчерпан лимит открыток");
+  if (kind === "cards" && !adminCard) check(mine.length < cardPhotoLimit, "Исчерпан лимит открыток");
   if (kind === "answers") {
     check(answerRounds.includes(b.round));
     check(!await get("SELECT draw FROM answer_rounds WHERE round=? AND draw IS NOT NULL", b.round),
@@ -405,6 +433,7 @@ export async function participant(db, context) {
     return send({ id: old.id });
   }
   const entry = await insert(row);
-  if (generation) await run("UPDATE card_generation_jobs SET card_entry=? WHERE id=? AND author=?", entry, b.generationJob, author);
+  if (generation) await run("UPDATE card_generation_jobs SET card_entry=?,result=NULL WHERE id=? AND author=?",
+    entry, b.generationJob, author);
   return send({ id: entry });
 }

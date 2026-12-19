@@ -127,8 +127,10 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
     accountCalls.push([owner, action]);
     return { enabled: true, active: null, pending: action === "connect" ? { state: "starting" } : null };
   };
+  const removedImages = [];
   const api = editorServer(null, { publicOrigin: origin, accounts: true, store, initialAdmins,
-    mailWebhookKey, metrics: deps.metrics, cardAccount, cardGenerationAdminEnabled: true });
+    mailWebhookKey, metrics: deps.metrics, cardAccount, cardGenerationAdminEnabled: true,
+    deleteCardImage: async (jobId) => { removedImages.push(jobId); } });
   const port = await listen(api);
   cleanups.push(() => api.close());
   const admin = client(port), a = client(port), other = client(port), guest = client(port);
@@ -152,6 +154,8 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const photoRequest = { photo: dataUrl(photo), mask: dataUrl(mask), consent: true, bg: 1, tx: 2 };
   await guest.send("/local/card-generation", photoRequest, 503);
   assert.equal((await originalAdmin.send("/local/card-generation")).adminTest, true);
+  const jpg = await sharp(edited).jpeg().toBuffer();
+  const testCards = [];
   for (let i = 0; i < 6; i++) {
     const body = { ...photoRequest, requestId: randomUUID() };
     const queued = await originalAdmin.send("/local/card-generation", body, 202);
@@ -161,7 +165,10 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
       assert.equal((await originalAdmin.send("/local/card-generation", body, 200)).id, queued.id);
       await deps.forget("card-generation/" + legacyAuthor);
     }
-    assert.equal(await processCardGenerations({ store, concurrency: 1, render: async () => edited }), 1);
+    assert.equal(await processCardGenerations({ store, concurrency: 1, render: async (_source, job) => {
+      await job.record(job.jobId);
+      return edited;
+    } }), 1);
     const ready = await originalAdmin.send("/local/card-generation?job=" + queued.id);
     assert.equal(ready.state, "ready");
     assert.ok(ready.waitMs >= 0 && ready.generationMs >= 0);
@@ -172,7 +179,23 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
       assert.deepEqual([...pixels.subarray(0, 4)], [32, 48, 96, 255]);
       assert.deepEqual([...pixels.subarray(31 * 4, 32 * 4)], [165, 32, 32, 255]);
     }
+    const bodyForSave = { kind: "cards", text: "Тестовая открытка", generationJob: queued.id,
+      media: "data:image/jpeg;base64," + jpg.toString("base64") };
+    const saved = await originalAdmin.send("/local/entry", bodyForSave);
+    assert.deepEqual(await originalAdmin.send("/local/entry", bodyForSave), saved);
+    testCards.push({ id: saved.id, jobId: queued.id, bodyForSave });
   }
+  assert.equal((await originalAdmin.send("/local/card-generation")).cards.length, 6);
+  const [firstCard] = testCards;
+  await guest.send("/local/card-delete", { id: firstCard.id }, 401);
+  await originalAdmin.send("/local/card-delete", { id: firstCard.id });
+  await originalAdmin.send("/local/card-delete", { id: firstCard.id });
+  assert.deepEqual(removedImages, [firstCard.jobId]);
+  assert.equal((await pool.query("SELECT id FROM entries WHERE id=$1", [firstCard.id])).rowCount, 0);
+  assert.deepEqual((await pool.query("SELECT card_entry,result,source FROM card_generation_jobs WHERE id=$1",
+    [firstCard.jobId])).rows[0], { card_entry: null, result: null, source: null });
+  assert.equal((await originalAdmin.send("/local/card-generation")).cards.length, 5);
+  await originalAdmin.send("/local/entry", firstCard.bodyForSave, 410);
   const cardStats = await originalAdmin.send("/admin/api/card-generation");
   assert.equal(cardStats.spent, 0);
   assert.equal(cardStats.ready, 6);

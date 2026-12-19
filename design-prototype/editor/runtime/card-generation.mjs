@@ -191,11 +191,12 @@ export async function cardGenerationImage(db, author, id, now = Date.now()) {
   return row.result;
 }
 
-export async function cardGenerationForSave(db, author, id, now = Date.now()) {
+export async function cardGenerationForSave(db, author, id, admin, now = Date.now()) {
   check(db.pg && typeof id === "string" && uuid.test(id), "Открытка недоступна", 404);
-  const row = await db.get(`SELECT card_entry,expires,state FROM card_generation_jobs
-    WHERE id=? AND author=? AND NOT admin_test`, id, author);
-  check(row?.card_entry || row?.state === "ready" && Number(row.expires) > now, "Срок хранения фото истёк. Создай открытку заново.", 410);
+  const row = await db.get(`SELECT card_entry,expires,state,(result IS NOT NULL) AS has_result FROM card_generation_jobs
+    WHERE id=? AND author=? AND (NOT admin_test OR ?)`, id, author, admin);
+  check(row?.card_entry || row?.state === "ready" && row.has_result && Number(row.expires) > now,
+    "Срок хранения фото истёк. Создай открытку заново.", 410);
   return row;
 }
 

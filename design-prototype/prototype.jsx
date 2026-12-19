@@ -60,6 +60,7 @@ import {
 } from "./content";
 import { sound, stopSound, save, share, picture } from "./media";
 import { createCardExamples } from "./card-examples";
+import { createCardGallery } from "./card-gallery";
 import { saveMedia } from "./download";
 import { startInteraction } from "./telemetry";
 import { mix, source } from "./jingle";
@@ -395,12 +396,13 @@ function App() {
         : await picture(6, { photo: generatedUrl || objectUrl || photo, bg, tx, cutout: Boolean(generatedUrl) });
       generation.finish();
       if (token !== session.current || signal.aborted) return;
-      if (linked && !job?.adminTest && !job?.cardId) {
+      if ((linked || job?.adminTest) && !job?.cardId) {
         patch({ job: "Сохраняем открытку в профиле…" });
-        const { id } = await portal.submit("cards", {
-          text: captions[tx], media: file, ...(job ? { generationJob: job.id } : {}),
-        }, measurement.id);
-        if (accountLogin) file = cardUrl(id);
+        const data = { text: captions[tx], media: file, ...(job ? { generationJob: job.id } : {}) };
+        const { id } = job?.adminTest
+          ? await (await cardFlow()).saveAdminCard(data, signal, measurement.id)
+          : await portal.submit("cards", data, measurement.id);
+        if (accountLogin || job?.adminTest) file = cardUrl(id);
       }
       if (token !== session.current || signal.aborted) return;
       setJobError(false);
@@ -409,14 +411,12 @@ function App() {
         cardTiming,
         cardViewedJob: job?.id,
         cardPreview: job ? file : null,
-        ...(!job?.adminTest ? {
-          cards: old.cards.includes(file) ? old.cards : [file, ...old.cards],
-          cardTimes: old.cards.includes(file) ? old.cardTimes : [stamp(), ...old.cardTimes],
-          done: [...new Set([...old.done, 6])],
-        } : {}),
+        cards: old.cards.includes(file) ? old.cards : [file, ...old.cards],
+        cardTimes: old.cards.includes(file) ? old.cardTimes : [stamp(), ...old.cardTimes],
+        done: [...new Set([...old.done, 6])],
       }));
       measurement.finish();
-      notify(accountLogin && !job?.adminTest ? "Открытка готова и сохранена в профиле" : "Открытка готова");
+      notify(accountLogin || job?.adminTest ? "Открытка готова и сохранена в профиле" : "Открытка готова");
     } catch (error) {
       if (token !== session.current || signal.aborted) return;
       generation.finish("failed");
@@ -2695,68 +2695,12 @@ function Jingle() {
   );
 }
 
-function Gallery({ embedded = false }) {
-  const { s, visit, after, notify } = useDemo(),
-    [focus, select] = state(null),
-    [busy, setBusy] = state(false);
-  async function download(file, name) {
-    setBusy(true);
-    try {
-      await saveMedia(file, name);
-    } catch (error) {
-      notify(error.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  if (focus)
-    return (
-      <div className="stack">
-        <img className="postcard" src={focus} alt="Твоя открытка" />
-        <Btn disabled={busy} onClick={() => download(focus, "Открытка.jpg")}>
-          <Download />
-          Сохранить
-        </Btn>
-        <Btn soft onClick={() => select(null)}>
-          К открыткам
-        </Btn>
-      </div>
-    );
-  return (
-    <div className="stack">
-      {!!s.cards.length && (
-        <>
-          <h4>Мои открытки · {s.cards.length} из 5</h4>
-          <div className="thumbs">
-            {s.cards.map((file, i) => (
-              <div key={file}>
-                <button aria-label={"Посмотреть открытку " + (i + 1)} onClick={() => select(file)}>
-                  <img alt="" loading="lazy" src={file} />
-                </button>
-                <small>{s.cardTimes[i]} МСК</small>
-                <button className="link" disabled={busy} onClick={() => download(file, "Открытка-" + (i + 1) + ".jpg")}>
-                  Скачать
-                </button>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-      {!embedded &&
-        (s.job && s.job !== "Ошибка" ? (
-          <Loader text={s.job} />
-        ) : (
-          <>
-            {s.job === "Ошибка" ? (
-              <ErrorText text={s.jobMessage} />
-            ) : (
-              !s.cards.length && <p>Здесь появятся готовые открытки.</p>
-            )}
-            {!after && <Btn onClick={() => visit(6)}>Открыть окошко №6</Btn>}
-          </>
-        ))}
-    </div>
-  );
+const cardGalleryContext = { h: createElement, state, useDemo, Btn, Download, Loader, ErrorText, saveMedia, adminPreview };
+const CardGallery = process.env.RADIO_CARD_PHOTO_MODULE
+  ? lazy(() => cardFlow().then((module) => ({ default: module.createCardGallery(cardGalleryContext) })))
+  : createCardGallery(cardGalleryContext);
+function Gallery(props) {
+  return <Suspense fallback={<Loader text="Загружаем открытки…" />}><CardGallery {...props} /></Suspense>;
 }
 const cardExampleContext = { h: createElement, state, effect, picture, art: ART };
 const CardExamples = process.env.RADIO_CARD_PHOTO_MODULE
@@ -2781,6 +2725,7 @@ function Cards() {
     loadVersion = ref(0);
   const connected = cardPhotoModule && (accountLogin || adminPreview);
   const testing = access?.enabled && access.adminTest;
+  const staff = adminPreview || s.user?.admin || access?.adminTest;
   const remaining = Math.min(Math.max(0, 5 - s.cards.length), access?.remaining ?? 5);
   const checking = connected && !access && !accessError;
   const result = s.cardPreview || (s.cards.length > count ? s.cards[0] : null);
@@ -2791,6 +2736,10 @@ function Cards() {
     cardFlow().then(({ cardAccess }) => cardAccess(controller.signal)).then((value) => {
       if (controller.signal.aborted) return;
       setAccess(value);
+      if (adminPreview && value.gallery) {
+        previous(value.gallery.cards.length);
+        patch(value.gallery);
+      }
       const current = value.current;
       if (current && !s.job && s.cardViewedJob !== current.id) {
         const { bg = 0, tx = 0 } = current.layout ?? {};
@@ -2880,14 +2829,15 @@ function Cards() {
             reloadAccess((n) => n + 1);
           }}
         >
-          {testing || s.cards.length < 5 ? "Сделать ещё" : "Мои открытки"}
+          {staff || s.cards.length < 5 ? "Сделать ещё" : "Мои открытки"}
         </Btn>
       </div>
     );
   return (
     <div className="stack">
-      {testing ? <small>Тестовая генерация · открытку можно скачать</small> : s.cards.length > 0 && <Gallery embedded />}
-      {!testing && !checking && (remaining <= 0 || after) ? (
+      {testing && <small>Тестовая генерация</small>}
+      {s.cards.length > 0 && <Gallery embedded />}
+      {!staff && !checking && (remaining <= 0 || after) ? (
         <p>
           {after ? "Создание открыток завершено." : "Лимит пяти фото исчерпан."}
         </p>

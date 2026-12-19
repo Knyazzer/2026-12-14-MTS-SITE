@@ -506,6 +506,16 @@ class Bridge:
                 return file.read_bytes()
             return self.view(job)
 
+    def delete_image(self, job_id):
+        folder = self.jobs / job_id
+        with self.lock:
+            path = folder / "job.json"
+            if path.is_file() and json.loads(path.read_text())["state"] == "running":
+                raise Problem(409, "job_running")
+            for name in ("photo.png", "mask.png", "result.png"):
+                (folder / name).unlink(missing_ok=True)
+            return {"deleted": True}
+
     def prune(self):
         with self.lock:
             keep = self.login_running | self.quota_reading | {entry["profile"] for entry in self.running.values()}
@@ -535,19 +545,20 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def dispatch(self, post):
+    def dispatch(self, method):
+        get, post = method == "GET", method == "POST"
         path = urlsplit(self.path).path
-        if not post and path == "/healthz":
+        if get and path == "/healthz":
             return 200, {"ok": True}
         if not hmac.compare_digest(self.headers.get("Authorization", "").encode("latin-1"), self.server.authorization):
             raise Problem(401, "unauthorized")
         self.connection.settimeout(15)
         bridge = self.server.bridge
-        if not post and path == "/v1/capacity":
+        if get and path == "/v1/capacity":
             return 200, bridge.capacity()
         owner = self.headers.get("X-MTS-Admin", "")
         if path.startswith("/v1/account") and OWNER.fullmatch(owner):
-            if not post and path == "/v1/account":
+            if get and path == "/v1/account":
                 return 200, bridge.account(owner, include_quota=True)
             if post and path == "/v1/account/login":
                 return 202, bridge.begin_login(owner)
@@ -556,9 +567,11 @@ class Handler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/v1/jobs/(" + IDENTIFIER.pattern + r")(/image)?", path)
         if match:
             job_id, image = match.groups()
-            if not post:
+            if get:
                 return 200, bridge.job(job_id, image=bool(image))
-            if not image:
+            if method == "DELETE" and image:
+                return 200, bridge.delete_image(job_id)
+            if post and not image:
                 size = self.headers.get("Content-Length", "")
                 if not size.isdecimal() or not 70 <= int(size) <= MAX_IMAGE + 4:
                     raise Problem(413, "invalid_size")
@@ -568,9 +581,9 @@ class Handler(BaseHTTPRequestHandler):
                 return 202, bridge.submit(job_id, body)
         raise Problem(404, "not_found")
 
-    def handle_request(self, post):
+    def handle_request(self, method):
         try:
-            status, body = self.dispatch(post)
+            status, body = self.dispatch(method)
         except Problem as error:
             status, body = error.status, {"error": error.code}
         except (OSError, ValueError, RuntimeError):
@@ -589,10 +602,13 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def do_GET(self):
-        self.handle_request(False)
+        self.handle_request("GET")
 
     def do_POST(self):
-        self.handle_request(True)
+        self.handle_request("POST")
+
+    def do_DELETE(self):
+        self.handle_request("DELETE")
 
 
 class Server(ThreadingHTTPServer):
