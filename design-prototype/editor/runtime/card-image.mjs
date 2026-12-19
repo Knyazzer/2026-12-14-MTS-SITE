@@ -76,7 +76,7 @@ export async function mergeCardClothing(source, edited, trimRegion) {
 export async function cardReviewPreview(image) {
   const input = sharp(image, options);
   const { width, height } = await input.metadata();
-  const scale = Math.min(1, 960 / Math.max(width, height));
+  const scale = Math.min(1, 640 / Math.max(width, height));
   return input.resize(Math.max(32, Math.round(width * scale)), Math.max(32, Math.round(height * scale)), { fit: "fill" })
     .flatten({ background: "#c5bff3" }).png().toBuffer();
 }

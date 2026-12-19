@@ -41,13 +41,14 @@ test("Склейка использует цвет новой одежды на 
   await assert.rejects(mergeCardClothing(source, await png(edited, 4)), { code: "CARD_MASK_MISMATCH" });
 });
 
-test("Codex получает склеенное фото на проверку и возвращает только одобренную попытку", async (t) => {
+test("На мост передаётся уменьшенный предпросмотр, правка и расход проверки учитываются отдельно", async (t) => {
   const jobId = "32654d18-267f-409b-b4bd-4eddf023284f";
   const trimRegion = [440, 380, 510, 650];
-  const picture = color => sharp({ create: { width: 48, height: 48, channels: 4, background: color } }).png().toBuffer();
-  const original = await picture("#232a3d");
+  const picture = (color, width = 48, height = width) =>
+    sharp({ create: { width, height, channels: 4, background: color } }).png().toBuffer();
+  const original = await picture("#232a3d", 960, 720);
   const candidate = await picture("#756a55");
-  const approved = await picture("#9d193a");
+  const corrected = await picture("#9d193a");
   const start = [], reviews = [], composites = [];
   let state = { id: jobId, state: "candidate", review: 1, attempt: 1 };
   t.mock.method(globalThis, "fetch", async (url, options) => {
@@ -64,26 +65,51 @@ test("Codex получает склеенное фото на проверку �
     const current = state.attempt;
     const { data, info } = await sharp(options.body).raw().toBuffer({ resolveWithObject: true });
     assert.equal(info.channels, 3);
+    if (current === 1) assert.deepEqual([info.width, info.height], [640, 480]);
     reviews.push([...data.subarray(0, 3)]);
-    state = current === 1 ? { ...state, attempt: 2, trimRegion } : { ...state, state: "ready", tokens: 130 };
+    state = current === 1 ? { ...state, attempt: 2, trimRegion } : {
+      ...state, state: "ready", tokens: 119, attempts: 2,
+      qualityOutcome: "repaired", qualityReason: null, reviewMs: 1200, reviewTokens: 15,
+    };
     return Response.json(state, { status: 202 });
   });
   const bridge = createCardCodexBridge("a".repeat(64));
-  const receipts = [], usage = [];
+  const receipts = [], usage = [], quality = [];
   const result = await bridge.render({ photo: original, mask: original }, {
     jobId, record: id => receipts.push(id), recordTokens: value => usage.push(value),
+    report: (step, outcome, details) => { if (step === "quality_review") quality.push({ outcome, ...details }); },
     compose: async (bytes, region) => {
       assert.deepEqual(bytes, candidate);
       composites.push(region);
-      return region ? approved : original;
+      return region ? corrected : original;
     },
   });
   assert.deepEqual(start, ["1"]);
   assert.deepEqual(receipts, [jobId]);
   assert.deepEqual(composites, [undefined, trimRegion]);
   assert.deepEqual(reviews, [[35, 42, 61], [157, 25, 58]]);
-  assert.deepEqual(result, { image: approved, reviewed: true });
-  assert.equal(usage.at(-1), 130);
+  assert.deepEqual(result, { image: corrected, composed: true });
+  assert.deepEqual(quality, [{ outcome: "repaired", reason: null, attempt: 2, attempts: 2, durationMs: 1200, tokens: 15 }]);
+  assert.equal(usage.at(-1), 119);
+});
+
+test("Сбой передачи на проверку оставляет собранный портрет доступным", async (t) => {
+  const jobId = "32654d18-267f-409b-b4bd-4eddf023284f";
+  const png = await sharp({ create: { width: 48, height: 48, channels: 4, background: "#99374b" } }).png().toBuffer();
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const tail = new URL(url).pathname.split("/jobs/" + jobId)[1];
+    if (!tail) return Response.json({ id: jobId, state: "candidate", review: 1, attempt: 1 });
+    if (tail === "/candidate/1") return new Response(png, { headers: { "content-length": String(png.length) } });
+    assert.equal(tail, "/review/1");
+    return new Response(null, { status: 422 });
+  });
+  const quality = [];
+  const result = await createCardCodexBridge("a".repeat(64)).render(null, {
+    jobId, providerId: jobId, compose: async () => png,
+    report: (step, outcome, details) => { if (step === "quality_review") quality.push({ outcome, ...details }); },
+  });
+  assert.deepEqual(result, { image: png, composed: true });
+  assert.deepEqual(quality, [{ outcome: "fallback", reason: "quality_check_unavailable", attempt: 1, attempts: 1 }]);
 });
 
 test("Метрики открыток отделяют очередь админов от участников и показывают состояние моста", async (t) => {
