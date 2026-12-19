@@ -13,6 +13,7 @@ const bridgePath = bridgeOrigin + "/mts-card-codex/v1";
 const keyPattern = /^[a-f0-9]{64}$/;
 const jobImagePath = /^\/jobs\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/image$/;
 const accountActions = new Map([["connect", "/account/login"], ["cancel", "/account/cancel"]]);
+const fallbackReasons = new Set(["quality_rejected", "quality_check_unavailable", "provider_timeout", "invalid_result", "mask_mismatch"]);
 
 export function codexConcurrency(value) {
   const count = Number(value ?? 1);
@@ -88,7 +89,7 @@ export function createCardCodexBridge(key) {
         }
       }
 
-      let candidate;
+      let candidate, usable;
       async function submitReview({ attempt, review, trimRegion }) {
         if (review !== 1 || !compose || ![1, 2].includes(attempt)) throw generationError("quality_check_unavailable", "spent");
         if (candidate?.attempt !== attempt) {
@@ -97,16 +98,17 @@ export function createCardCodexBridge(key) {
             if (error.generationReason !== "mask_mismatch") throw error;
             return null;
           });
+          if (image) usable = { attempt, image };
           const preview = await cardReviewPreview(image ?? edited).catch(() => {
             throw generationError("quality_check_unavailable", "spent");
           });
-          candidate = { attempt, image, preview };
+          candidate = { attempt, maskMismatch: !image, preview };
         }
         if (!candidate.preview) return;
         const started = performance.now();
         const response = await call(path + "/review/" + attempt, {
           method: "POST", body: candidate.preview, signal: stop, headers: {
-            "Content-Type": "image/png", ...(!candidate.image && { "X-MTS-Mask-Mismatch": "1" }),
+            "Content-Type": "image/png", ...(candidate.maskMismatch && { "X-MTS-Mask-Mismatch": "1" }),
           },
         }).catch(() => null);
         report?.("bridge_review_submit", response?.ok ? "ok" : "failed",
@@ -118,39 +120,49 @@ export function createCardCodexBridge(key) {
         }
       }
 
-      let polls = 0, pollErrors = 0;
-      while (!stop.aborted) {
-        polls++;
-        const response = await call(path, { signal: stop }).catch(() => null);
-        if (response?.ok) {
-          const job = await response.json();
-          if (job.id !== jobId) throw generationError("provider_timeout", "uncertain");
-          recordTokens?.(job.tokens);
-          if (job.state === "ready" || job.state === "failed") {
-            report?.("bridge_processing", job.state === "ready" ? "ok" : "failed",
-              { durationMs: job.elapsedMs, polls, pollErrors, attempts: job.attempt, repairReason: job.repairReason });
-            if (job.state === "failed") throw generationError(job.reason, job.charge);
-            if (job.review !== 1) return download("/image");
-            if (!compose || ![1, 2].includes(job.attempt)) throw generationError("quality_check_unavailable", "spent");
-            const image = candidate?.attempt === job.attempt && candidate.image
-              ? candidate.image : await compose(await download("/image"), job.trimRegion);
-            return { image, reviewed: true };
+      let polls = 0, pollErrors = 0, attempts;
+      try {
+        while (!stop.aborted) {
+          polls++;
+          const response = await call(path, { signal: stop }).catch(() => null);
+          if (response?.ok) {
+            const job = await response.json();
+            if (job.id !== jobId) throw generationError("provider_timeout", "uncertain");
+            recordTokens?.(job.tokens);
+            attempts = job.attempts ?? job.attempt ?? attempts;
+            if (job.state === "ready" || job.state === "failed") {
+              report?.("bridge_processing", job.state === "ready" ? "ok" : "failed",
+                { durationMs: job.elapsedMs, polls, pollErrors, attempts, repairReason: job.repairReason });
+              if (job.state === "failed") throw generationError(job.reason, job.charge);
+              if (job.review !== 1) return download("/image");
+              if (!compose || ![1, 2].includes(job.attempt)) throw generationError("quality_check_unavailable", "spent");
+              const image = usable?.attempt === job.attempt ? usable.image : await compose(await download("/image"), job.trimRegion);
+              if (job.qualityOutcome === "passed" || job.qualityOutcome === "fallback") {
+                report?.("quality_review", job.qualityOutcome, { reason: job.qualityReason, attempt: job.attempt, attempts });
+              }
+              return { image, composed: true };
+            }
+            if (job.state === "candidate") await submitReview(job);
+          } else {
+            pollErrors++;
+            await response?.body?.cancel();
+            if (response?.status === 404) {
+              report?.("bridge_processing", "missing", { polls, pollErrors });
+              throw generationError("provider_timeout", "uncertain");
+            }
           }
-          if (job.state === "candidate") await submitReview(job);
-        } else {
-          pollErrors++;
-          await response?.body?.cancel();
-          if (response?.status === 404) {
-            report?.("bridge_processing", "missing", { polls, pollErrors });
-            throw generationError("provider_timeout", "uncertain");
-          }
+          await sleep(2500, undefined, { signal: stop }).catch((error) => {
+            if (!stop.aborted) throw error;
+          });
         }
-        await sleep(2500, undefined, { signal: stop }).catch((error) => {
-          if (!stop.aborted) throw error;
-        });
+        report?.("bridge_processing", signal?.aborted ? "cancelled" : "timeout", { polls, pollErrors });
+        throw generationError("provider_timeout", "uncertain");
+      } catch (error) {
+        const reason = error?.generationReason;
+        if (!usable || signal?.aborted || !fallbackReasons.has(reason)) throw error;
+        report?.("quality_review", "fallback", { reason, attempt: usable.attempt, attempts });
+        return { image: usable.image, composed: true };
       }
-      report?.("bridge_processing", signal?.aborted ? "cancelled" : "timeout", { polls, pollErrors });
-      throw generationError("provider_timeout", "uncertain");
     },
   };
 }

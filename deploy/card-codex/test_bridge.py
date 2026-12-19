@@ -189,7 +189,7 @@ class BridgeTests(unittest.TestCase):
             self.bridge.job(job, image=True)
         self.assertEqual(pending.exception.code, "image_not_found")
 
-    def check_review(self, verdicts):
+    def check_review(self, verdicts, mismatch=()):
         _, login = self.start_login("cards@example.org")
         self.approve(login)
         self.until(lambda: self.bridge.account(OWNER)["active"], bool)
@@ -200,14 +200,15 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(self.bridge.capacity()["running"], 1)
             FixtureCodex.verdicts.put(verdict)
             preview = PNG + bytes((attempt,))
-            self.bridge.submit_review(job, attempt, preview)
-            self.bridge.submit_review(job, attempt, preview)
+            self.bridge.submit_review(job, attempt, preview, mask_mismatch=attempt in mismatch)
+            self.bridge.submit_review(job, attempt, preview, mask_mismatch=attempt in mismatch)
             self.assertEqual(FixtureCodex.inspected.get(timeout=2), preview)
         return job, self.until(lambda: self.bridge.job(job), lambda value: value["state"] in ("failed", "ready"))
 
     def test_quality_approval_publishes_one_generation_with_no_intermediate_files(self):
         job, final = self.check_review([{"defect": "none", "region": [0, 0, 0, 0]}])
         self.assertEqual((final["state"], final["attempt"], final["tokens"]), ("ready", 1, 67))
+        self.assertEqual(final["qualityOutcome"], "passed")
         self.assertTrue(FixtureCodex.generations.empty())
         self.assertEqual(self.bridge.job(job, image=True), PNG)
         folder = self.bridge.jobs / job
@@ -226,22 +227,54 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.bridge.submit(job, PREPARED, review=True)["state"], "ready")
         self.assertTrue(FixtureCodex.generations.empty())
 
-    def test_second_defect_withholds_image_and_never_starts_a_third_generation(self):
-        verdict = {"defect": "clothing", "region": [100, 100, 400, 400]}
+    def test_second_defect_keeps_latest_usable_image_and_never_starts_a_third_generation(self):
+        verdict = {"defect": "background", "region": [310, 620, 370, 740]}
         job, final = self.check_review([verdict, verdict])
-        self.assertEqual((final["state"], final["reason"], final["charge"]), ("failed", "quality_rejected", "spent"))
+        self.assertEqual((final["state"], final["reason"], final["charge"]), ("ready", None, "spent"))
+        self.assertEqual((final["attempt"], final["attempts"], final["tokens"]), (2, 2, 134))
+        self.assertEqual((final["qualityOutcome"], final["qualityReason"]), ("fallback", "quality_rejected"))
+        self.assertEqual(final["trimRegion"], verdict["region"])
+        self.assertEqual(self.bridge.job(job, image=True), PNG)
+        self.assertTrue(FixtureCodex.generations.empty())
+        self.assertEqual({p.name for p in (self.bridge.jobs / job).iterdir()}, {"job.json", "result.png"})
+
+    def test_malformed_quality_output_keeps_first_image_without_a_repair_attempt(self):
+        job, final = self.check_review(["not a structured verdict"])
+        self.assertEqual((final["state"], final["attempt"], final["attempts"]), ("ready", 1, 1))
+        self.assertEqual((final["qualityOutcome"], final["qualityReason"]), ("fallback", "quality_check_unavailable"))
+        self.assertEqual(self.bridge.job(job, image=True), PNG)
+        self.assertTrue(FixtureCodex.generations.empty())
+
+    def test_failed_composition_of_repair_keeps_first_candidate_without_repair_trim(self):
+        verdict = {"defect": "background", "region": [340, 250, 510, 480]}
+        job, final = self.check_review([verdict, verdict], mismatch=(2,))
+        self.assertEqual((final["state"], final["attempt"], final["attempts"]), ("ready", 1, 2))
+        self.assertEqual((final["qualityOutcome"], final["qualityReason"]), ("fallback", "mask_mismatch"))
+        self.assertNotIn("trimRegion", final)
+        self.assertEqual(self.bridge.job(job, image=True), PNG)
+
+    def test_two_unusable_candidates_still_fail(self):
+        verdict = {"defect": "clothing", "region": [100, 100, 400, 400]}
+        job, final = self.check_review([verdict, verdict], mismatch=(1, 2))
+        self.assertEqual((final["state"], final["reason"]), ("failed", "mask_mismatch"))
         with self.assertRaises(Problem) as result:
             self.bridge.job(job, image=True)
         self.assertEqual(result.exception.code, "image_not_found")
-        self.assertTrue(FixtureCodex.generations.empty())
-        self.assertEqual({p.name for p in (self.bridge.jobs / job).iterdir()}, {"job.json"})
 
-    def test_malformed_quality_output_does_not_spend_a_repair_attempt(self):
-        _, final = self.check_review(["not a structured verdict"])
-        self.assertEqual((final["state"], final["reason"], final["attempt"]), ("failed", "quality_check_unavailable", 1))
-        self.assertTrue(FixtureCodex.generations.empty())
+    def test_missing_preview_preserves_the_candidate_for_composition(self):
+        _, login = self.start_login("cards@example.org")
+        self.approve(login)
+        self.until(lambda: self.bridge.account(OWNER)["active"], bool)
+        job = str(uuid.uuid4())
+        with patch.object(self.bridge, "wait_for_preview", side_effect=Problem(503, "quality_check_unavailable")):
+            self.bridge.submit(job, PREPARED, review=True)
+            _, events = FixtureCodex.generations.get(timeout=2)
+            self.complete_image(events)
+            final = self.until(lambda: self.bridge.job(job), lambda value: value["state"] == "ready")
+        self.assertEqual((final["attempt"], final["attempts"], final["qualityReason"]), (1, 1, "quality_check_unavailable"))
+        self.assertEqual(self.bridge.job(job, image=True), PNG)
 
-    def test_quality_http_routes_only_expose_the_approved_image(self):
+    def test_quality_http_routes_expose_result_at_completion(self):
         _, login = self.start_login("cards@example.org")
         self.approve(login)
         self.until(lambda: self.bridge.account(OWNER)["active"], bool)

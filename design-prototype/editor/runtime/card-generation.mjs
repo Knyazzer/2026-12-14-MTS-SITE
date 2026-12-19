@@ -288,10 +288,10 @@ export async function processCardGenerations({ store, render, metrics, concurren
       const rendered = await render(source, {
         jobId: job.id, providerId: job.provider_id, record, recordTokens, report, signal, compose,
       });
-      const reviewed = rendered?.reviewed === true;
-      result = reviewed ? rendered.image : rendered;
-      if (compose && !reviewed) result = await compose(result);
-      if (!png(result, reviewed || compose ? cardResultLimit : cardFileLimit)) throw generationError("invalid_result", "spent");
+      const composed = rendered?.composed === true;
+      result = composed ? rendered.image : rendered;
+      if (compose && !composed) result = await compose(result);
+      if (!png(result, composed || compose ? cardResultLimit : cardFileLimit)) throw generationError("invalid_result", "spent");
       charge = "spent";
     } catch (error) {
       if (signal?.aborted) return;

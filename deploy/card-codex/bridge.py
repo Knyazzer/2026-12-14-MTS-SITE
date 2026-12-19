@@ -516,21 +516,36 @@ class Bridge:
         original = (folder / "photo.png", folder / "mask.png")
         preview = folder / "review.png"
         candidate = folder / "candidate.png"
+        result_file = folder / "result.png"
+        selected = None
         prompt = PROMPT
         try:
             for attempt in (1, 2):
+                trim_region = job.get("trimRegion")
+                if job.get("review"):
+                    job["attempts"] = attempt
                 inputs = (*original, preview) if attempt == 2 else original
                 result = self.codex_turn(folder, job, prompt, inputs, min(deadline, time.monotonic() + 240))
                 if not png_size(result):
                     raise Problem(422, "invalid_result")
                 charge = job["charge"] = "spent"
                 if not job.get("review"):
-                    (folder / "result.png").write_bytes(result)
+                    result_file.write_bytes(result)
                     state, reason = "ready", None
                     break
                 candidate.write_bytes(result)
                 del result
-                mask_mismatch = self.wait_for_preview(folder, job, attempt, deadline)
+                try:
+                    mask_mismatch = self.wait_for_preview(folder, job, attempt, deadline)
+                except Problem as error:
+                    if error.code == "quality_check_unavailable" and selected is None:
+                        # The worker can still validate and compose this candidate when it downloads it.
+                        os.replace(candidate, result_file)
+                        selected = (attempt, trim_region)
+                    raise
+                if not mask_mismatch:
+                    os.replace(candidate, result_file)
+                    selected = (attempt, trim_region)
                 started = time.monotonic()
                 try:
                     text = self.codex_turn(folder, job, REVIEW_PROMPT, (*original, preview),
@@ -541,16 +556,18 @@ class Bridge:
                 if mask_mismatch and defect in ("none", "uncertain"):
                     defect, box = "clothing", [0, 0, 1000, 1000]
                 print(json.dumps({"event": "card_codex_review", "jobId": job["id"], "attempt": attempt,
-                                  "defect": defect, "durationMs": round((time.monotonic() - started) * 1000)}),
+                                  "defect": defect, "region": box if defect in REPAIR else None,
+                                  "maskMismatch": mask_mismatch, "durationMs": round((time.monotonic() - started) * 1000)}),
                       flush=True)
                 if defect == "none":
-                    os.replace(candidate, folder / "result.png")
-                    state, reason = "ready", None
+                    reason = None
                     break
                 if defect == "uncertain":
-                    raise Problem(503, "quality_check_unavailable")
+                    reason = "quality_check_unavailable"
+                    break
                 if attempt == 2 or deadline - time.monotonic() < 45:
-                    raise Problem(422, "quality_rejected")
+                    reason = "mask_mismatch" if mask_mismatch else "quality_rejected"
+                    break
                 if defect == "background":
                     job["trimRegion"] = box
                 job["repairReason"] = defect
@@ -566,6 +583,14 @@ class Bridge:
         finally:
             with self.lock:
                 try:
+                    if selected is not None:
+                        attempt, trim_region = selected
+                        job.update(attempt=attempt, qualityOutcome="fallback" if reason else "passed", qualityReason=reason)
+                        if trim_region is None:
+                            job.pop("trimRegion", None)
+                        else:
+                            job["trimRegion"] = trim_region
+                        state, reason = "ready", None
                     self.finish_job(folder, job, state, reason, charge)
                 finally:
                     self.running.pop(job["id"], None)
@@ -672,7 +697,8 @@ class Bridge:
         elapsed = round((job["finished"] - job["created"]) * 1000) if "finished" in job and "created" in job else None
         return {"id": job["id"], "state": job["state"], "reason": job.get("reason"), "charge": job.get("charge"),
                 "profile": job["profile"], "tokens": job.get("tokens"), "elapsedMs": elapsed,
-                **{key: job[key] for key in ("review", "attempt", "trimRegion", "repairReason") if key in job}}
+                **{key: job[key] for key in ("review", "attempt", "attempts", "trimRegion", "repairReason",
+                                             "qualityOutcome", "qualityReason") if key in job}}
 
     def job(self, job_id, image=False, attempt=None):
         folder = self.jobs / job_id
