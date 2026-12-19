@@ -31,7 +31,7 @@ export function createCardCodexBridge(key) {
   });
   return {
     call,
-    async render(source, { jobId, providerId, record, recordTokens, signal }) {
+    async render(source, { jobId, providerId, record, recordTokens, report, signal }) {
       const deadline = AbortSignal.timeout(5 * 60 * 1000);
       const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
       const path = "/jobs/" + jobId;
@@ -41,9 +41,12 @@ export function createCardCodexBridge(key) {
         let allBusy = true;
         for (let attempt = 0; attempt < 4; attempt++) {
           // The remote job has the same UUID across transport retries.
+          const submitStarted = performance.now();
           const response = await call(path, { method: "POST", body, signal: stop,
             headers: { "Content-Type": "application/octet-stream" } }).catch(() => null);
           const status = response?.status;
+          report?.("bridge_submit", response?.ok ? "ok" : status === 429 ? "busy" : "failed",
+            { attempt: attempt + 1, status, durationMs: Math.round(performance.now() - submitStarted) });
           allBusy &&= status === 429;
           if (response?.ok) {
             const job = await response.json();
@@ -64,14 +67,19 @@ export function createCardCodexBridge(key) {
       } else if (providerId !== jobId) {
         throw generationError("provider_timeout", "uncertain");
       }
+      let polls = 0, pollErrors = 0;
       while (!stop.aborted) {
+        polls++;
         const response = await call(path, { signal: stop }).catch(() => null);
         if (response?.ok) {
           const job = await response.json();
           if (job.id !== jobId) throw generationError("provider_timeout", "uncertain");
           recordTokens?.(job.tokens);
-          if (job.state === "failed") throw generationError(job.reason, job.charge);
-          if (job.state === "ready") {
+          if (job.state === "ready" || job.state === "failed") {
+            report?.("bridge_processing", job.state === "ready" ? "ok" : "failed",
+              { durationMs: job.elapsedMs, polls, pollErrors });
+            if (job.state === "failed") throw generationError(job.reason, job.charge);
+            const downloadStarted = performance.now();
             try {
               const file = await call(path + "/image", { signal: stop });
               const size = Number(file.headers.get("content-length"));
@@ -79,17 +87,28 @@ export function createCardCodexBridge(key) {
                 await file.body?.cancel();
                 throw Error("Invalid image length");
               }
-              return Buffer.from(await file.arrayBuffer());
+              const image = Buffer.from(await file.arrayBuffer());
+              report?.("bridge_download", "ok", { resultBytes: image.length,
+                durationMs: Math.round(performance.now() - downloadStarted) });
+              return image;
             } catch {
+              report?.("bridge_download", "failed", { durationMs: Math.round(performance.now() - downloadStarted) });
               throw generationError("invalid_result", "spent");
             }
           }
         } else {
+          pollErrors++;
           await response?.body?.cancel();
-          if (response?.status === 404) throw generationError("provider_timeout", "uncertain");
+          if (response?.status === 404) {
+            report?.("bridge_processing", "missing", { polls, pollErrors });
+            throw generationError("provider_timeout", "uncertain");
+          }
         }
-        await sleep(2500, undefined, { signal: stop });
+        await sleep(2500, undefined, { signal: stop }).catch((error) => {
+          if (!stop.aborted) throw error;
+        });
       }
+      report?.("bridge_processing", signal?.aborted ? "cancelled" : "timeout", { polls, pollErrors });
       throw generationError("provider_timeout", "uncertain");
     },
   };

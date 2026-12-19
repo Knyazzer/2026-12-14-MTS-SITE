@@ -5,7 +5,7 @@ import { mergeCardClothing } from "./card-image.mjs";
 
 const operation = "card_generation";
 const admissionLock = "card-generation/admission";
-const defaultConcurrency = 4;
+export const defaultCardConcurrency = 4;
 const queueCapacity = 100;
 const mediaCapacity = 256;
 const maxForecastMs = 5 * 60 * 1000;
@@ -97,14 +97,15 @@ export async function cardCodexUsage(db, profile, now = Date.now()) {
 }
 
 async function estimateGenerationMs(db, profile, now) {
-  if (typeof profile !== "string" || !uuid.test(profile)) return initialGenerationMs;
+  if (typeof profile !== "string" || !uuid.test(profile)) return { serviceMs: initialGenerationMs, samples: 0, observed: false };
   const { samples, p95 } = await db.get(`SELECT count(*) AS samples,
     percentile_disc(0.95) WITHIN GROUP (ORDER BY duration) AS p95 FROM (
       SELECT finished_at-started_at AS duration FROM card_generation_jobs
       WHERE codex_profile=? AND state='ready' AND started_at IS NOT NULL AND finished_at>=?
       ORDER BY finished_at DESC LIMIT 50
     ) recent`, profile, now - 30 * 60 * 1000);
-  return Number(samples) >= 5 && Number(p95) > 0 ? Number(p95) : initialGenerationMs;
+  const observed = Number(samples) >= 5 && Number(p95) > 0;
+  return { serviceMs: observed ? Number(p95) : initialGenerationMs, samples: Number(samples), observed };
 }
 
 const selected = "id,state,reason,expires,created,started_at,finished_at,admin_test,charge,layout,card_entry";
@@ -149,22 +150,28 @@ export async function reserveCardGeneration(db, {
   await db.lock(admissionLock);
   const previous = await db.get(`SELECT ${selected} FROM card_generation_jobs WHERE author=? AND input_hash=?`, author, inputHash);
   if (previous && !(retry && previous.state === "failed" && previous.charge === "none")) return view(db, previous, now);
+  const mode = adminTest ? "admin" : "participant";
+  const admission = { audience: mode };
+  const requireCapacity = (allowed, message, http, publicCode, retryAfter) => {
+    if (!allowed) throw Object.assign(Error(message), { http, publicCode, retryAfter, cardAdmission: admission });
+  };
   const active = await db.get("SELECT 1 FROM card_generation_jobs WHERE author=? AND state IN ('queued','processing') LIMIT 1", author);
-  check(!active, "Предыдущее фото ещё обрабатывается", 409);
-  if (!adminTest) check(await cardPhotosRemaining(db, author) > 0, "Твои 5 генераций уже использованы", 429);
+  requireCapacity(!active, "Предыдущее фото ещё обрабатывается", 409, "CARD_REQUEST_ACTIVE");
+  if (!adminTest) requireCapacity(await cardPhotosRemaining(db, author) > 0, "Твои 5 генераций уже использованы", 429, "CARD_PHOTO_LIMIT");
   const { waiting, running, reserved, spent, uncertain, stored } = await counts(db);
-  if (!adminTest) check(limit > spent + uncertain + reserved, "Лимит генераций закончился", 429);
-  check(waiting < queueCapacity && waiting + running + stored < mediaCapacity,
-    "В очереди пока нет места. Попробуй чуть позже.", 429);
+  Object.assign(admission, { waiting, running, stored });
+  if (!adminTest) requireCapacity(limit > spent + uncertain + reserved, "Лимит генераций закончился", 429, "CARD_CAMPAIGN_LIMIT");
+  requireCapacity(waiting < queueCapacity && waiting + running + stored < mediaCapacity,
+    "В очереди пока нет места. Попробуй чуть позже.", 429, "CARD_QUEUE_FULL");
   if (capacity) {
-    check(capacity.slots > 0, "Обработка фото временно недоступна. Попробуй чуть позже.", 503);
-    const generationMs = await estimateGenerationMs(db, capacity.profile, now);
+    admission.slots = capacity.slots;
+    requireCapacity(capacity.slots > 0, "Обработка фото временно недоступна. Попробуй чуть позже.", 503, "CARD_PROVIDER_DOWN");
+    const estimate = await estimateGenerationMs(db, capacity.profile, now);
     const waves = Math.ceil((waiting + running + 1) / capacity.slots);
-    if (waves * generationMs + deliveryBufferMs > maxForecastMs) {
-      throw Object.assign(Error("По текущей нагрузке открытка займёт больше пяти минут. Попробуй чуть позже."), {
-        http: 429, publicCode: "CARD_WAIT_LIMIT", retryAfter: Math.min(60, Math.ceil(generationMs / 1000)),
-      });
-    }
+    const forecastMs = waves * estimate.serviceMs + deliveryBufferMs;
+    Object.assign(admission, estimate, { forecastMs });
+    requireCapacity(forecastMs <= maxForecastMs, "По текущей нагрузке открытка займёт больше пяти минут. Попробуй чуть позже.",
+      429, "CARD_WAIT_LIMIT", Math.min(60, Math.ceil(estimate.serviceMs / 1000)));
   }
   const row = previous
     ? await db.get(`UPDATE card_generation_jobs SET state='queued', created=?, expires=?, source=?, provider_id=NULL,
@@ -173,7 +180,7 @@ export async function reserveCardGeneration(db, {
     : await db.get(`INSERT INTO card_generation_jobs (id,author,input_hash,state,created,expires,source,admin_test,layout)
       VALUES (?,?,?,'queued',?,?,?,?,?::jsonb) RETURNING ${selected}`,
     randomUUID(), author, inputHash, now, now + queueLifetime, source, adminTest, JSON.stringify(layout));
-  return { ...await view(db, row, now), queued: true };
+  return { ...await view(db, row, now), queued: true, admission };
 }
 
 export async function cardGenerationStatus(db, author, id) {
@@ -201,48 +208,62 @@ export async function cardGenerationForSave(db, author, id, admin, now = Date.no
 }
 
 export async function pruneCardGenerations(db, now = Date.now()) {
-  await db.run(`UPDATE card_generation_jobs SET state='failed', reason='expired', source=NULL, finished_at=?
+  const queued = await db.run(`UPDATE card_generation_jobs SET state='failed', reason='expired', source=NULL, finished_at=?
     WHERE state='queued' AND expires<=?`, now, now);
-  await db.run(`UPDATE card_generation_jobs SET state='failed', reason='provider_timeout', charge='uncertain',
+  const leases = await db.run(`UPDATE card_generation_jobs SET state='failed', reason='provider_timeout', charge='uncertain',
     source=NULL, lease_until=NULL, lease_id=NULL, finished_at=?
     WHERE state='processing' AND lease_until<=? AND (provider_id IS NULL OR expires<=?)`, now, now, now);
-  await db.run("UPDATE card_generation_jobs SET result=NULL WHERE result IS NOT NULL AND expires<=?", now);
+  const images = await db.run("UPDATE card_generation_jobs SET result=NULL WHERE result IS NOT NULL AND expires<=?", now);
+  return { expired_queue: queued.changes, expired_lease: leases.changes, expired_image: images.changes };
+}
+
+export function reportCardCleanup(metrics, changed) {
+  for (const [result, count] of Object.entries(changed)) {
+    if (!count) continue;
+    metrics?.inc("card_cleanup_" + result, count);
+    console.log(JSON.stringify({ event: "card_cleanup", result, count }));
+  }
 }
 
 async function leaseJobs(store, concurrency, now) {
   return store.transaction(false, async (db) => {
     await db.lock(admissionLock);
-    await pruneCardGenerations(db, now);
+    const cleaned = await pruneCardGenerations(db, now);
     const active = await db.get("SELECT count(*) AS n FROM card_generation_jobs WHERE state='processing' AND lease_until>?", now);
     const slots = Math.max(0, concurrency - Number(active.n));
-    if (!slots) return [];
-    return db.all(`WITH next AS (
+    if (!slots) return { jobs: [], cleaned };
+    const jobs = await db.all(`WITH next AS (
       SELECT id FROM card_generation_jobs
       WHERE (state='queued' AND (retry_at IS NULL OR retry_at<=?))
         OR (state='processing' AND provider_id IS NOT NULL AND lease_until<=?)
       ORDER BY created,id LIMIT ? FOR UPDATE SKIP LOCKED
     )
     UPDATE card_generation_jobs j SET state='processing', lease_id=?, lease_until=?, started_at=COALESCE(j.started_at,?)
-    FROM next WHERE j.id=next.id RETURNING j.id,j.lease_id,j.source,j.provider_id,j.created,j.started_at`,
+    FROM next WHERE j.id=next.id RETURNING j.id,j.lease_id,j.source,j.provider_id,j.created,j.started_at,j.admin_test`,
     now, now, slots, randomUUID(), now + leaseLifetime, now);
+    return { jobs, cleaned };
   });
 }
 
 export const generationError = (reason, charge = "none") => Object.assign(Error(reason), { generationReason: reason, charge });
 
-export async function processCardGenerations({ store, render, metrics, concurrency = defaultConcurrency, signal }) {
+export async function processCardGenerations({ store, render, metrics, concurrency = defaultCardConcurrency, signal }) {
   if (signal?.aborted) return 0;
-  const jobs = await leaseJobs(store, concurrency, Date.now());
+  const { jobs, cleaned } = await leaseJobs(store, concurrency, Date.now());
+  reportCardCleanup(metrics, cleaned);
   await Promise.all(jobs.map(async (job) => {
     const started = Number(job.started_at);
-    if (!job.provider_id) stage(metrics, operation, "queue", "dequeued", { jobId: job.id, durationMs: started - Number(job.created) });
+    const report = (step, outcome, details) => stage(metrics, operation, step, outcome,
+      { jobId: job.id, audience: job.admin_test ? "admin" : "participant", ...details });
+    if (!job.provider_id) report("queue", "dequeued", { durationMs: started - Number(job.created) });
+    else report("queue", "resumed", { providerId: job.provider_id });
     const record = async (providerId, profile = null) => {
       await store.transaction(false, async (db) => {
         const { changes } = await db.run("UPDATE card_generation_jobs SET provider_id=?,codex_profile=? WHERE id=? AND lease_id=?",
           providerId, typeof profile === "string" && uuid.test(profile) ? profile : null, job.id, job.lease_id);
         if (!changes) throw generationError("provider_timeout", "uncertain");
       });
-      stage(metrics, operation, "provider", "accepted", { jobId: job.id, providerId, durationMs: Date.now() - started });
+      report("provider", "accepted", { providerId, durationMs: Date.now() - started });
     };
     let result, reason = null, charge, tokens = null;
     const recordTokens = (value) => {
@@ -251,12 +272,17 @@ export async function processCardGenerations({ store, render, metrics, concurren
     try {
       const source = job.source && unpackCardGeneration(job.source);
       result = await render(source, {
-        jobId: job.id, providerId: job.provider_id, record, recordTokens, signal,
+        jobId: job.id, providerId: job.provider_id, record, recordTokens, report, signal,
       });
       if (!png(result)) throw generationError("invalid_result", "spent");
       if (source) {
-        result = await mergeCardClothing(source, result).catch(() => { throw generationError("invalid_result", "spent"); });
+        const mergeStarted = performance.now();
+        result = await mergeCardClothing(source, result).catch(() => {
+          report("merge", "failed", { durationMs: Math.round(performance.now() - mergeStarted) });
+          throw generationError("invalid_result", "spent");
+        });
         if (!png(result, cardResultLimit)) throw generationError("invalid_result", "spent");
+        report("merge", "ok", { durationMs: Math.round(performance.now() - mergeStarted), resultBytes: result.length });
       }
       charge = "spent";
     } catch (error) {
@@ -266,7 +292,7 @@ export async function processCardGenerations({ store, render, metrics, concurren
         const updated = await store.transaction(false, (db) => db.run(`UPDATE card_generation_jobs SET
           state='queued', started_at=NULL, lease_until=NULL, lease_id=NULL, retry_at=?
           WHERE id=? AND lease_id=? AND provider_id IS NULL`, retryAt, job.id, job.lease_id));
-        if (updated.changes) stage(metrics, operation, "queue", "deferred", { jobId: job.id, reason: "provider_busy" });
+        if (updated.changes) report("queue", "deferred", { reason: "provider_busy", retryAt });
         return;
       }
       reason = reasons.has(error?.generationReason) ? error.generationReason : "provider_timeout";
@@ -281,8 +307,10 @@ export async function processCardGenerations({ store, render, metrics, concurren
       result ? "ready" : "failed", reason, charge, result ?? null, finished + resultLifetime, finished, tokens, job.id, job.lease_id);
       return updated.changes > 0;
     });
-    if (saved) stage(metrics, operation, "generation", result ? "ok" : "failed",
-      { jobId: job.id, reason, charge, durationMs: finished - started });
+    if (saved) {
+      report("generation", result ? "ok" : "failed", { reason, charge, tokens, durationMs: finished - started });
+      report("time_to_result", result ? "ok" : "failed", { durationMs: finished - Number(job.created) });
+    } else report("generation", "lease_lost", {});
   }));
   return jobs.length;
 }
@@ -292,9 +320,13 @@ export function startCardGenerationWorker(options) {
   // Keep independent batches in flight. PostgreSQL enforces the limit across processes.
   const batches = new Set();
   const tick = () => {
-    if (batches.size >= (options.concurrency ?? defaultConcurrency)) return;
+    if (batches.size >= (options.concurrency ?? defaultCardConcurrency)) return;
     const batch = processCardGenerations({ ...options, signal: controller.signal })
-      .catch(() => options.metrics?.inc("card_generation_worker_errors"))
+      .catch((error) => {
+        options.metrics?.inc("card_generation_worker_errors");
+        const code = /^[0-9A-Z_]{1,32}$/.test(error?.code ?? "") ? error.code : "WORKER_ERROR";
+        console.error(JSON.stringify({ event: "card_generation_worker_error", code }));
+      })
       .finally(() => batches.delete(batch));
     batches.add(batch);
   };

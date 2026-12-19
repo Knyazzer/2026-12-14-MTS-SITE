@@ -7,7 +7,7 @@ import { createMailSender, startWorker, maintain } from "./mail.mjs";
 import { startDeliveryReports } from "./mail-delivery-report.mjs";
 import { connect, diagnostics } from "./services.mjs";
 import { configuredAdmins } from "./auth.mjs";
-import { generationLimit, pruneCardGenerations, startCardGenerationWorker } from "./card-generation.mjs";
+import { defaultCardConcurrency, generationLimit, pruneCardGenerations, reportCardCleanup, startCardGenerationWorker } from "./card-generation.mjs";
 import { createIdeogramRenderer } from "./ideogram.mjs";
 import { cardAccountServer, codexConcurrency, createCardAccountClient, createCardCapacityClient,
   createCardCodexBridge, createCardImageDeleteClient } from "./card-codex.mjs";
@@ -32,7 +32,7 @@ async function start() {
   const cardGenerationLimit = generationLimit(env.MTS_CARD_GENERATION_LIMIT);
   const codexProvider = env.MTS_CARD_PROVIDER === "codex";
   const cardBridge = role === "card-worker" && codexProvider ? createCardCodexBridge(env.MTS_CARD_CODEX_BRIDGE_KEY) : null;
-  const cardConcurrency = cardBridge ? codexConcurrency(env.MTS_CARD_CODEX_CONCURRENCY) : undefined;
+  const cardConcurrency = cardBridge ? codexConcurrency(env.MTS_CARD_CODEX_CONCURRENCY) : defaultCardConcurrency;
   const cardAccount = role === "api" && codexProvider ? createCardAccountClient(env.MTS_CARD_CODEX_CONTROL_KEY) : null;
   const deps = await connect(role, env.MTS_DATABASE_URL, env.MTS_REDIS_URL);
   const store = postgresStore({ ...deps, key });
@@ -76,12 +76,13 @@ async function start() {
   let pruning;
   const expire = () => {
     pruning ??= store.transaction(false, pruneCardGenerations)
+      .then((changed) => reportCardCleanup(deps.metrics, changed))
       .catch(() => deps.metrics.inc("card_generation_cleanup_errors"))
       .finally(() => { pruning = undefined; });
   };
   const cardCleanup = role === "worker" ? setInterval(expire, 60000) : undefined;
   if (service.server) await serve(service.server, Number(env.PORT ?? 8080));
-  const internal = diagnostics(deps, role);
+  const internal = diagnostics(deps, role, { cardConcurrency, cardBridge });
   await serve(internal, 9091);
   console.log("MTS ready", role);
   let closing = false;
