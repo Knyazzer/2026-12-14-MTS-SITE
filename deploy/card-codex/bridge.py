@@ -19,10 +19,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MAX_IMAGE = 3 * 1024 * 1024
 MAX_EVENT = 16 * 1024 * 1024
+MAX_CONCURRENCY = 30
 RESULT_TTL = 900
 RECORD_TTL = 3600
+QUOTA_TTL = 30
 DEVICE_URL = "https://auth.openai.com/codex/device"
 IDENTIFIER = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+THREAD_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 OWNER = re.compile(r"[0-9a-f]{64}")
 CODE = re.compile(r"[A-Z0-9]{3,8}(?:-[A-Z0-9]{3,8}){1,2}")
 PROMPT = (
@@ -55,6 +58,33 @@ def png_size(data):
     return (width, height) if 32 <= width <= 2048 and 32 <= height <= 2048 else None
 
 
+def quota_view(result):
+    buckets = result.get("rateLimitsByLimitId") or {}
+    if not isinstance(buckets, dict):
+        buckets = {}
+    if isinstance(result.get("rateLimits"), dict):
+        fallback = result["rateLimits"]
+        limit = fallback.get("limitId")
+        buckets = {limit if isinstance(limit, str) else "codex": fallback, **buckets}
+    windows = []
+    for limit in ("codex", "image_gen", "imagegen_premium"):
+        bucket = buckets.get(limit)
+        if not isinstance(bucket, dict):
+            continue
+        for kind in ("primary", "secondary"):
+            window = bucket.get(kind)
+            if not isinstance(window, dict):
+                continue
+            used = window.get("usedPercent")
+            if type(used) not in (int, float) or not 0 <= used <= 100:
+                continue
+            minutes, resets = window.get("windowDurationMins"), window.get("resetsAt")
+            windows.append({"limit": limit, "window": kind, "usedPercent": used,
+                            "minutes": minutes if type(minutes) is int and minutes > 0 else None,
+                            "resetsAt": resets if type(resets) is int and 0 < resets < 10**11 else None})
+    return {"checkedAt": int(time.time() * 1000), "windows": windows}
+
+
 class AppServer:
     def __init__(self, executable, profile, cwd):
         self.proc = subprocess.Popen(
@@ -65,59 +95,95 @@ class AppServer:
             env={"PATH": "/usr/bin:/bin", "HOME": str(profile), "CODEX_HOME": str(profile), "LANG": "C.UTF-8"},
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
-        self.messages = queue.Queue(maxsize=32)
-        self.notices = []
+        self.notifications = queue.Queue(maxsize=32)
+        self.requests = {}
+        self.threads = {}
+        self.lock = threading.Lock()
+        self.write_lock = threading.Lock()
         self.sequence = 0
-        self.closed = False
+        self.closed = threading.Event()
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
         try:
-            while not self.closed:
+            while not self.closed.is_set():
                 line = self.proc.stdout.readline(MAX_EVENT + 1)
                 if not line or len(line) > MAX_EVENT:
                     break
-                self.messages.put(json.loads(line), timeout=5)
+                item = json.loads(line)
+                del line
+                method = item.get("method")
+                if method and "id" in item:
+                    self.send({"id": item["id"], "error": {"code": -32601, "message": "Unsupported request"}})
+                    continue
+                params = item.get("params") or {}
+                with self.lock:
+                    if "id" in item:
+                        inbox = self.requests.get(item["id"])
+                    elif method == "account/login/completed":
+                        inbox = self.notifications
+                    elif (method in ("turn/completed", "thread/tokenUsage/updated") or
+                          method == "item/completed" and params.get("item", {}).get("type") == "imageGeneration"):
+                        inbox = self.threads.get(params.get("threadId"))
+                    else:
+                        inbox = None
+                if inbox is not None:
+                    if method == "item/completed":
+                        # The PNG is already on disk. Keep its path only in the event queue.
+                        params["item"] = {"type": "imageGeneration", "savedPath": params["item"].get("savedPath")}
+                    inbox.put_nowait(item)
         except (OSError, ValueError, queue.Full):
             pass
         finally:
-            try:
-                self.messages.put(None, timeout=1)
-            except queue.Full:
-                pass
+            self.closed.set()
+            with self.lock:
+                for inbox in (self.notifications, *self.requests.values(), *self.threads.values()):
+                    try:
+                        inbox.put_nowait(None)
+                    except queue.Full:
+                        pass
 
     def send(self, value):
-        self.proc.stdin.write(json.dumps(value).encode() + b"\n")
-        self.proc.stdin.flush()
-
-    def receive(self, deadline):
-        while True:
-            item = self.messages.get(timeout=max(0.01, deadline - time.monotonic()))
-            if item is None:
+        with self.write_lock:
+            if self.closed.is_set():
                 raise RuntimeError("codex_disconnected")
-            if "id" in item and "method" in item:
-                self.send({"id": item["id"], "error": {"code": -32601, "message": "Unsupported request"}})
-                continue
-            return item
+            self.proc.stdin.write(json.dumps(value).encode() + b"\n")
+            self.proc.stdin.flush()
+
+    @staticmethod
+    def receive(inbox, deadline):
+        item = inbox.get(timeout=max(0.01, deadline - time.monotonic()))
+        if item is None:
+            raise RuntimeError("codex_disconnected")
+        return item
 
     def call(self, method, params, timeout=18):
-        self.sequence += 1
-        self.send({"id": self.sequence, "method": method, "params": params})
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            item = self.receive(deadline)
-            if item.get("id") == self.sequence:
-                if "error" in item:
-                    raise RuntimeError("codex_request_rejected")
-                return item["result"]
-            if item.get("method"):
-                self.notices.append(item)
-                if len(self.notices) > 256:
-                    raise RuntimeError("codex_notification_limit")
-        raise TimeoutError("codex_request_timeout")
+        inbox = queue.Queue(maxsize=1)
+        with self.lock:
+            self.sequence += 1
+            request_id = self.sequence
+            self.requests[request_id] = inbox
+        try:
+            self.send({"id": request_id, "method": method, "params": params})
+            item = self.receive(inbox, time.monotonic() + timeout)
+            if "error" in item:
+                raise RuntimeError("codex_request_rejected")
+            return item["result"]
+        finally:
+            with self.lock:
+                self.requests.pop(request_id, None)
 
-    def event(self, deadline):
-        return self.notices.pop(0) if self.notices else self.receive(deadline)
+    def watch(self, thread_id):
+        with self.lock:
+            self.threads[thread_id] = queue.Queue(maxsize=64)
+
+    def event(self, deadline, thread_id=None):
+        inbox = self.notifications if thread_id is None else self.threads[thread_id]
+        return self.receive(inbox, deadline)
+
+    def unwatch(self, thread_id):
+        with self.lock:
+            self.threads.pop(thread_id, None)
 
     def initialize(self):
         self.call("initialize", {"clientInfo": {"name": "mts_cards", "version": "1.0.0"},
@@ -125,18 +191,19 @@ class AppServer:
         self.send({"method": "initialized"})
 
     def close(self):
-        self.closed = True
-        if self.proc.poll() is None:
-            self.proc.terminate()
-            try:
-                self.proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-                self.proc.wait()
+        with self.write_lock:
+            self.closed.set()
+            if self.proc.poll() is None:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+                    self.proc.wait()
 
 
 class Bridge:
-    def __init__(self, state, executable, factory=AppServer):
+    def __init__(self, state, executable, factory=AppServer, concurrency=1):
         self.state = state
         self.executable = executable
         self.factory = factory
@@ -148,8 +215,13 @@ class Bridge:
         self.active = None
         self.login = None
         self.login_running = set()
-        self.running = None
+        self.running = {}
+        self.concurrency = concurrency
         self.lock = threading.RLock()
+        self.sessions = {}
+        self.session_lock = threading.Lock()
+        self.quota_cache = {}
+        self.quota_reading = set()
         if self.active_file.exists():
             active = json.loads(self.active_file.read_text())
             if IDENTIFIER.fullmatch(active["profile"]) and (self.profiles / active["profile"]).is_dir():
@@ -165,18 +237,66 @@ class Bridge:
             if job["state"] == "running":
                 self.finish_job(folder, job, "failed", "provider_timeout", "uncertain")
         self.prune()
+        for profile in self.profiles.iterdir():
+            generated = profile / "generated_images"
+            if IDENTIFIER.fullmatch(profile.name) and generated.is_dir() and generated.resolve() == generated:
+                shutil.rmtree(generated)
 
-    def account(self, owner):
+    def session(self, profile):
+        with self.session_lock:
+            app = self.sessions.get(profile.name)
+            if app and not app.closed.is_set():
+                return app
+            if app:
+                app.close()
+            app = self.factory(self.executable, profile, self.jobs)
+            try:
+                app.initialize()
+            except BaseException:
+                app.close()
+                raise
+            self.sessions[profile.name] = app
+            return app
+
+    def limits(self, profile):
         with self.lock:
-            current = None
-            if self.active:
-                current = {key: self.active[key] for key in ("email", "planType", "connectedAt")}
+            if not self.active or self.active["profile"] != profile:
+                return None
+            cached = self.quota_cache.get(profile)
+            if cached and time.monotonic() < cached[0]:
+                return cached[1]
+            if profile in self.quota_reading:
+                return cached[1] if cached else None
+            self.quota_reading.add(profile)
+        snapshot = None
+        try:
+            snapshot = quota_view(self.session(self.profiles / profile).call("account/rateLimits/read", {}, timeout=5))
+        except (OSError, RuntimeError, TimeoutError, queue.Empty, ValueError, KeyError):
+            pass
+        finally:
+            with self.lock:
+                self.quota_cache[profile] = (time.monotonic() + QUOTA_TTL, snapshot)
+                self.quota_reading.discard(profile)
+        return snapshot
+
+    def account(self, owner, include_quota=False):
+        with self.lock:
+            profile = self.active and self.active["profile"]
+            current = self.active and {key: self.active[key] for key in ("email", "planType", "connectedAt")}
             pending = None
             if self.login:
                 pending = {"state": self.login["state"]}
                 if self.login["owner"] == owner:
                     pending.update({key: self.login[key] for key in ("code", "url", "expiresAt", "error")})
-            return {"active": current, "pending": pending}
+            result = {"active": current, "pending": pending, "concurrency": self.concurrency}
+        if include_quota and profile:
+            result["profile"] = profile
+            result["quota"] = self.limits(profile)
+        return result
+
+    def capacity(self):
+        with self.lock:
+            return {"slots": self.concurrency, "profile": self.active["profile"]} if self.active else {"slots": 0}
 
     def begin_login(self, owner):
         with self.lock:
@@ -269,7 +389,7 @@ class Bridge:
                 return self.view(job)
             if not self.active:
                 raise Problem(409, "account_required")
-            if self.running:
+            if len(self.running) >= self.concurrency:
                 raise Problem(429, "busy")
             folder.mkdir(mode=0o700, exist_ok=True)
             (folder / "photo.png").write_bytes(photo)
@@ -277,20 +397,22 @@ class Bridge:
             job = {"id": job_id, "digest": digest, "profile": self.active["profile"], "state": "running",
                    "created": time.time()}
             atomic_json(folder / "job.json", job)
-            self.running = job
+            self.running[job_id] = job
             threading.Thread(target=self.render, args=(folder, job), daemon=True).start()
             return self.view(job)
 
     def render(self, folder, job):
-        app = None
-        submitted = False
+        app, thread, turn = None, None, None
+        submitted, terminal = False, False
         state, reason, charge = "failed", "provider_rejected", "none"
         profile = self.profiles / job["profile"]
         try:
-            app = self.factory(self.executable, profile, folder)
-            app.initialize()
+            app = self.session(profile)
             thread = app.call("thread/start", {"cwd": str(folder), "approvalPolicy": "never",
                                                "sandbox": "read-only", "ephemeral": True})["thread"]["id"]
+            if not isinstance(thread, str) or not THREAD_ID.fullmatch(thread):
+                raise ValueError("invalid_thread")
+            app.watch(thread)
             submitted = True
             turn = app.call("turn/start", {"threadId": thread, "input": [
                 {"type": "text", "text": PROMPT, "text_elements": []},
@@ -301,15 +423,21 @@ class Bridge:
             completed = False
             deadline = time.monotonic() + 240
             while time.monotonic() < deadline:
-                event = app.event(deadline)
+                event = app.event(deadline, thread)
                 params = event.get("params", {})
                 item = params.get("item", {})
-                if (event.get("method") == "item/completed" and params.get("turnId") == turn
-                        and item.get("type") == "imageGeneration" and item.get("savedPath")):
-                    file = Path(item["savedPath"]).resolve()
-                    if file.is_relative_to(profile / "generated_images") and file.stat().st_size <= MAX_IMAGE:
-                        result = file.read_bytes()
-                if event.get("method") == "turn/completed" and params.get("turn", {}).get("id") == turn:
+                method = event.get("method")
+                if params.get("turnId") == turn:
+                    if method == "thread/tokenUsage/updated":
+                        tokens = params.get("tokenUsage", {}).get("total", {}).get("totalTokens")
+                        if type(tokens) is int and 0 <= tokens <= 10**9:
+                            job["tokens"] = max(job.get("tokens", 0), tokens)
+                    if method == "item/completed" and item.get("type") == "imageGeneration" and item.get("savedPath"):
+                        file = Path(item["savedPath"]).resolve()
+                        if file.is_relative_to(profile / "generated_images" / thread) and file.stat().st_size <= MAX_IMAGE:
+                            result = file.read_bytes()
+                if method == "turn/completed" and params.get("turn", {}).get("id") == turn:
+                    terminal = True
                     completed = params["turn"].get("status") == "completed"
                     break
             if completed and result and png_size(result):
@@ -321,15 +449,37 @@ class Bridge:
             if submitted:
                 reason, charge = "provider_timeout", "uncertain"
         finally:
-            if app:
-                app.close()
-            with self.lock:
-                self.finish_job(folder, job, state, reason, charge)
-                self.running = None
-                generated = profile / "generated_images"
-                if generated.is_dir() and not generated.is_symlink():
+            if app and isinstance(thread, str) and THREAD_ID.fullmatch(thread):
+                if submitted and not terminal:
+                    self.interrupt(app, thread, turn)
+                app.unwatch(thread)
+                try:
+                    app.call("thread/unsubscribe", {"threadId": thread}, timeout=2)
+                except (OSError, RuntimeError, TimeoutError, queue.Empty):
+                    pass
+                generated = profile / "generated_images" / thread
+                if generated.is_dir() and not generated.is_symlink() and generated.resolve() == generated:
                     shutil.rmtree(generated, ignore_errors=True)
+            with self.lock:
+                try:
+                    self.finish_job(folder, job, state, reason, charge)
+                finally:
+                    self.running.pop(job["id"], None)
             self.prune()
+
+    @staticmethod
+    def interrupt(app, thread, turn):
+        if turn:
+            try:
+                app.call("turn/interrupt", {"threadId": thread, "turnId": turn}, timeout=3)
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    event = app.event(deadline, thread)
+                    if event.get("method") == "turn/completed" and event.get("params", {}).get("turn", {}).get("id") == turn:
+                        return
+            except (OSError, RuntimeError, TimeoutError, queue.Empty):
+                pass
+        app.close()
 
     def finish_job(self, folder, job, state, reason, charge):
         (folder / "photo.png").unlink(missing_ok=True)
@@ -340,7 +490,8 @@ class Bridge:
 
     @staticmethod
     def view(job):
-        return {"id": job["id"], "state": job["state"], "reason": job.get("reason"), "charge": job.get("charge")}
+        return {"id": job["id"], "state": job["state"], "reason": job.get("reason"), "charge": job.get("charge"),
+                "profile": job["profile"], "tokens": job.get("tokens")}
 
     def job(self, job_id, image=False):
         folder = self.jobs / job_id
@@ -355,11 +506,28 @@ class Bridge:
                 return file.read_bytes()
             return self.view(job)
 
+    def delete_image(self, job_id):
+        folder = self.jobs / job_id
+        with self.lock:
+            path = folder / "job.json"
+            if path.is_file() and json.loads(path.read_text())["state"] == "running":
+                raise Problem(409, "job_running")
+            for name in ("photo.png", "mask.png", "result.png"):
+                (folder / name).unlink(missing_ok=True)
+            return {"deleted": True}
+
     def prune(self):
         with self.lock:
-            keep = self.login_running | {entry["profile"] for entry in (self.active, self.running) if entry}
+            keep = self.login_running | self.quota_reading | {entry["profile"] for entry in self.running.values()}
+            if self.active:
+                keep.add(self.active["profile"])
             for entry in self.profiles.iterdir():
                 if IDENTIFIER.fullmatch(entry.name) and entry.name not in keep and entry.is_dir() and not entry.is_symlink():
+                    with self.session_lock:
+                        app = self.sessions.pop(entry.name, None)
+                        if app:
+                            app.close()
+                    self.quota_cache.pop(entry.name, None)
                     shutil.rmtree(entry)
             now = time.time()
             for entry in self.jobs.iterdir():
@@ -377,18 +545,21 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def dispatch(self, post):
+    def dispatch(self, method):
+        get, post = method == "GET", method == "POST"
         path = urlsplit(self.path).path
-        if not post and path == "/healthz":
+        if get and path == "/healthz":
             return 200, {"ok": True}
         if not hmac.compare_digest(self.headers.get("Authorization", "").encode("latin-1"), self.server.authorization):
             raise Problem(401, "unauthorized")
         self.connection.settimeout(15)
         bridge = self.server.bridge
+        if get and path == "/v1/capacity":
+            return 200, bridge.capacity()
         owner = self.headers.get("X-MTS-Admin", "")
         if path.startswith("/v1/account") and OWNER.fullmatch(owner):
-            if not post and path == "/v1/account":
-                return 200, bridge.account(owner)
+            if get and path == "/v1/account":
+                return 200, bridge.account(owner, include_quota=True)
             if post and path == "/v1/account/login":
                 return 202, bridge.begin_login(owner)
             if post and path == "/v1/account/cancel":
@@ -396,9 +567,11 @@ class Handler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/v1/jobs/(" + IDENTIFIER.pattern + r")(/image)?", path)
         if match:
             job_id, image = match.groups()
-            if not post:
+            if get:
                 return 200, bridge.job(job_id, image=bool(image))
-            if not image:
+            if method == "DELETE" and image:
+                return 200, bridge.delete_image(job_id)
+            if post and not image:
                 size = self.headers.get("Content-Length", "")
                 if not size.isdecimal() or not 70 <= int(size) <= MAX_IMAGE + 4:
                     raise Problem(413, "invalid_size")
@@ -408,9 +581,9 @@ class Handler(BaseHTTPRequestHandler):
                 return 202, bridge.submit(job_id, body)
         raise Problem(404, "not_found")
 
-    def handle_request(self, post):
+    def handle_request(self, method):
         try:
-            status, body = self.dispatch(post)
+            status, body = self.dispatch(method)
         except Problem as error:
             status, body = error.status, {"error": error.code}
         except (OSError, ValueError, RuntimeError):
@@ -429,13 +602,18 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def do_GET(self):
-        self.handle_request(False)
+        self.handle_request("GET")
 
     def do_POST(self):
-        self.handle_request(True)
+        self.handle_request("POST")
+
+    def do_DELETE(self):
+        self.handle_request("DELETE")
 
 
 class Server(ThreadingHTTPServer):
+    request_queue_size = 64
+
     def __init__(self, port, bridge, key):
         super().__init__(("127.0.0.1", port), Handler)
         self.bridge = bridge
@@ -455,9 +633,12 @@ if __name__ == "__main__":
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--codex", required=True)
     parser.add_argument("--key-file", type=Path, required=True)
+    parser.add_argument("--concurrency", type=int, default=os.environ.get("MTS_CARD_CODEX_CONCURRENCY", "1"))
     args = parser.parse_args()
+    if not 1 <= args.concurrency <= MAX_CONCURRENCY:
+        parser.error(f"--concurrency must be between 1 and {MAX_CONCURRENCY}")
     service_key = args.key_file.read_text(encoding="ascii").strip()
     if not re.fullmatch(r"[a-f0-9]{64}", service_key):
         raise SystemExit("Invalid bridge credential")
-    with Server(args.port, Bridge(args.state.resolve(), args.codex), service_key) as server:
+    with Server(args.port, Bridge(args.state.resolve(), args.codex, concurrency=args.concurrency), service_key) as server:
         server.serve_forever()

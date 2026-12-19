@@ -38,7 +38,7 @@ export async function editor(db, context) {
   }
   if (!post && path === "/admin/api/card-generation") {
     return send({ ...await cardGenerationStats(db, context.cardGenerationLimit),
-      enabled: db.pg && context.cardGenerationEnabled });
+      enabled: db.pg && context.cardGenerationEnabled, adminEnabled: db.pg && context.cardGenerationAdminEnabled });
   }
   if (post && path === "/admin/api/user-reset-advent") {
     await db.lock("admin-roles");

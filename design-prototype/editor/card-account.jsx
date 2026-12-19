@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { adminPreviewPath } from "./shared.mjs";
 
 const signInUrl = "https://auth.openai.com/codex/device";
+const quotaNames = { codex: "Codex", image_gen: "Генерация изображений", imagegen_premium: "Генерация изображений Premium" };
+const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
+const resetTime = new Intl.DateTimeFormat("ru-RU", {
+  day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Moscow",
+});
 
 export function CardGenerationSettings({ api, onSessionExpired }) {
   const [settings, showSettings] = useState(null);
@@ -8,33 +14,81 @@ export function CardGenerationSettings({ api, onSessionExpired }) {
 
   useEffect(() => {
     let active = true;
-    api("card-generation").then((value) => {
+    const refresh = () => api("card-generation").then((value) => {
       if (active) showSettings(value);
     }).catch((error) => {
       if (!active) return;
       if (error.status === 401) onSessionExpired();
       else setUnavailable(true);
     });
-    return () => { active = false; };
+    refresh();
+    const timer = setInterval(() => { if (!document.hidden) refresh(); }, 30000);
+    return () => { active = false; clearInterval(timer); };
   }, [api, onSessionExpired]);
 
   return (
     <section className="paper stack cardSettings" aria-labelledby="card-settings-title">
       <h2 id="card-settings-title">Генерация открыток</h2>
       {settings ? (
-        <dl className="cardSettingsDetails">
-          <div>
-            <dt>Приём заявок на замену одежды</dt>
-            <dd>{settings.enabled ? "Включён" : "Выключен"}</dd>
-          </div>
-          <div>
-            <dt>Лимит кампании</dt>
-            <dd>{settings.limit ? settings.limit.toLocaleString("ru-RU") : "Не задан"}</dd>
-          </div>
-        </dl>
+        <>
+          <dl className="cardSettingsDetails">
+            <div>
+              <dt>Приём заявок от участников</dt>
+              <dd>{settings.enabled ? "Включён" : "Выключен"}</dd>
+            </div>
+            <div>
+              <dt>Лимит кампании</dt>
+              <dd>{settings.limit ? settings.limit.toLocaleString("ru-RU") : "Не задан"}</dd>
+            </div>
+            <div>
+              <dt>Обработка и очередь</dt>
+              <dd>{settings.running} в работе · {settings.waiting} ждут</dd>
+            </div>
+          </dl>
+          {settings.adminEnabled && <a className="link" href={adminPreviewPath + "?door=6"}>Проверить генерацию в окошке №6</a>}
+        </>
       ) : <p role="status">{unavailable ? "Не удалось получить состояние генерации." : "Проверяем состояние генерации…"}</p>}
       <CardAccount api={api} onSessionExpired={onSessionExpired} />
     </section>
+  );
+}
+
+function CodexUsage({ quota, usage, concurrency }) {
+  return (
+    <div className="stack">
+      <dl className="cardSettingsDetails">
+        <div>
+          <dt>Параллельных заданий</dt>
+          <dd>{Number.isInteger(concurrency) ? concurrency : "—"}</dd>
+        </div>
+        <div>
+          <dt>Токены CLI на открытки за 24 часа</dt>
+          <dd>{usage?.tokens == null ? "Нет данных" : number.format(usage.tokens)}</dd>
+          {usage?.jobs > 0 && <small>Данные по {usage.measured} из {usage.jobs} заданий этого профиля</small>}
+        </div>
+        {usage?.p95Ms != null && <div>
+          <dt>Время для 95% фото от постановки в очередь</dt>
+          <dd>{number.format(usage.p95Ms / 1000)} с</dd>
+          <small>По {usage.ready} готовым фото за 24 часа</small>
+        </div>}
+      </dl>
+      <h4>Общие лимиты аккаунта</h4>
+      {quota?.windows?.length ? (
+        <>
+          <dl className="cardSettingsDetails">
+            {quota.windows.map(({ limit, window, usedPercent, minutes, resetsAt }) => (
+              <div key={limit + "/" + window}>
+                <dt>{quotaNames[limit]}{minutes ? " · " + number.format(minutes >= 60 ? minutes / 60 : minutes) +
+                  (minutes >= 60 ? " ч" : " мин") : window === "secondary" ? " · второй лимит" : ""}</dt>
+                <dd>Занято {number.format(usedPercent)}% · осталось {number.format(100 - usedPercent)}%</dd>
+                {resetsAt && <small>Сброс {resetTime.format(new Date(resetsAt * 1000))} МСК</small>}
+              </div>
+            ))}
+          </dl>
+          <small>Обновлено {resetTime.format(new Date(quota.checkedAt))} МСК</small>
+        </>
+      ) : <p>CLI пока не показал данные о лимитах.</p>}
+    </div>
   );
 }
 
@@ -80,16 +134,17 @@ function CardAccount({ api, onSessionExpired }) {
     };
   }, [load]);
   const waiting = ["starting", "waiting"].includes(account?.pending?.state);
+  const connected = Boolean(account?.active);
   useEffect(() => {
-    if (!waiting || busy) return;
+    if ((!waiting && !connected) || busy) return;
     const refresh = () => { if (!document.hidden) load(); };
-    const timer = setInterval(refresh, 3000);
+    const timer = setInterval(refresh, waiting ? 3000 : 30000);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [waiting, busy, load]);
+  }, [waiting, connected, busy, load]);
   if (account?.enabled === false || (!account && !error)) return null;
   const pending = account?.pending;
   const active = account?.active;
@@ -101,6 +156,7 @@ function CardAccount({ api, onSessionExpired }) {
         <p role="status">{active ? <>Подключён <strong>{active.email}</strong>{active.planType && " · " + active.planType}</>
           : "Аккаунт пока не подключён."}</p>
       )}
+      {active && <CodexUsage quota={account.quota} usage={account.usage} concurrency={account.concurrency} />}
       {error && <p role="alert">{error}</p>}
       {pending?.state === "starting" && <p role="status">Получаем код устройства…</p>}
       {pending?.state === "waiting" && pending.url === signInUrl && pending.code && (

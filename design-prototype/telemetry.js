@@ -1,6 +1,7 @@
 export function startInteraction(operation, parentId) {
+  const preview = globalThis.document?.querySelector?.('meta[name="radio-admin-preview"][content="1"]');
   const enabled = globalThis.document?.querySelector?.('meta[name="radio-accounts"][content="email"]') &&
-    !globalThis.document?.querySelector?.('meta[name="radio-admin-preview"][content="1"]') ||
+    (!preview || /^card_(prepare|mask|generate|ready|download)$/.test(operation)) ||
     /^\/admin\/?$/.test(globalThis.location?.pathname ?? "");
   const id = enabled ? parentId ?? globalThis.crypto?.randomUUID?.() : undefined;
   const start = performance.now();

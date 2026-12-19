@@ -9,7 +9,8 @@ import { connect, diagnostics } from "./services.mjs";
 import { configuredAdmins } from "./auth.mjs";
 import { generationLimit, pruneCardGenerations, startCardGenerationWorker } from "./card-generation.mjs";
 import { createIdeogramRenderer } from "./ideogram.mjs";
-import { cardAccountServer, createCardAccountClient, createCardCodexBridge } from "./card-codex.mjs";
+import { cardAccountServer, codexConcurrency, createCardAccountClient, createCardCapacityClient,
+  createCardCodexBridge, createCardImageDeleteClient } from "./card-codex.mjs";
 
 async function serve(server, port) {
   server.listen(port, "0.0.0.0");
@@ -31,6 +32,7 @@ async function start() {
   const cardGenerationLimit = generationLimit(env.MTS_CARD_GENERATION_LIMIT);
   const codexProvider = env.MTS_CARD_PROVIDER === "codex";
   const cardBridge = role === "card-worker" && codexProvider ? createCardCodexBridge(env.MTS_CARD_CODEX_BRIDGE_KEY) : null;
+  const cardConcurrency = cardBridge ? codexConcurrency(env.MTS_CARD_CODEX_CONCURRENCY) : undefined;
   const cardAccount = role === "api" && codexProvider ? createCardAccountClient(env.MTS_CARD_CODEX_CONTROL_KEY) : null;
   const deps = await connect(role, env.MTS_DATABASE_URL, env.MTS_REDIS_URL);
   const store = postgresStore({ ...deps, key });
@@ -40,16 +42,19 @@ async function start() {
       store, metrics: deps.metrics,
       publicOrigin: origin, accounts, initialAdmins, mailWebhookKey: env.MTS_UNISENDER_WEBHOOK_KEY,
       cardAccount,
+      cardCapacity: codexProvider ? createCardCapacityClient(env.MTS_CARD_CODEX_CONTROL_KEY) : null,
+      deleteCardImage: codexProvider ? createCardImageDeleteClient(env.MTS_CARD_CODEX_CONTROL_KEY) : null,
       cardGenerationLimit, cardGenerationEnabled: accounts && cardGenerationLimit > 0 && env.MTS_CARD_GENERATION_ENABLED === "1",
+      cardGenerationAdminEnabled: accounts && codexProvider,
     });
     service = { server, close: () => new Promise(resolve => server.close(resolve)) };
   } else if (role === "gateway") service = await startGateway({ ...deps, origin, accounts, initialAdmins });
   else if (role === "relay") service = await startRelay(deps);
   else if (role === "card-worker") {
     const render = cardBridge?.render ?? createIdeogramRenderer(env.MTS_IDEOGRAM_API_KEY);
-    const worker = startCardGenerationWorker({ store, render, metrics: deps.metrics, ...(cardBridge ? { concurrency: 1 } : {}) });
+    const worker = startCardGenerationWorker({ store, render, metrics: deps.metrics, concurrency: cardConcurrency });
     if (cardBridge) {
-      const control = cardAccountServer(cardBridge, env.MTS_CARD_CODEX_CONTROL_KEY);
+      const control = cardAccountServer(cardBridge, env.MTS_CARD_CODEX_CONTROL_KEY, cardConcurrency);
       await serve(control, 9092);
       service = { async close() { await Promise.all([worker.close(), new Promise(resolve => control.close(resolve))]); } };
     } else {

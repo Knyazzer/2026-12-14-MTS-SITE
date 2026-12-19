@@ -1034,7 +1034,8 @@ button.aired {
   padding: 16px 0 0;
   border-top: 1px solid var(--line);
 }
-.cardAccount h3 {
+.cardAccount h3,
+.cardAccount h4 {
   margin: 0;
 }
 .cardAccount .actions {

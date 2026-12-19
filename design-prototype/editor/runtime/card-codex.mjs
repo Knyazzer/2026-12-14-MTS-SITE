@@ -6,10 +6,18 @@ import { check } from "./common.mjs";
 
 export const cardAccountPath = "/admin/api/card-account";
 const controlAddress = "http://card-worker:9092";
+const capacityPath = "/capacity";
 const bridgeOrigin = "https://agent-api.knzteam.ru";
 const bridgePath = bridgeOrigin + "/mts-card-codex/v1";
 const keyPattern = /^[a-f0-9]{64}$/;
+const jobImagePath = /^\/jobs\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/image$/;
 const accountActions = new Map([["connect", "/account/login"], ["cancel", "/account/cancel"]]);
+
+export function codexConcurrency(value) {
+  const count = Number(value ?? 1);
+  if (!Number.isInteger(count) || count < 1 || count > 30) throw Error("Проверьте MTS_CARD_CODEX_CONCURRENCY");
+  return count;
+}
 
 function request(url, { signal, ...options } = {}) {
   const timeout = AbortSignal.timeout(15000);
@@ -23,7 +31,7 @@ export function createCardCodexBridge(key) {
   });
   return {
     call,
-    async render(source, { jobId, providerId, record, signal }) {
+    async render(source, { jobId, providerId, record, recordTokens, signal }) {
       const deadline = AbortSignal.timeout(5 * 60 * 1000);
       const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
       const path = "/jobs/" + jobId;
@@ -40,17 +48,17 @@ export function createCardCodexBridge(key) {
           if (response?.ok) {
             const job = await response.json();
             if (job.id !== jobId) break;
-            await record(jobId);
+            await record(jobId, job.profile);
             accepted = true;
             break;
           }
           await response?.body?.cancel();
+          if (allBusy) throw Object.assign(generationError("provider_busy"), { requeue: true });
           if (status === 409) throw generationError("account_required");
           if (status && status < 500 && status !== 429) throw generationError("provider_rejected");
           if (attempt < 3) await sleep(2000 * (attempt + 1), undefined, { signal: stop });
         }
         if (!accepted) {
-          if (allBusy) throw generationError("provider_busy");
           throw generationError("provider_timeout", "uncertain");
         }
       } else if (providerId !== jobId) {
@@ -60,6 +68,8 @@ export function createCardCodexBridge(key) {
         const response = await call(path, { signal: stop }).catch(() => null);
         if (response?.ok) {
           const job = await response.json();
+          if (job.id !== jobId) throw generationError("provider_timeout", "uncertain");
+          recordTokens?.(job.tokens);
           if (job.state === "failed") throw generationError(job.reason, job.charge);
           if (job.state === "ready") {
             try {
@@ -104,7 +114,43 @@ export function createCardAccountClient(key) {
   };
 }
 
-export function cardAccountServer(bridge, key) {
+export function createCardCapacityClient(key) {
+  if (!keyPattern.test(key ?? "")) throw Error("Нужен MTS_CARD_CODEX_CONTROL_KEY");
+  let cached, expires = 0, pending;
+  return () => {
+    if (Date.now() < expires) return Promise.resolve(cached);
+    pending ??= request(controlAddress + capacityPath, { signal: AbortSignal.timeout(3000),
+      headers: { Authorization: "Bearer " + key } })
+      .then(async (response) => {
+        if (!response.ok) return { slots: 0 };
+        const state = await response.json();
+        return Number.isInteger(state.slots) && state.slots >= 0 && state.slots <= 30 ? state : { slots: 0 };
+      })
+      .catch(() => ({ slots: 0 }))
+      .then((state) => {
+        cached = state;
+        expires = Date.now() + (state.slots ? 10000 : 2000);
+        return state;
+      })
+      .finally(() => { pending = undefined; });
+    return pending;
+  };
+}
+
+export function createCardImageDeleteClient(key) {
+  if (!keyPattern.test(key ?? "")) throw Error("Нужен MTS_CARD_CODEX_CONTROL_KEY");
+  return async (jobId) => {
+    const path = "/jobs/" + jobId + "/image";
+    check(jobImagePath.test(path), "Некорректный номер задания");
+    const deleted = await request(controlAddress + path, { method: "DELETE", signal: AbortSignal.timeout(6000),
+      headers: { Authorization: "Bearer " + key } })
+      .then(async (response) => response.ok && (await response.json()).deleted === true)
+      .catch(() => false);
+    check(deleted, "Не удалось удалить временный файл открытки. Попробуй ещё раз.", 503);
+  };
+}
+
+export function cardAccountServer(bridge, key, concurrency = 1) {
   if (!keyPattern.test(key ?? "")) throw Error("Нужен MTS_CARD_CODEX_CONTROL_KEY");
   const credential = Buffer.from("Bearer " + key);
   return createServer(async (req, res) => {
@@ -113,15 +159,46 @@ export function cardAccountServer(bridge, key) {
       res.end(JSON.stringify(body));
     };
     const supplied = Buffer.from(req.headers.authorization ?? "");
+    if (supplied.length !== credential.length || !timingSafeEqual(supplied, credential))
+      return send(401, { error: "unauthorized" });
+    if (req.method === "DELETE" && jobImagePath.test(req.url)) {
+      try {
+        const response = await bridge.call(req.url, { method: "DELETE", signal: AbortSignal.timeout(4000) });
+        return send(response.status, await response.json());
+      } catch {
+        return send(503, { error: "unavailable" });
+      }
+    }
+    if (req.method === "GET" && req.url === capacityPath) {
+      try {
+        const response = await bridge.call(capacityPath, { signal: AbortSignal.timeout(2000) });
+        if (response.status === 404) {
+          const error = await response.json();
+          return error.error === "not_found" ? send(200, { slots: 1 }) : send(503, { slots: 0 });
+        }
+        if (!response.ok) {
+          await response.body?.cancel();
+          return send(503, { slots: 0 });
+        }
+        const state = await response.json();
+        const slots = Number.isInteger(state.slots) && state.slots > 0 ? Math.min(concurrency, state.slots) : 0;
+        return send(200, { slots, profile: state.profile });
+      } catch {
+        return send(503, { slots: 0 });
+      }
+    }
     const owner = req.headers["x-mts-admin"];
-    if (supplied.length !== credential.length || !timingSafeEqual(supplied, credential) ||
-      typeof owner !== "string" || !keyPattern.test(owner)) return send(401, { error: "unauthorized" });
+    if (typeof owner !== "string" || !keyPattern.test(owner)) return send(401, { error: "unauthorized" });
     const allowed = req.method === "GET" && req.url === "/account" ||
       req.method === "POST" && [...accountActions.values()].includes(req.url);
     if (!allowed) return send(404, { error: "not_found" });
     try {
       const response = await bridge.call(req.url, { method: req.method, headers: { "X-MTS-Admin": owner } });
-      return send(response.status, await response.json());
+      const state = await response.json();
+      if (response.ok && req.method === "GET") {
+        state.concurrency = Math.min(concurrency, Number.isInteger(state.concurrency) ? state.concurrency : 1);
+      }
+      return send(response.status, state);
     } catch {
       return send(503, { error: "unavailable" });
     }

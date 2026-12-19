@@ -19,7 +19,7 @@ import { createMailSender } from "./runtime/mail.mjs";
 import { applyMailDelivery, mailWebhookPath, readMailDelivery } from "./runtime/mail-webhook.mjs";
 import { saveMailRequest } from "./runtime/mail-history.mjs";
 import { operationFor, operationId, stage } from "./runtime/operations.mjs";
-import { cardGenerationPath, cardGenerationImagePath, cardRequestLimit } from "./runtime/card-generation.mjs";
+import { cardCodexUsage, cardGenerationPath, cardGenerationImagePath, cardRequestLimit } from "./runtime/card-generation.mjs";
 import { cardAccountPath } from "./runtime/card-codex.mjs";
 import { adminPreviewPath, phaseAt, queues, siteDocuments, documentUrl, maxDocumentBytes } from "./shared.mjs";
 import { publicDelivery, withAdminPreview } from "./delivery.mjs";
@@ -73,7 +73,8 @@ function previewSocket(server, publicOrigin, authorizeAdmin) {
 
 export function editorServer(folder, { publicOrigin, sendParticipantMail,
   accounts = Boolean(sendParticipantMail), store, metrics, initialAdmins = new Set(), mailWebhookKey,
-  cardGenerationLimit = 0, cardGenerationEnabled = false, cardAccount } = {}) {
+  cardGenerationLimit = 0, cardGenerationEnabled = false, cardGenerationAdminEnabled = false, cardAccount, cardCapacity,
+  deleteCardImage } = {}) {
   if (publicOrigin) {
     const url = new URL(publicOrigin);
     check(url.protocol === "https:" && url.origin === publicOrigin, "Нужен канонический HTTPS-адрес");
@@ -218,9 +219,10 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
           "Запрос отклонен",
           403,
         );
-      if (cardGenerationSubmit) check(cardGenerationEnabled, "Замена одежды пока недоступна", 503);
       const release = admit(req);
       try {
+        if (cardGenerationSubmit && !cardGenerationEnabled)
+          check(cardGenerationAdminEnabled && await authorizeAdmin(req.headers), "Замена одежды пока недоступна", 503);
         if (!post && adminPreview) {
           check(await authorizeAdmin(req.headers), "Войдите на сайт с аккаунтом администратора", 401);
           return send(deliver?.adminPreview ?? withAdminPreview(localSite()), "text/html; charset=utf-8");
@@ -237,7 +239,9 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
             action = (await body(req, 256)).action;
             check(["connect", "cancel"].includes(action), "Проверьте действие");
           }
-          return send(await cardAccount(admin.hash, action));
+          const { profile, ...state } = await cardAccount(admin.hash, action);
+          if (!post && profile) state.usage = await database.transaction(true, (db) => cardCodexUsage(db, profile));
+          return send(state);
         }
         const cookies = [];
         const queuedMail = [];
@@ -264,13 +268,14 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
             if (b.kind === "answers" && answerRounds.includes(b.round)) operation += "_" + b.round;
           }
         }
+        const capacity = cardGenerationSubmit ? await cardCapacity?.() : null;
         const read = !post || ["/local/state", "/local/mail-status", "/local/account-link", "/local/telemetry"].includes(path);
         const result = await database.transaction(read, async (db) => {
           const settings = await db.get("SELECT * FROM settings WHERE id=1");
           const config = JSON.parse(settings.data);
           const context = {
             settings, config, b, post, root, uploadDocument, publicOrigin, accounts, sendParticipantMail, metrics, initialAdmins,
-            cardGenerationLimit, cardGenerationEnabled,
+            cardGenerationLimit, cardGenerationEnabled, cardGenerationAdminEnabled, capacity, deleteCardImage,
             path: post ? path : resource, query: new URLSearchParams(path.split("?")[1]),
             key: req.headers["idempotency-key"], requestId, trace, queuedMail,
             deliveryTracking: Boolean(mailWebhookKey),

@@ -18,7 +18,7 @@ export function admission(metrics) {
     counts[lane] ??= 0;
     if (counts[lane] >= capacity[lane]) {
       metrics?.inc("rejected_" + lane);
-      check(false, "Сервис занят. Повторите позже", 503);
+      throw Object.assign(Error("Сервис занят. Повторите позже"), { http: 503, publicCode: "ADMISSION_BUSY" });
     }
     counts[lane]++;
     return () => counts[lane]--;
