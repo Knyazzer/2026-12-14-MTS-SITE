@@ -8,6 +8,7 @@ import { editorServer } from "../server.mjs";
 import { digest } from "./common.mjs";
 import { diagnostics, instrumentation } from "./services.mjs";
 import { mergeCardClothing } from "./card-image.mjs";
+import { createCardCodexBridge } from "./card-codex.mjs";
 import { saveMedia } from "../../download.js";
 
 test("Склейка использует цвет новой одежды на полупрозрачном крае и закрывает мелкий разрыв", async () => {
@@ -30,8 +31,59 @@ test("Склейка использует цвет новой одежды на 
   assert.deepEqual([...result.subarray(4, 8)], [160, 14, 29, 128]);
   assert.deepEqual([...result.subarray(missing * 4, missing * 4 + 4)], [160, 14, 29, 255]);
   assert.deepEqual([...result.subarray(16 * 4, 17 * 4)], [180, 191, 207, 255]);
+  // Transparent repair pixels can remove background only within the returned region.
+  edited[(17 * 4) + 3] = 0;
+  edited[(19 * 4) + 3] = 0;
+  const trimmed = await sharp(await mergeCardClothing(source, await png(edited, 4), [500, 0, 563, 1000])).raw().toBuffer();
+  assert.equal(trimmed[17 * 4 + 3], 0);
+  assert.equal(trimmed[19 * 4 + 3], 255);
   for (let i = 0; i < mask.length; i++) if (i % width < 10) edited[i * 4 + 3] = 0;
   await assert.rejects(mergeCardClothing(source, await png(edited, 4)), { code: "CARD_MASK_MISMATCH" });
+});
+
+test("Codex получает склеенное фото на проверку и возвращает только одобренную попытку", async (t) => {
+  const jobId = "32654d18-267f-409b-b4bd-4eddf023284f";
+  const trimRegion = [440, 380, 510, 650];
+  const picture = color => sharp({ create: { width: 48, height: 48, channels: 4, background: color } }).png().toBuffer();
+  const original = await picture("#232a3d");
+  const candidate = await picture("#756a55");
+  const approved = await picture("#9d193a");
+  const start = [], reviews = [], composites = [];
+  let state = { id: jobId, state: "candidate", review: 1, attempt: 1 };
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const tail = new URL(url).pathname.split("/jobs/" + jobId)[1];
+    if (!tail && options.method === "POST") {
+      start.push(options.headers["X-MTS-Card-Review"]);
+      return Response.json({ id: jobId }, { status: 202 });
+    }
+    if (!tail) return Response.json(state);
+    if (tail === "/candidate/" + state.attempt) {
+      return new Response(candidate, { headers: { "content-length": String(candidate.length) } });
+    }
+    assert.equal(tail, "/review/" + state.attempt);
+    const current = state.attempt;
+    const { data, info } = await sharp(options.body).raw().toBuffer({ resolveWithObject: true });
+    assert.equal(info.channels, 3);
+    reviews.push([...data.subarray(0, 3)]);
+    state = current === 1 ? { ...state, attempt: 2, trimRegion } : { ...state, state: "ready", tokens: 130 };
+    return Response.json(state, { status: 202 });
+  });
+  const bridge = createCardCodexBridge("a".repeat(64));
+  const receipts = [], usage = [];
+  const result = await bridge.render({ photo: original, mask: original }, {
+    jobId, record: id => receipts.push(id), recordTokens: value => usage.push(value),
+    compose: async (bytes, region) => {
+      assert.deepEqual(bytes, candidate);
+      composites.push(region);
+      return region ? approved : original;
+    },
+  });
+  assert.deepEqual(start, ["1"]);
+  assert.deepEqual(receipts, [jobId]);
+  assert.deepEqual(composites, [undefined, trimRegion]);
+  assert.deepEqual(reviews, [[35, 42, 61], [157, 25, 58]]);
+  assert.deepEqual(result, { image: approved, reviewed: true });
+  assert.equal(usage.at(-1), 130);
 });
 
 test("Метрики открыток отделяют очередь админов от участников и показывают состояние моста", async (t) => {

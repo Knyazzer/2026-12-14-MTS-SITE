@@ -17,7 +17,7 @@ function nearbyClothing(pixel, mask, photo, edited, width, height) {
   return -1;
 }
 
-export async function mergeCardClothing(source, edited) {
+export async function mergeCardClothing(source, edited, trimRegion) {
   const { data: photo, info: { width, height } } = await sharp(source.photo, options)
     .ensureAlpha().toColourspace("srgb").raw().toBuffer({ resolveWithObject: true });
   const [{ data: mask, info: maskInfo }, clothes] = await Promise.all([
@@ -27,6 +27,19 @@ export async function mergeCardClothing(source, edited) {
   ]);
   if (maskInfo.width !== width || maskInfo.height !== height ||
       mask.length * 4 !== photo.length || clothes.length !== photo.length) throw Error("Размер маски не совпадает с фото");
+
+  if (trimRegion) {
+    if (!Array.isArray(trimRegion) || trimRegion.length !== 4 ||
+        !trimRegion.every(n => Number.isInteger(n) && n >= 0 && n <= 1000)) throw Error("Область контура некорректна");
+    const [left, top, right, bottom] = trimRegion.map((value, i) => Math.round(value * (i % 2 ? height : width) / 1000));
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        const alpha = (y * width + x) * 4 + 3;
+        // The repair may remove background within the diagnosed region; it cannot extend the silhouette.
+        photo[alpha] = Math.min(photo[alpha], clothes[alpha]);
+      }
+    }
+  }
 
   let garment = 0, missing = 0;
   for (let pixel = 0; pixel < mask.length; pixel++) {
@@ -58,4 +71,12 @@ export async function mergeCardClothing(source, edited) {
     }
   }
   return sharp(photo, { raw: { width, height, channels: 4 } }).png().toBuffer();
+}
+
+export async function cardReviewPreview(image) {
+  const input = sharp(image, options);
+  const { width, height } = await input.metadata();
+  const scale = Math.min(1, 960 / Math.max(width, height));
+  return input.resize(Math.max(32, Math.round(width * scale)), Math.max(32, Math.round(height * scale)), { fit: "fill" })
+    .flatten({ background: "#c5bff3" }).png().toBuffer();
 }

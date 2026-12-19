@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { cardFileLimit, generationError, packCardGeneration } from "./card-generation.mjs";
+import { cardReviewPreview } from "./card-image.mjs";
 import { check } from "./common.mjs";
 
 export const cardAccountPath = "/admin/api/card-account";
@@ -31,7 +32,7 @@ export function createCardCodexBridge(key) {
   });
   return {
     call,
-    async render(source, { jobId, providerId, record, recordTokens, report, signal }) {
+    async render(source, { jobId, providerId, record, recordTokens, report, signal, compose }) {
       const deadline = AbortSignal.timeout(5 * 60 * 1000);
       const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
       const path = "/jobs/" + jobId;
@@ -43,7 +44,7 @@ export function createCardCodexBridge(key) {
           // The remote job has the same UUID across transport retries.
           const submitStarted = performance.now();
           const response = await call(path, { method: "POST", body, signal: stop,
-            headers: { "Content-Type": "application/octet-stream" } }).catch(() => null);
+            headers: { "Content-Type": "application/octet-stream", ...(compose && { "X-MTS-Card-Review": "1" }) } }).catch(() => null);
           const status = response?.status;
           report?.("bridge_submit", response?.ok ? "ok" : status === 429 ? "busy" : "failed",
             { attempt: attempt + 1, status, durationMs: Math.round(performance.now() - submitStarted) });
@@ -67,6 +68,56 @@ export function createCardCodexBridge(key) {
       } else if (providerId !== jobId) {
         throw generationError("provider_timeout", "uncertain");
       }
+      async function download(suffix) {
+        const started = performance.now();
+        try {
+          const file = await call(path + suffix, { signal: stop });
+          const size = Number(file.headers.get("content-length"));
+          if (!file.ok || !Number.isInteger(size) || size < 33 || size > cardFileLimit) {
+            await file.body?.cancel();
+            throw Error("Invalid image length");
+          }
+          const image = Buffer.from(await file.arrayBuffer());
+          if (image.length !== size) throw Error("Incomplete image");
+          report?.("bridge_download", "ok", { resultBytes: image.length,
+            durationMs: Math.round(performance.now() - started) });
+          return image;
+        } catch {
+          report?.("bridge_download", "failed", { durationMs: Math.round(performance.now() - started) });
+          throw generationError("invalid_result", "spent");
+        }
+      }
+
+      let candidate;
+      async function submitReview({ attempt, review, trimRegion }) {
+        if (review !== 1 || !compose || ![1, 2].includes(attempt)) throw generationError("quality_check_unavailable", "spent");
+        if (candidate?.attempt !== attempt) {
+          const edited = await download("/candidate/" + attempt);
+          const image = await compose(edited, trimRegion).catch(error => {
+            if (error.generationReason !== "mask_mismatch") throw error;
+            return null;
+          });
+          const preview = await cardReviewPreview(image ?? edited).catch(() => {
+            throw generationError("quality_check_unavailable", "spent");
+          });
+          candidate = { attempt, image, preview };
+        }
+        if (!candidate.preview) return;
+        const started = performance.now();
+        const response = await call(path + "/review/" + attempt, {
+          method: "POST", body: candidate.preview, signal: stop, headers: {
+            "Content-Type": "image/png", ...(!candidate.image && { "X-MTS-Mask-Mismatch": "1" }),
+          },
+        }).catch(() => null);
+        report?.("bridge_review_submit", response?.ok ? "ok" : "failed",
+          { attempt, status: response?.status, durationMs: Math.round(performance.now() - started) });
+        await response?.body?.cancel();
+        if (response?.ok) candidate.preview = null;
+        else if (response?.status >= 400 && response.status < 500 && response.status !== 429) {
+          throw generationError("quality_check_unavailable", "spent");
+        }
+      }
+
       let polls = 0, pollErrors = 0;
       while (!stop.aborted) {
         polls++;
@@ -77,25 +128,15 @@ export function createCardCodexBridge(key) {
           recordTokens?.(job.tokens);
           if (job.state === "ready" || job.state === "failed") {
             report?.("bridge_processing", job.state === "ready" ? "ok" : "failed",
-              { durationMs: job.elapsedMs, polls, pollErrors });
+              { durationMs: job.elapsedMs, polls, pollErrors, attempts: job.attempt, repairReason: job.repairReason });
             if (job.state === "failed") throw generationError(job.reason, job.charge);
-            const downloadStarted = performance.now();
-            try {
-              const file = await call(path + "/image", { signal: stop });
-              const size = Number(file.headers.get("content-length"));
-              if (!file.ok || size < 33 || size > cardFileLimit) {
-                await file.body?.cancel();
-                throw Error("Invalid image length");
-              }
-              const image = Buffer.from(await file.arrayBuffer());
-              report?.("bridge_download", "ok", { resultBytes: image.length,
-                durationMs: Math.round(performance.now() - downloadStarted) });
-              return image;
-            } catch {
-              report?.("bridge_download", "failed", { durationMs: Math.round(performance.now() - downloadStarted) });
-              throw generationError("invalid_result", "spent");
-            }
+            if (job.review !== 1) return download("/image");
+            if (!compose || ![1, 2].includes(job.attempt)) throw generationError("quality_check_unavailable", "spent");
+            const image = candidate?.attempt === job.attempt && candidate.image
+              ? candidate.image : await compose(await download("/image"), job.trimRegion);
+            return { image, reviewed: true };
           }
+          if (job.state === "candidate") await submitReview(job);
         } else {
           pollErrors++;
           await response?.body?.cancel();
