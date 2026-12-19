@@ -101,7 +101,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   source.close();
   const sqlitePath = join(dir, "radio.sqlite");
   const { imported, version } = await migrate(owner, { appPassword, sqlitePath });
-  assert.equal(version, "010.sql");
+  assert.equal(version, "011.sql");
   assert.equal(imported.entries, 1);
   assert.equal(imported.map_votes, 1);
   await assert.rejects(migrate(owner, { appPassword, sqlitePath }));

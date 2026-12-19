@@ -82,6 +82,17 @@ export async function cardGenerationStats(db, limit) {
     reserved, waiting, running, spent, uncertain, ready, failed };
 }
 
+export async function cardCodexUsage(db, profile, now = Date.now()) {
+  if (!db.pg || typeof profile !== "string" || !uuid.test(profile)) return null;
+  const { jobs, measured, tokens, ready, p95 } = await db.get(`SELECT count(*) AS jobs,
+    count(codex_tokens) AS measured, sum(codex_tokens) AS tokens,
+    count(*) FILTER (WHERE state='ready') AS ready,
+    percentile_disc(0.95) WITHIN GROUP (ORDER BY finished_at-created) FILTER (WHERE state='ready') AS p95
+    FROM card_generation_jobs WHERE codex_profile=? AND finished_at>=?`, profile, now - 86400000);
+  return { jobs: Number(jobs), measured: Number(measured), tokens: tokens == null ? null : Number(tokens),
+    ready: Number(ready), p95Ms: p95 == null ? null : Number(p95) };
+}
+
 const selected = "id,state,reason,expires,created,started_at,finished_at,admin_test,charge,layout,card_entry";
 async function view(db, row, now = Date.now()) {
   const expiresAt = Number(row.expires);
@@ -133,7 +144,7 @@ export async function reserveCardGeneration(db, {
     "В очереди пока нет места. Попробуй чуть позже.", 429);
   const row = previous
     ? await db.get(`UPDATE card_generation_jobs SET state='queued', created=?, expires=?, source=?, provider_id=NULL,
-      reason=NULL, started_at=NULL, finished_at=NULL, layout=?::jsonb WHERE id=? RETURNING ${selected}`,
+      reason=NULL, started_at=NULL, finished_at=NULL, retry_at=NULL, layout=?::jsonb WHERE id=? RETURNING ${selected}`,
     now, now + queueLifetime, source, JSON.stringify(layout), previous.id)
     : await db.get(`INSERT INTO card_generation_jobs (id,author,input_hash,state,created,expires,source,admin_test,layout)
       VALUES (?,?,?,'queued',?,?,?,?,?::jsonb) RETURNING ${selected}`,
@@ -182,12 +193,13 @@ async function leaseJobs(store, concurrency, now) {
     if (!slots) return [];
     return db.all(`WITH next AS (
       SELECT id FROM card_generation_jobs
-      WHERE state='queued' OR (state='processing' AND provider_id IS NOT NULL AND lease_until<=?)
+      WHERE (state='queued' AND (retry_at IS NULL OR retry_at<=?))
+        OR (state='processing' AND provider_id IS NOT NULL AND lease_until<=?)
       ORDER BY created,id LIMIT ? FOR UPDATE SKIP LOCKED
     )
     UPDATE card_generation_jobs j SET state='processing', lease_id=?, lease_until=?, started_at=COALESCE(j.started_at,?)
     FROM next WHERE j.id=next.id RETURNING j.id,j.lease_id,j.source,j.provider_id,j.created,j.started_at`,
-    now, slots, randomUUID(), now + leaseLifetime, now);
+    now, now, slots, randomUUID(), now + leaseLifetime, now);
   });
 }
 
@@ -199,19 +211,22 @@ export async function processCardGenerations({ store, render, metrics, concurren
   await Promise.all(jobs.map(async (job) => {
     const started = Number(job.started_at);
     if (!job.provider_id) stage(metrics, operation, "queue", "dequeued", { jobId: job.id, durationMs: started - Number(job.created) });
-    const record = async (providerId) => {
+    const record = async (providerId, profile = null) => {
       await store.transaction(false, async (db) => {
-        const { changes } = await db.run("UPDATE card_generation_jobs SET provider_id=? WHERE id=? AND lease_id=?",
-          providerId, job.id, job.lease_id);
+        const { changes } = await db.run("UPDATE card_generation_jobs SET provider_id=?,codex_profile=? WHERE id=? AND lease_id=?",
+          providerId, typeof profile === "string" && uuid.test(profile) ? profile : null, job.id, job.lease_id);
         if (!changes) throw generationError("provider_timeout", "uncertain");
       });
       stage(metrics, operation, "provider", "accepted", { jobId: job.id, providerId, durationMs: Date.now() - started });
     };
-    let result, reason = null, charge;
+    let result, reason = null, charge, tokens = null;
+    const recordTokens = (value) => {
+      if (Number.isSafeInteger(value) && value >= 0 && value <= 1000000000) tokens = value;
+    };
     try {
       const source = job.source && unpackCardGeneration(job.source);
       result = await render(source, {
-        jobId: job.id, providerId: job.provider_id, record, signal,
+        jobId: job.id, providerId: job.provider_id, record, recordTokens, signal,
       });
       if (!png(result)) throw generationError("invalid_result", "spent");
       if (source) {
@@ -221,6 +236,14 @@ export async function processCardGenerations({ store, render, metrics, concurren
       charge = "spent";
     } catch (error) {
       if (signal?.aborted) return;
+      if (error?.requeue && !job.provider_id) {
+        const retryAt = Date.now() + 5000 + Math.floor(Math.random() * 5000);
+        const updated = await store.transaction(false, (db) => db.run(`UPDATE card_generation_jobs SET
+          state='queued', started_at=NULL, lease_until=NULL, lease_id=NULL, retry_at=?
+          WHERE id=? AND lease_id=? AND provider_id IS NULL`, retryAt, job.id, job.lease_id));
+        if (updated.changes) stage(metrics, operation, "queue", "deferred", { jobId: job.id, reason: "provider_busy" });
+        return;
+      }
       reason = reasons.has(error?.generationReason) ? error.generationReason : "provider_timeout";
       charge = error?.charge ?? "uncertain";
       result = null;
@@ -228,8 +251,9 @@ export async function processCardGenerations({ store, render, metrics, concurren
     const finished = Date.now();
     const saved = await store.transaction(false, async (db) => {
       const updated = await db.run(`UPDATE card_generation_jobs SET state=?, reason=?, charge=?, result=?,
-        source=NULL, lease_id=NULL, lease_until=NULL, expires=?, finished_at=? WHERE id=? AND lease_id=?`,
-      result ? "ready" : "failed", reason, charge, result ?? null, finished + resultLifetime, finished, job.id, job.lease_id);
+        source=NULL, lease_id=NULL, lease_until=NULL, expires=?, finished_at=?, codex_tokens=COALESCE(?,codex_tokens)
+        WHERE id=? AND lease_id=?`,
+      result ? "ready" : "failed", reason, charge, result ?? null, finished + resultLifetime, finished, tokens, job.id, job.lease_id);
       return updated.changes > 0;
     });
     if (saved) stage(metrics, operation, "generation", result ? "ok" : "failed",

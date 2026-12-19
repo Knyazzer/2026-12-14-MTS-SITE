@@ -11,6 +11,7 @@ StateDirectory=mts-card-codex
 StateDirectoryMode=0700
 UMask=0077
 LoadCredential=bridge-key:/etc/mts-card-codex/bridge-key
+EnvironmentFile=-/etc/mts-card-codex/runtime.env
 ExecStart=/usr/bin/python3 -IB /srv/mts-card-codex/current/bridge.py --state /var/lib/mts-card-codex --codex /opt/codex-test/bin/codex --key-file ${CREDENTIALS_DIRECTORY}/bridge-key
 Restart=on-failure
 RestartSec=3s

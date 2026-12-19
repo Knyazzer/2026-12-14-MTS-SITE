@@ -19,7 +19,7 @@ import { createMailSender } from "./runtime/mail.mjs";
 import { applyMailDelivery, mailWebhookPath, readMailDelivery } from "./runtime/mail-webhook.mjs";
 import { saveMailRequest } from "./runtime/mail-history.mjs";
 import { operationFor, operationId, stage } from "./runtime/operations.mjs";
-import { cardGenerationPath, cardGenerationImagePath, cardRequestLimit } from "./runtime/card-generation.mjs";
+import { cardCodexUsage, cardGenerationPath, cardGenerationImagePath, cardRequestLimit } from "./runtime/card-generation.mjs";
 import { cardAccountPath } from "./runtime/card-codex.mjs";
 import { adminPreviewPath, phaseAt, queues, siteDocuments, documentUrl, maxDocumentBytes } from "./shared.mjs";
 import { publicDelivery, withAdminPreview } from "./delivery.mjs";
@@ -238,7 +238,9 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
             action = (await body(req, 256)).action;
             check(["connect", "cancel"].includes(action), "Проверьте действие");
           }
-          return send(await cardAccount(admin.hash, action));
+          const { profile, ...state } = await cardAccount(admin.hash, action);
+          if (!post && profile) state.usage = await database.transaction(true, (db) => cardCodexUsage(db, profile));
+          return send(state);
         }
         const cookies = [];
         const queuedMail = [];
