@@ -6,8 +6,11 @@ import { mergeCardClothing } from "./card-image.mjs";
 const operation = "card_generation";
 const admissionLock = "card-generation/admission";
 const defaultConcurrency = 4;
-const queueCapacity = 200;
+const queueCapacity = 100;
 const mediaCapacity = 256;
+const maxForecastMs = 5 * 60 * 1000;
+const initialGenerationMs = 55000;
+const deliveryBufferMs = 5000;
 const resultLifetime = 60 * 60 * 1000;
 const queueLifetime = 4 * 60 * 60 * 1000;
 const leaseLifetime = 6 * 60 * 1000;
@@ -93,6 +96,17 @@ export async function cardCodexUsage(db, profile, now = Date.now()) {
     ready: Number(ready), p95Ms: p95 == null ? null : Number(p95) };
 }
 
+async function estimateGenerationMs(db, profile, now) {
+  if (typeof profile !== "string" || !uuid.test(profile)) return initialGenerationMs;
+  const { samples, p95 } = await db.get(`SELECT count(*) AS samples,
+    percentile_disc(0.95) WITHIN GROUP (ORDER BY duration) AS p95 FROM (
+      SELECT finished_at-started_at AS duration FROM card_generation_jobs
+      WHERE codex_profile=? AND state='ready' AND started_at IS NOT NULL AND finished_at>=?
+      ORDER BY finished_at DESC LIMIT 50
+    ) recent`, profile, now - 30 * 60 * 1000);
+  return Number(samples) >= 5 && Number(p95) > 0 ? Number(p95) : initialGenerationMs;
+}
+
 const selected = "id,state,reason,expires,created,started_at,finished_at,admin_test,charge,layout,card_entry";
 async function view(db, row, now = Date.now()) {
   const expiresAt = Number(row.expires);
@@ -126,7 +140,7 @@ export async function currentCardGeneration(db, author, adminTest, now = Date.no
 }
 
 export async function reserveCardGeneration(db, {
-  author, source, limit, adminTest = false, requestId, layout = {}, retry = false, now = Date.now(),
+  author, source, limit, adminTest = false, requestId, layout = {}, retry = false, capacity, now = Date.now(),
 }) {
   check(db.pg && (adminTest || limit > 0), "Замена одежды пока недоступна", 503);
   if (adminTest) check(typeof requestId === "string" && uuid.test(requestId), "Нужен идентификатор теста", 422);
@@ -142,6 +156,16 @@ export async function reserveCardGeneration(db, {
   if (!adminTest) check(limit > spent + uncertain + reserved, "Лимит генераций закончился", 429);
   check(waiting < queueCapacity && waiting + running + stored < mediaCapacity,
     "В очереди пока нет места. Попробуй чуть позже.", 429);
+  if (capacity) {
+    check(capacity.slots > 0, "Обработка фото временно недоступна. Попробуй чуть позже.", 503);
+    const generationMs = await estimateGenerationMs(db, capacity.profile, now);
+    const waves = Math.ceil((waiting + running + 1) / capacity.slots);
+    if (waves * generationMs + deliveryBufferMs > maxForecastMs) {
+      throw Object.assign(Error("По текущей нагрузке открытка займёт больше пяти минут. Попробуй чуть позже."), {
+        http: 429, publicCode: "CARD_WAIT_LIMIT", retryAfter: Math.min(60, Math.ceil(generationMs / 1000)),
+      });
+    }
+  }
   const row = previous
     ? await db.get(`UPDATE card_generation_jobs SET state='queued', created=?, expires=?, source=?, provider_id=NULL,
       reason=NULL, started_at=NULL, finished_at=NULL, retry_at=NULL, layout=?::jsonb WHERE id=? RETURNING ${selected}`,

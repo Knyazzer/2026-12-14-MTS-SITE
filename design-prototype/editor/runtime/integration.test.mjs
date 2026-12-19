@@ -24,7 +24,7 @@ import { applyMailDelivery } from "./mail-webhook.mjs";
 import { parseDeliveryReport } from "./mail-delivery-report.mjs";
 import { participantMail } from "../participant-code-mail.mjs";
 import { moscowDay } from "../daily-report.mjs";
-import { processCardGenerations } from "./card-generation.mjs";
+import { packCardGeneration, processCardGenerations, reserveCardGeneration } from "./card-generation.mjs";
 
 const origin = "https://mts.test";
 const host = "mts.test";
@@ -176,6 +176,22 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const cardStats = await originalAdmin.send("/admin/api/card-generation");
   assert.equal(cardStats.spent, 0);
   assert.equal(cardStats.ready, 6);
+  const rollbackQueueTest = Error("rollback queue test");
+  await assert.rejects(store.transaction(false, async (db) => {
+    const source = packCardGeneration(photo, mask);
+    const requestId = randomUUID();
+    const enqueue = (index, slots) => reserveCardGeneration(db, {
+      author: "queue-test/" + index, requestId, adminTest: true, source, capacity: { slots },
+    });
+    await assert.rejects(enqueue(1, 0), { http: 503 });
+    const first = await enqueue(1, 1);
+    for (let i = 2; i <= 5; i++) await enqueue(i, 1);
+    await assert.rejects(enqueue(6, 1), { http: 429, message: /больше пяти минут/ });
+    for (let i = 6; i <= 100; i++) await enqueue(i, 30);
+    await assert.rejects(enqueue(101, 30), { http: 429, message: /В очереди пока нет места/ });
+    assert.equal((await enqueue(1, 0)).id, first.id);
+    throw rollbackQueueTest;
+  }), (error) => error === rollbackQueueTest);
   assert.deepEqual(await guest.send("/documents/consent.pdf"), pdf);
   await guest.send("/admin/api/documents/rules", pdf, 401);
   const messages = new Map();

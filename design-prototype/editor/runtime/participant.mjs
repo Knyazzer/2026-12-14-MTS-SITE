@@ -88,7 +88,7 @@ export async function participant(db, context) {
       Number.isInteger(tx) && tx >= 0 && tx < captions.length, "Выбери фон и текст открытки", 422);
     const job = await reserveCardGeneration(db, {
       author, source, limit: context.cardGenerationLimit, adminTest: Boolean(adminTest), requestId: b.requestId,
-      layout: { bg, tx }, retry: b.retry === true,
+      layout: { bg, tx }, retry: b.retry === true, capacity: context.capacity,
     });
     return send(job, undefined, job.queued ? 202 : 200);
   }

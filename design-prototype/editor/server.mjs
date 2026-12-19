@@ -73,7 +73,7 @@ function previewSocket(server, publicOrigin, authorizeAdmin) {
 
 export function editorServer(folder, { publicOrigin, sendParticipantMail,
   accounts = Boolean(sendParticipantMail), store, metrics, initialAdmins = new Set(), mailWebhookKey,
-  cardGenerationLimit = 0, cardGenerationEnabled = false, cardGenerationAdminEnabled = false, cardAccount } = {}) {
+  cardGenerationLimit = 0, cardGenerationEnabled = false, cardGenerationAdminEnabled = false, cardAccount, cardCapacity } = {}) {
   if (publicOrigin) {
     const url = new URL(publicOrigin);
     check(url.protocol === "https:" && url.origin === publicOrigin, "Нужен канонический HTTPS-адрес");
@@ -267,13 +267,14 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
             if (b.kind === "answers" && answerRounds.includes(b.round)) operation += "_" + b.round;
           }
         }
+        const capacity = cardGenerationSubmit ? await cardCapacity?.() : null;
         const read = !post || ["/local/state", "/local/mail-status", "/local/account-link", "/local/telemetry"].includes(path);
         const result = await database.transaction(read, async (db) => {
           const settings = await db.get("SELECT * FROM settings WHERE id=1");
           const config = JSON.parse(settings.data);
           const context = {
             settings, config, b, post, root, uploadDocument, publicOrigin, accounts, sendParticipantMail, metrics, initialAdmins,
-            cardGenerationLimit, cardGenerationEnabled, cardGenerationAdminEnabled,
+            cardGenerationLimit, cardGenerationEnabled, cardGenerationAdminEnabled, capacity,
             path: post ? path : resource, query: new URLSearchParams(path.split("?")[1]),
             key: req.headers["idempotency-key"], requestId, trace, queuedMail,
             deliveryTracking: Boolean(mailWebhookKey),

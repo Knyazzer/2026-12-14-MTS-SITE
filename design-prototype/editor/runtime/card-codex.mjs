@@ -6,6 +6,7 @@ import { check } from "./common.mjs";
 
 export const cardAccountPath = "/admin/api/card-account";
 const controlAddress = "http://card-worker:9092";
+const capacityPath = "/capacity";
 const bridgeOrigin = "https://agent-api.knzteam.ru";
 const bridgePath = bridgeOrigin + "/mts-card-codex/v1";
 const keyPattern = /^[a-f0-9]{64}$/;
@@ -112,6 +113,29 @@ export function createCardAccountClient(key) {
   };
 }
 
+export function createCardCapacityClient(key) {
+  if (!keyPattern.test(key ?? "")) throw Error("Нужен MTS_CARD_CODEX_CONTROL_KEY");
+  let cached, expires = 0, pending;
+  return () => {
+    if (Date.now() < expires) return Promise.resolve(cached);
+    pending ??= request(controlAddress + capacityPath, { signal: AbortSignal.timeout(3000),
+      headers: { Authorization: "Bearer " + key } })
+      .then(async (response) => {
+        if (!response.ok) return { slots: 0 };
+        const state = await response.json();
+        return Number.isInteger(state.slots) && state.slots >= 0 && state.slots <= 30 ? state : { slots: 0 };
+      })
+      .catch(() => ({ slots: 0 }))
+      .then((state) => {
+        cached = state;
+        expires = Date.now() + (state.slots ? 10000 : 2000);
+        return state;
+      })
+      .finally(() => { pending = undefined; });
+    return pending;
+  };
+}
+
 export function cardAccountServer(bridge, key, concurrency = 1) {
   if (!keyPattern.test(key ?? "")) throw Error("Нужен MTS_CARD_CODEX_CONTROL_KEY");
   const credential = Buffer.from("Bearer " + key);
@@ -121,9 +145,28 @@ export function cardAccountServer(bridge, key, concurrency = 1) {
       res.end(JSON.stringify(body));
     };
     const supplied = Buffer.from(req.headers.authorization ?? "");
+    if (supplied.length !== credential.length || !timingSafeEqual(supplied, credential))
+      return send(401, { error: "unauthorized" });
+    if (req.method === "GET" && req.url === capacityPath) {
+      try {
+        const response = await bridge.call(capacityPath, { signal: AbortSignal.timeout(2000) });
+        if (response.status === 404) {
+          const error = await response.json();
+          return error.error === "not_found" ? send(200, { slots: 1 }) : send(503, { slots: 0 });
+        }
+        if (!response.ok) {
+          await response.body?.cancel();
+          return send(503, { slots: 0 });
+        }
+        const state = await response.json();
+        const slots = Number.isInteger(state.slots) && state.slots > 0 ? Math.min(concurrency, state.slots) : 0;
+        return send(200, { slots, profile: state.profile });
+      } catch {
+        return send(503, { slots: 0 });
+      }
+    }
     const owner = req.headers["x-mts-admin"];
-    if (supplied.length !== credential.length || !timingSafeEqual(supplied, credential) ||
-      typeof owner !== "string" || !keyPattern.test(owner)) return send(401, { error: "unauthorized" });
+    if (typeof owner !== "string" || !keyPattern.test(owner)) return send(401, { error: "unauthorized" });
     const allowed = req.method === "GET" && req.url === "/account" ||
       req.method === "POST" && [...accountActions.values()].includes(req.url);
     if (!allowed) return send(404, { error: "not_found" });

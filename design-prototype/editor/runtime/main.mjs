@@ -9,7 +9,7 @@ import { connect, diagnostics } from "./services.mjs";
 import { configuredAdmins } from "./auth.mjs";
 import { generationLimit, pruneCardGenerations, startCardGenerationWorker } from "./card-generation.mjs";
 import { createIdeogramRenderer } from "./ideogram.mjs";
-import { cardAccountServer, codexConcurrency, createCardAccountClient, createCardCodexBridge } from "./card-codex.mjs";
+import { cardAccountServer, codexConcurrency, createCardAccountClient, createCardCapacityClient, createCardCodexBridge } from "./card-codex.mjs";
 
 async function serve(server, port) {
   server.listen(port, "0.0.0.0");
@@ -41,6 +41,7 @@ async function start() {
       store, metrics: deps.metrics,
       publicOrigin: origin, accounts, initialAdmins, mailWebhookKey: env.MTS_UNISENDER_WEBHOOK_KEY,
       cardAccount,
+      cardCapacity: codexProvider ? createCardCapacityClient(env.MTS_CARD_CODEX_CONTROL_KEY) : null,
       cardGenerationLimit, cardGenerationEnabled: accounts && cardGenerationLimit > 0 && env.MTS_CARD_GENERATION_ENABLED === "1",
       cardGenerationAdminEnabled: accounts && codexProvider,
     });

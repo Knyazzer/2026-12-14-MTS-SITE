@@ -294,6 +294,10 @@ class Bridge:
             result["quota"] = self.limits(profile)
         return result
 
+    def capacity(self):
+        with self.lock:
+            return {"slots": self.concurrency, "profile": self.active["profile"]} if self.active else {"slots": 0}
+
     def begin_login(self, owner):
         with self.lock:
             if self.login and self.login["state"] in ("starting", "waiting"):
@@ -539,6 +543,8 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(401, "unauthorized")
         self.connection.settimeout(15)
         bridge = self.server.bridge
+        if not post and path == "/v1/capacity":
+            return 200, bridge.capacity()
         owner = self.headers.get("X-MTS-Admin", "")
         if path.startswith("/v1/account") and OWNER.fullmatch(owner):
             if not post and path == "/v1/account":

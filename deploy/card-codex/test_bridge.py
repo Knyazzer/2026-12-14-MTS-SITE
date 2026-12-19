@@ -203,6 +203,7 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.bridge.account(OWNER)["active"]["email"], "one@example.org")
 
     def test_missing_account_rejects_before_persisting_photo(self):
+        self.assertEqual(self.bridge.capacity(), {"slots": 0})
         with self.assertRaises(Problem) as failure:
             self.bridge.submit(str(uuid.uuid4()), PREPARED)
         self.assertEqual(failure.exception.code, "account_required")
@@ -213,6 +214,7 @@ class BridgeTests(unittest.TestCase):
         profile, login = self.start_login("cards@example.org")
         self.approve(login)
         self.until(lambda: self.bridge.account(OWNER)["active"], bool)
+        self.assertEqual(self.bridge.capacity(), {"slots": 30, "profile": profile.name})
         quota = self.bridge.account(OWNER, include_quota=True)["quota"]
         self.assertEqual([(row["limit"], row["usedPercent"]) for row in quota["windows"]],
                          [("codex", 33), ("image_gen", 12)])
