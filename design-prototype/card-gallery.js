@@ -57,7 +57,7 @@ export function createCardGallery({ h, state, useDemo, Btn, Download, Loader, Er
     }
 
     return h("div", { className: "stack" },
-      heading && s.cards.length > 0 && h("h4", null, heading + " · " + s.cards.length + (admin ? "" : " из 5")),
+      heading && s.cards.length > 0 && h("h4", null, heading + " · " + s.cards.length),
       s.cards.length > 0 && h("div", { className: "thumbs" }, s.cards.map((file, i) =>
         h("div", { key: file },
           h("button", { "aria-label": "Посмотреть открытку " + (i + 1), onClick: () => select(file) },

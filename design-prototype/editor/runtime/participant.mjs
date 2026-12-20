@@ -13,7 +13,7 @@ import { newStarSequence } from "../star-game.mjs";
 import { newPairDeck, validPairSolution } from "../pairs-game.mjs";
 import { newConfettiPlan, validConfettiSolution } from "../confetti-rules.mjs";
 import { newWarmPlan, validWarmSolution } from "../warm-rules.mjs";
-import { newGlobeOrder, validGlobeSolution } from "../globe-rules.mjs";
+import { globePieceCount, legacyGlobePieceCount, newGlobeOrder, validGlobeSolution } from "../globe-rules.mjs";
 import { cardGenerationPath, cardGenerationImagePath, cardGenerationInput, reserveCardGeneration,
   cardGenerationStatus, cardGenerationImage, cardLimitResetAt, cardEntriesRemaining, cardPhotosRemaining, currentCardGeneration,
   cardGenerationForSave } from "./card-generation.mjs";
@@ -97,8 +97,9 @@ export async function participant(db, context) {
     const enabled = db.pg && (adminTest && context.cardGenerationAdminEnabled || open && context.cardGenerationEnabled);
     if (!post) {
       const current = db.pg ? await currentCardGeneration(db, author, Boolean(adminTest)) : null;
-      const remaining = adminTest ? null : Math.min(await cardEntriesRemaining(db, author),
-        db.pg ? await cardPhotosRemaining(db, author) : Infinity);
+      const reset = adminTest ? 0 : await cardLimitResetAt(db, author);
+      const remaining = adminTest ? null : Math.min(await cardEntriesRemaining(db, author, reset),
+        db.pg ? await cardPhotosRemaining(db, author, reset) : Infinity);
       const cards = adminTest && (await all(`SELECT id,data FROM entries
         WHERE author=? AND kind='cards' AND mime='image/jpeg' AND file IS NOT NULL ORDER BY id DESC`, author))
         .map(row => ({ id: row.id, created: JSON.parse(row.data).created }));
@@ -186,7 +187,7 @@ export async function participant(db, context) {
       author,
     ))
       .map((row) => {
-        const { id, kind, status, text, region, category, round, created, consent } = unpack(row);
+        const { id, kind, status, text, region, category, round, created, consent, generationCreated } = unpack(row);
         return {
           id,
           kind,
@@ -197,7 +198,7 @@ export async function participant(db, context) {
           round,
           created,
           ...(kind === "stories" ? { consent: consent === true } : {}),
-          ...(kind === "cards" ? { hasMedia: Boolean(row.has_media) } : {}),
+          ...(kind === "cards" ? { hasMedia: Boolean(row.has_media), generationCreated } : {}),
         };
       });
     const stories = (await all(
@@ -307,13 +308,16 @@ export async function participant(db, context) {
         return send({ won: true });
       check(config.preview || phaseAt(config) === 11, "Игра сейчас закрыта", 409);
       if (b.name === "globeStart") {
-        const order = newGlobeOrder(randomInt);
+        const count = b.pieces === globePieceCount ? globePieceCount : legacyGlobePieceCount;
+        const order = newGlobeOrder(randomInt, count);
         await run("DELETE FROM events WHERE author=? AND name='globeStart'", author);
         await run("INSERT INTO events VALUES(?,?,?,?)", author, "globeStart", JSON.stringify(order), Date.now());
         return send({ order });
       }
-      const saved = await get("SELECT 1 FROM events WHERE author=? AND name='globeStart'", author);
-      check(saved && validGlobeSolution(b.placements), "Результат не подтверждён. Попробуй ещё раз.", 422);
+      const saved = await get("SELECT value FROM events WHERE author=? AND name='globeStart'", author);
+      const order = saved && JSON.parse(saved.value);
+      check(Array.isArray(order) && validGlobeSolution(b.placements, order.length),
+        "Результат не подтверждён. Попробуй ещё раз.", 422);
       await run("INSERT INTO events VALUES(?,?,?,?)", author, "globeWin", "", Date.now());
       await db.emit?.("user:" + author, { type: "mine" });
       return send({ won: true });
@@ -438,7 +442,7 @@ export async function participant(db, context) {
     status: kind === "chat" ? "approved" : "pending",
     ...mediaOf(kind, b.media),
   };
-  const mine = adminCard || ["chat", "air", "greetings"].includes(kind) ? [] : (await all(
+  const mine = ["chat", "air", "greetings", "cards"].includes(kind) ? [] : (await all(
     "SELECT id,kind,author,status,data,rev FROM entries WHERE kind=? AND author=?" + db.forUpdate,
     kind,
     author,
@@ -494,8 +498,12 @@ export async function participant(db, context) {
     row.region = region;
   }
   if (kind === "cards" && !adminCard) {
-    check(await cardEntriesRemaining(db, author) > 0, "Исчерпан лимит открыток");
-    row.created = Math.max(row.created, await cardLimitResetAt(db, author) + 1);
+    const reset = await cardLimitResetAt(db, author);
+    row.created = Math.max(row.created, reset + 1);
+    if (generation) row.generationCreated = Number(generation.created);
+    if (!reset || (row.generationCreated ?? row.created) > reset) {
+      check(await cardEntriesRemaining(db, author, reset) > 0, "Исчерпан лимит открыток");
+    }
   }
   if (kind === "answers") {
     check(answerRounds.includes(b.round));

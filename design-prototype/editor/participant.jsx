@@ -85,7 +85,8 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
     const songs = filter("tracks"),
       stories = filter("stories"),
       traditions = filter("traditions"),
-      cards = filter("cards").filter((card) => card.hasMedia),
+      cardEntries = filter("cards"),
+      cards = cardEntries.filter((card) => card.hasMedia),
       guesses = {};
     filter("answers").forEach((x) => (guesses[x.round] ??= []).push({ ...x, time: time(x.created) }));
     const posts = data.chat.map((x) => ({
@@ -104,7 +105,8 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
       ...(accountLogin ? { cards: cards.map((card) => cardUrl(card.id)),
         cardTimes: cards.map((card) => time(card.created)) } : {}),
       cardLimitReset: data.cardLimitReset || 0,
-      cardLimitRemaining: Math.max(0, 5 - cards.filter(card => !data.cardLimitReset || card.created > data.cardLimitReset).length),
+      cardLimitRemaining: Math.max(0, 5 - cardEntries.filter(card =>
+        !data.cardLimitReset || (card.generationCreated ?? card.created) > data.cardLimitReset).length),
       blocked: data.blocked,
       chatBlocked: data.chatBlocked,
       publishedStories: data.stories,

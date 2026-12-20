@@ -134,26 +134,27 @@ export async function cardLimitResetAt(db, author) {
   return Number(reset) || 0;
 }
 
-export async function cardEntriesRemaining(db, author) {
-  const reset = await cardLimitResetAt(db, author);
-  const created = db.pg ? "(data::jsonb->>'created')::bigint" : "json_extract(data,'$.created')";
+export async function cardEntriesRemaining(db, author, reset) {
+  reset ??= await cardLimitResetAt(db, author);
+  const created = db.pg
+    ? "COALESCE(data::jsonb->>'generationCreated',data::jsonb->>'created')::bigint"
+    : "COALESCE(json_extract(data,'$.generationCreated'),json_extract(data,'$.created'))";
   const { n } = reset
     ? await db.get(`SELECT count(*) AS n FROM entries WHERE kind='cards' AND author=? AND ${created}>?`, author, reset)
     : await db.get("SELECT count(*) AS n FROM entries WHERE kind='cards' AND author=?", author);
   return Math.max(0, cardPhotoLimit - Number(n));
 }
 
-export async function cardPhotosRemaining(db, author) {
-  const reset = await cardLimitResetAt(db, author);
+export async function cardPhotosRemaining(db, author, reset) {
+  reset ??= await cardLimitResetAt(db, author);
   const { n } = await db.get("SELECT count(*) AS n FROM card_generation_jobs WHERE author=? AND NOT admin_test AND charge<>'none' AND created>?", author, reset);
   return Math.max(0, cardPhotoLimit - Number(n));
 }
 
 export async function currentCardGeneration(db, author, adminTest, now = Date.now()) {
-  const reset = adminTest ? 0 : await cardLimitResetAt(db, author);
   const row = await db.get(`SELECT ${selected} FROM card_generation_jobs
-    WHERE author=? AND admin_test=? AND created>? AND card_entry IS NULL AND (state='processing' OR (state IN ('queued','ready') AND expires>?))
-    ORDER BY created DESC,id DESC LIMIT 1`, author, adminTest, reset, now);
+    WHERE author=? AND admin_test=? AND card_entry IS NULL AND (state='processing' OR (state IN ('queued','ready') AND expires>?))
+    ORDER BY created DESC,id DESC LIMIT 1`, author, adminTest, now);
   return row ? view(db, row, now) : null;
 }
 
@@ -176,7 +177,7 @@ export async function reserveCardGeneration(db, {
   };
   const active = await db.get("SELECT 1 FROM card_generation_jobs WHERE author=? AND state IN ('queued','processing') LIMIT 1", author);
   requireCapacity(!active, "Предыдущее фото ещё обрабатывается", 409, "CARD_REQUEST_ACTIVE");
-  if (!adminTest) requireCapacity(await cardPhotosRemaining(db, author) > 0, "Твои 5 генераций уже использованы", 429, "CARD_PHOTO_LIMIT");
+  if (!adminTest) requireCapacity(await cardPhotosRemaining(db, author, reset) > 0, "Твои 5 генераций уже использованы", 429, "CARD_PHOTO_LIMIT");
   const { waiting, running, reserved, spent, uncertain, stored } = await counts(db);
   Object.assign(admission, { waiting, running, stored });
   if (!adminTest) requireCapacity(limit > spent + uncertain + reserved, "Лимит генераций закончился", 429, "CARD_CAMPAIGN_LIMIT");
@@ -219,7 +220,7 @@ export async function cardGenerationImage(db, author, id, now = Date.now()) {
 
 export async function cardGenerationForSave(db, author, id, admin, now = Date.now()) {
   check(db.pg && typeof id === "string" && uuid.test(id), "Открытка недоступна", 404);
-  const row = await db.get(`SELECT card_entry,expires,state,(result IS NOT NULL) AS has_result FROM card_generation_jobs
+  const row = await db.get(`SELECT card_entry,created,expires,state,(result IS NOT NULL) AS has_result FROM card_generation_jobs
     WHERE id=? AND author=? AND (NOT admin_test OR ?)`, id, author, admin);
   check(row?.card_entry || row?.state === "ready" && row.has_result && Number(row.expires) > now,
     "Срок хранения фото истёк. Создай открытку заново.", 410);

@@ -59,16 +59,16 @@ function drawPhoto(ctx, photo, cutout, shadow) {
   const wide = cutout && !cropped && crop.width / crop.height >= 0.75;
   const maxWidth = cropped ? inner : wide ? group.width : inner - 24;
   const maxHeight = cropped ? inner : wide ? group.height : cutout ? 895 : inner - 24;
-  let scale = Math.min(maxWidth / crop.width, maxHeight / crop.height);
-  if (crop.clippedLeft && crop.clippedRight) scale = Math.max(scale, inner / crop.width);
-  if (crop.clippedTop && crop.clippedBottom) scale = Math.max(scale, inner / crop.height);
+  // Align a cropped edge without cutting away a different part of the subject.
+  const scale = Math.min(maxWidth / crop.width, maxHeight / crop.height);
   const width = crop.width * scale, height = crop.height * scale;
   const center = cutout ? group.center : scene.x + scene.size / 2;
   const bottom = wide ? group.bottom : cutout ? frameBottom
     : scene.y + (scene.size + height) / 2;
-  const x = crop.clippedLeft ? frameLeft : crop.clippedRight ? frameRight - width
+  const x = crop.clippedLeft && !crop.clippedRight ? frameLeft
+    : crop.clippedRight && !crop.clippedLeft ? frameRight - width
     : cropped ? frameLeft + (inner - width) / 2 : center - width / 2;
-  const y = crop.clippedTop || height > inner ? frameTop : bottom - height;
+  const y = crop.clippedTop ? frameTop : bottom - height;
 
   ctx.save();
   ctx.beginPath();

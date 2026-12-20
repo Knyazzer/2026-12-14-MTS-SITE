@@ -261,7 +261,7 @@ test("Окошки эфира открывают игры и показываю�
   const ending = origin + "/fixture.mp4";
   const pairDeck = [0, 1, 2, 3, 4, 0, 1, 2, 3, 4];
   const pairMatches = Array.from({ length: 5 }, (_, i) => [i, i + 5]);
-  let phase = 7, mapVote = null, starsWon = false, globeWon = false, pairsWon = false;
+  let phase = 7, mapVote = null, starsWon = false, globeWon = false, pairsWon = false, cardLimitReset = 0;
   await page.route("**/*", route => {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
@@ -269,12 +269,13 @@ test("Окошки эфира открывают игры и показываю�
       case "/local/state":
         return route.fulfill({ json: { config: { ...defaults, ending }, phase, member,
           mine: [...cards, ...answers], chat: [], stories: [], documents: [], stream: { cursor: 0, binding: "test" },
-          mapVote, starsWon, globeWon, pairsWon, blocked: false, chatBlocked: false } });
+          mapVote, starsWon, globeWon, pairsWon, cardLimitReset, blocked: false, chatBlocked: false } });
       case "/local/event": {
         const event = request.postDataJSON();
         if (event.name === "starsStart") { gameRequests.push(event.name); return route.fulfill({ json: { sequence } }); }
         if (event.name === "warmStart") return route.fulfill({ json: { plan: warmPlan } });
         if (event.name === "globeStart") {
+          assert.equal(event.pieces, globeOrder.length);
           gameRequests.push(event.name);
           return route.fulfill({ json: { order: globeOrder } });
         }
@@ -319,6 +320,8 @@ test("Окошки эфира открывают игры и показываю�
       case "/local/media/42":
         return route.fulfill({ status: 200, contentType: "image/png",
           body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSWQAAAAASUVORK5CYII=", "base64") });
+      case "/local/card-generation":
+        return route.fulfill({ json: { enabled: true, remaining: 5, current: null } });
       case "/fixture.mp4":
         return route.fulfill({ status: 204 });
       default:
@@ -424,6 +427,14 @@ test("Окошки эфира открывают игры и показываю�
   await profile.getByRole("heading", { name: "Твои открытки" }).waitFor();
   await profile.getByRole("button", { name: "Посмотреть открытку 1" }).click();
   assert.equal(await profile.getByRole("img", { name: "Твоя открытка" }).getAttribute("src"), "/local/media/42");
+
+  cardLimitReset = cards[0].created + 1;
+  for (let id = 43; id <= 47; id++) cards.push({ ...cards[0], id });
+  await visit(6);
+  const gallery = await openDoor(6);
+  await gallery.getByRole("heading", { name: "Мои открытки · 6", exact: true }).waitFor();
+  await gallery.getByText(/^Осталось 5 из/).waitFor();
+  assert.equal(await gallery.getByRole("button", { name: /^Посмотреть открытку / }).count(), 6);
   assert.deepEqual(errors, []);
 });
 
