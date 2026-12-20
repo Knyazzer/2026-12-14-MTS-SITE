@@ -194,8 +194,8 @@ const pairFaces = [
   ["Хлопушка", "cracker"], ["Козлёнок", "goat"],
 ];
 
-export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Check, RefreshCw, Pause, Play, Wave, Watch, range, short, sound }) {
-  function PairGame({ demo, linked, accountLogin, assets, login }) {
+export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Check, RefreshCw, range, short }) {
+  return function PairGame({ demo, linked, accountLogin, assets, login }) {
     const { s, portal, complete } = demo;
     const pairAsset = (image) => assets["img/pairs/" + image + ".webp"];
     const [stage, setStage] = state(s.pairsWon ? "reward" : "ready"),
@@ -218,12 +218,14 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
       return () => { active.current = false; };
     }, []);
     effect(() => {
-      if (s.pairsWon && stage === "ready") setStage("reward");
+      if (s.pairsWon && ["ready", "saveError"].includes(stage)) {
+        setError("");
+        setStage("reward");
+      }
     }, [s.pairsWon, stage]);
     effect(() => {
-      if (stage !== "check" && stage !== "miss" && stage !== "won") return;
+      if (stage !== "check" && stage !== "miss") return;
       const timer = setTimeout(() => {
-        if (stage === "won") { setStage("reward"); return; }
         if (stage === "miss") {
           setSelected([]);
           setStage("play");
@@ -240,7 +242,7 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
           setStage("play");
           setMessage(next.length === pairCount - 1 ? "Осталась последняя пара" : "Продолжай открывать карточки");
         }
-      }, short() ? 60 : stage === "won" ? 1140 : stage === "miss" ? 810 : 320);
+      }, short() ? 60 : stage === "miss" ? 810 : 320);
       return () => clearTimeout(timer);
     }, [stage, selected, matches, deck]);
     async function startGame(first) {
@@ -278,7 +280,7 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
         }
         if (!active.current) return;
         complete(12, { pairsWon: true });
-        setStage("won");
+        setStage("reward");
       } catch (e) {
         if (active.current) { setError(e.message); setStage("saveError"); }
       } finally { busy.current = false; }
@@ -305,7 +307,6 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
       miss: ["Разные картинки", "Запомни их места и попробуй ещё раз"],
       saving: ["Все пары найдены!", "Сохраняем результат…"],
       saveError: ["Не удалось сохранить результат", "Попробуй ещё раз"],
-      won: ["Все пары найдены!", "Открываем две цифры…"],
       reward: ["Номер собран!", "Все 5 пар на месте"],
       play: selected.length === 1 ? [pairFaces[deck[selected[0]]]?.[0], "Теперь найди такую же картинку"] :
         [message === "Продолжай открывать карточки" || message === "Осталась последняя пара" ? "Есть пара!" : "Найди все пары", message || "Открой первую карточку"],
@@ -326,8 +327,7 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
           </div>
         </div>
         <div className="pairGameBoard">
-          <div className="pairGameGrid" role="group" aria-label="Карточки" inert={reward ? true : undefined}
-            style={{ visibility: reward ? "hidden" : undefined }}>
+          {!reward && <div className="pairGameGrid" role="group" aria-label="Карточки">
             {range(pairCount * 2).map(n => {
               const index = n - 1, found = matched.includes(index), open = found || selected.includes(index);
               const face = pairFaces[deck[index]], miss = stage === "miss" && selected.includes(index);
@@ -345,8 +345,8 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
                 </button>
               );
             })}
-          </div>
-          {reward && <div className="pairGameResult">
+          </div>}
+          {reward && <div className="pairGameResult" role="status">
             <img className="pairGameGoat" src={pairAsset("goat")} alt="Козлёнок в новогодней шапке" />
             <div className="pairGamePrize">
               <p>Номер телефона</p>
@@ -359,50 +359,10 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
         <ErrorText text={error} />
         {stage === "ready" ? <Btn onClick={() => startGame()}>Начать игру</Btn>
           : reward ? <Btn onClick={() => startGame()}>Сыграть ещё раз</Btn>
-          : stage === "won" ? <Btn onClick={() => setStage("reward")}>Открыть цифры</Btn>
           : stage === "saveError" ? <Btn onClick={() => saveResult(matches)}>Сохранить результат</Btn>
           : ["loading", "saving"].includes(stage) ? <Btn disabled>Подожди…</Btn>
           : <Btn soft onClick={() => startGame()}><RefreshCw />Начать заново</Btn>}
       </div>
     );
-  }
-  function FinalMedia({ demo, assets }) {
-    const { playing, stop, listen, offline, down, notify, portal: { config } } = demo;
-    const on = playing === "fin", playingRef = ref(on);
-    playingRef.current = on;
-    effect(() => () => { if (playingRef.current) stop(); }, []);
-    if (config.ending) {
-      return /\.mp4($|\?)/i.test(config.ending)
-        ? <video controls playsInline src={config.ending} style={{ width: "100%" }} />
-        : <iframe title="Финал" sandbox="allow-scripts allow-presentation" allowFullScreen src={config.ending}
-            style={{ width: "100%", aspectRatio: "16/9", border: 0 }} />;
-    }
-    function toggle() {
-      stop();
-      if (on) return;
-      listen("fin");
-      sound(assets["final-demo.wav"], true).catch(() => {
-        stop();
-        notify("Не удалось включить звук");
-      });
-    }
-    return <div className={"cinema " + (on ? "on" : "")}>
-      <img className="studio" src={assets["img/studio.webp"]} alt="Новогодняя студия" />
-      <span className="onAir">Финал · демо</span>
-      <button className="vplay" aria-label={on ? "Приостановить видео" : "Смотреть видео"} onClick={toggle} disabled={offline}>
-        {on ? <Pause /> : <Play />}
-      </button>
-      {on && [<Wave key="wave" />, <div key="greeting" className="finalWords">С Новым 2027 годом!</div>]}
-      {offline && <button className="reconnect" onClick={() => down(false)}><RefreshCw />Связь прервалась. Повторить</button>}
-    </div>;
-  }
-  return function FinalScreen(props) {
-    const [media, show] = state(false);
-    return <div className="stack">
-      <PairGame {...props} />
-      <Btn soft aria-expanded={media} onClick={() => show(!media)}>{media ? "Свернуть финальное видео" : "Финальное видео"}</Btn>
-      {media && <FinalMedia demo={props.demo} assets={props.assets} />}
-      <Watch />
-    </div>;
   };
 }
