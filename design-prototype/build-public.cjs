@@ -35,14 +35,19 @@ function cardPhotoModule() {
   };
   const model = fs.readFileSync("card-assets/selfie-multiclass.tflite");
   if (digest(model) !== "c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0") throw Error("Проверьте модель выделения одежды");
+  // Google MediaPipe Pose Landmarker Lite, float16 version 1 (Apache-2.0).
+  // https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task
+  const pose = fs.readFileSync("card-assets/pose-landmarker-lite.task");
+  if (digest(pose) !== "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a") throw Error("Проверьте модель определения позы");
   const notice = asset("txt", fs.readFileSync("card-assets/LICENSE.txt"), "text/plain; charset=utf-8");
   const assets = {
     model: asset("tflite", model, "application/octet-stream"),
+    pose: asset("task", pose, "application/octet-stream"),
     simd: fileset("internal"), fallback: fileset("nosimd_internal"),
   };
   const [script] = es.buildSync({ entryPoints: ["editor/card-generation.js"], bundle: true, format: "esm", minify: true, write: false,
     define: { "process.env.RADIO_CARD_PHOTO_ASSETS": JSON.stringify(assets) },
-    banner: { js: `/*! MediaPipe and Selfie Multiclass model by Google. Apache-2.0: ${notice} */` },
+    banner: { js: `/*! MediaPipe and Selfie Multiclass and Pose Landmarker models by Google. Apache-2.0: ${notice} */` },
   }).outputFiles;
   return asset("js", Buffer.from(script.contents), "text/javascript; charset=utf-8");
 }

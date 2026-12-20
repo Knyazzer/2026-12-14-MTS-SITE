@@ -2796,6 +2796,7 @@ function Cards() {
           <Download />
           Сохранить
         </Btn>
+        <Gallery embedded actionFile={result} onHidden={() => { previous(total); reloadAccess(n => n + 1); }} />
         <Btn
           soft
           onClick={() => {

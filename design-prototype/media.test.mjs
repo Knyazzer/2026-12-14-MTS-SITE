@@ -9,8 +9,25 @@ import { defaults, keepPrepositions } from "./editor/shared.mjs";
 import { captions, days, forecastStations, predictions, questions, quizResults } from "./content.js";
 import { cityPoint, mapRegionOf } from "./map-geography.mjs";
 import {
-  applyPortraitAlpha, clearPortraitBackdrop, portraitMatte, portraitSupport, reconcilePortraitBackdrop,
+  applyPortraitAlpha, clearPortraitBackdrop, portraitMatte, portraitSupport, reconcilePortraitBackdrop, protectLowerGarments,
 } from "./card-matte.js";
+
+test("Маска свитера защищает нижнюю одежду двух людей на разных уровнях", () => {
+  const width = 8, height = 8;
+  const clothes = new Uint8ClampedArray(width * height), protectedAreas = new Float32Array(clothes.length);
+  const poses = [0.50, 0.75].map((hip, person) => {
+    const points = Array.from({ length: 33 }, () => ({ x: 0.25 + person * 0.5, y: 0.15 }));
+    points[23].y = points[24].y = hip;
+    for (const i of [25, 26, 27, 28]) points[i].y = 0.98;
+    return points;
+  });
+  protectLowerGarments({ clothes, protectedAreas, width, height }, poses);
+  assert.equal(clothes[2 * width + 1], 0);
+  assert.equal(clothes[5 * width + 1], 255);
+  assert.equal(clothes[5 * width + 5], 0);
+  assert.equal(clothes[7 * width + 5], 255);
+  assert.equal(protectedAreas[7 * width + 5], 1);
+});
 
 test("Маска открытки сохраняет две фигуры и убирает маленький фрагмент фона", () => {
   const width = 24, height = 16, foreground = new Float32Array(width * height);

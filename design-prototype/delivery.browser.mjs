@@ -434,7 +434,8 @@ test("Окошки эфира открывают игры и показываю�
   await profile.getByRole("heading", { name: "Твои открытки" }).waitFor();
   await profile.getByRole("button", { name: "Посмотреть открытку 1" }).click();
   assert.equal(await profile.getByRole("img", { name: "Твоя открытка" }).getAttribute("src"), "/local/media/42");
-  await profile.getByRole("button", { name: "Скрыть открытку", exact: true }).click();
+  await profile.getByRole("button", { name: "К открыткам", exact: true }).click();
+  await profile.getByRole("button", { name: "Скрыть открытку 1", exact: true }).click();
   await profile.getByRole("button", { name: /Скрытые открытки/ }).waitFor();
   assert.equal(await profile.getByRole("button", { name: "Посмотреть открытку 1" }).count(), 0);
   await visit(6);
@@ -449,6 +450,11 @@ test("Окошки эфира открывают игры и показываю�
   await hiddenHistory.getByRole("button", { name: "К открыткам", exact: true }).click();
   await hiddenHistory.getByRole("button", { name: "Посмотреть открытку 1" }).waitFor();
   assert.equal(await hiddenHistory.getByRole("heading", { name: "Открытка готова!" }).count(), 0);
+  await hiddenHistory.getByRole("button", { name: "Скрыть открытку 1", exact: true }).click();
+  await hiddenHistory.getByRole("button", { name: /Скрытые открытки/ }).click();
+  await hiddenHistory.getByRole("button", { name: "Восстановить открытку 1", exact: true }).click();
+  await hiddenHistory.getByRole("button", { name: "К открыткам", exact: true }).click();
+  await hiddenHistory.getByRole("button", { name: "Посмотреть открытку 1" }).waitFor();
 
   await visit(6);
   await page.getByRole("button", { name: "Мой профиль" }).click();

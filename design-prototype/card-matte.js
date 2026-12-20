@@ -202,3 +202,50 @@ export function applyPortraitAlpha(photo, guide, mask, clothesMask, editPixels, 
     }
   }
 }
+
+
+// Estimate an individual's body axis and limbs from pose landmarks.
+function segmentDistance(x, y, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const length = dx * dx + dy * dy;
+  const t = length ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / length)) : 0;
+  return Math.hypot(x - a.x - t * dx, y - a.y - t * dy);
+}
+
+export function protectLowerGarments({ clothes, protectedAreas, width, height }, poses) {
+  const aspect = width / height;
+  const subjects = poses.flatMap(points => {
+    const [leftShoulder, rightShoulder, leftHip, rightHip] = [11, 12, 23, 24].map(i => points[i]);
+    if (![leftShoulder, rightShoulder, leftHip, rightHip].every(point =>
+      point && Number.isFinite(point.x) && Number.isFinite(point.y))) return [];
+    const torso = Math.max(0.02, (leftHip.y + rightHip.y - leftShoulder.y - rightShoulder.y) / 2);
+    const waist = Math.min(leftHip.y, rightHip.y) + torso * 0.14;
+    const scaled = points.map(point => ({ x: point.x * aspect, y: point.y, visibility: point.visibility ?? 1 }));
+    const midpoint = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    const shoulder = midpoint(scaled[11], scaled[12]), hip = midpoint(scaled[23], scaled[24]);
+    const segments = [[shoulder, hip]];
+    for (const [a, b] of [[11, 13], [13, 15], [12, 14], [14, 16], [23, 25], [25, 27], [24, 26], [26, 28]]) {
+      if (scaled[a] && scaled[b] && scaled[a].visibility > 0.25 && scaled[b].visibility > 0.25)
+        segments.push([scaled[a], scaled[b]]);
+    }
+    const reach = Math.max(torso * 0.85, Math.abs(scaled[11].x - scaled[12].x) * 0.9, 0.04);
+    return [{ segments, waist, reach }];
+  });
+  for (let i = 0; i < clothes.length; i++) {
+    if (clothes[i] === 255) continue;
+    const x = (i % width + 0.5) / height, y = (Math.floor(i / width) + 0.5) / height;
+    let owner = null, nearest = Infinity;
+    for (const subject of subjects) {
+      let distance = Infinity;
+      for (const [a, b] of subject.segments) distance = Math.min(distance, segmentDistance(x, y, a, b));
+      if (distance < nearest && distance <= subject.reach) {
+        nearest = distance;
+        owner = subject;
+      }
+    }
+    if (!owner || y >= owner.waist) {
+      clothes[i] = 255;
+      protectedAreas[i] = 1;
+    }
+  }
+}
