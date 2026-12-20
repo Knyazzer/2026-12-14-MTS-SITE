@@ -2,7 +2,9 @@ const routes = new Map([
   ["/local/state", "participant_state"], ["/local/entry", "entry_submit"], ["/local/event", "participant_event"],
   ["/local/profile-city", "profile_city"], ["/local/story-like", "story_like"], ["/local/map-vote", "map_vote"],
   ["/local/map-results", "map_results"],
-  ["/local/card-generation", "card_generation"], ["/admin/api/card-generation", "card_generation_stats"],
+  ["/local/card-generation", "card_generation"], ["/local/card-delete", "card_delete"],
+  ["/admin/api/card-generation", "card_generation_stats"],
+  ["/admin/api/card-account", "card_account"],
   ["/local/account-register", "account_register"], ["/local/account-resend", "account_resend"],
   ["/local/account-recover", "account_recover"], ["/local/mail-status", "mail_status"],
   ["/local/account-link", "account_link"], ["/local/account-complete", "account_complete"],
@@ -23,7 +25,7 @@ const browserOperations = new Set([
   ...Array.from({ length: 12 }, (_, i) => "door_" + (i + 1)),
   "entry_air", "entry_greetings", "entry_stories", "entry_tracks", "entry_traditions", "entry_cards", "entry_answers", "entry_chat", "map_vote",
   "quiz_result", "quiz_download", "forecast_result", "forecast_download", "jingle_generate", "jingle_download",
-  "card_prepare", "card_generate", "card_ready", "card_download", "editor_media_download", "audio_play", "greeting_file", "radio_start",
+  "card_prepare", "card_mask", "card_generate", "card_ready", "card_download", "editor_media_download", "audio_play", "greeting_file", "radio_start",
   "draw_video", "support_request", "support_reply", "video_ready",
 ]);
 const browserResults = new Set(["ok", "failed", "cancelled"]);

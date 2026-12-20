@@ -42,7 +42,7 @@ const cities = profileCities.map((city) => [
   city.coords?.lat ?? null,
   city.coords?.lon ?? null,
 ]);
-const bundle = (supportModule = "", confettiModule = "") => es.buildSync({
+const bundle = (supportModule = "", cardPhotoModule = "", confettiModule = "") => es.buildSync({
   entryPoints: ["prototype.jsx"],
   bundle: true,
   format: "iife",
@@ -54,6 +54,7 @@ const bundle = (supportModule = "", confettiModule = "") => es.buildSync({
     "process.env.NODE_ENV": '"production"',
     "process.env.RADIO_SUPPORT_MODULE": JSON.stringify(supportModule),
     "process.env.RADIO_CONFETTI_MODULE": JSON.stringify(confettiModule),
+    "process.env.RADIO_CARD_PHOTO_MODULE": JSON.stringify(cardPhotoModule),
     "process.env.COMDI_WATCH_KEY": JSON.stringify(watchId),
     "process.env.COMDI_WIDGET_KEY": JSON.stringify(widgetId),
     "process.env.STUDIO_PHONE": JSON.stringify(studioPhone),

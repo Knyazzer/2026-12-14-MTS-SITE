@@ -58,7 +58,7 @@ export const defaults = {
   video: "",
   visibility: "always",
   ending: "",
-  ai: false,
+  ai: false, // Keep the legacy settings payload compatible with older builds.
   chat: true,
   domains: "mts.ru",
   allowed: "anna@example.org",

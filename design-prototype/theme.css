@@ -2202,6 +2202,12 @@ audio {
   border-radius: 12px;
   border: 2px solid transparent;
 }
+.trio.cardBackgrounds img {
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+  object-position: center;
+}
 .trio [aria-pressed="true"] img,
 .texts [aria-pressed="true"] {
   border-color: var(--red);

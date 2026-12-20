@@ -75,6 +75,8 @@ services:
       MTS_MAIL_QUEUE_LIMIT: ${MTS_MAIL_QUEUE_LIMIT:-2000}
       MTS_CARD_GENERATION_LIMIT: ${MTS_CARD_GENERATION_LIMIT:-0}
       MTS_CARD_GENERATION_ENABLED: ${MTS_CARD_GENERATION_ENABLED:-0}
+      MTS_CARD_PROVIDER: ${MTS_CARD_PROVIDER:-ideogram}
+      MTS_CARD_CODEX_CONTROL_KEY: ${MTS_CARD_CODEX_CONTROL_KEY:-}
   gateway:
     <<: *node
     ulimits:
@@ -105,10 +107,15 @@ services:
     <<: *node
     profiles: [card-generation]
     networks: [private, outbound]
+    stop_grace_period: 25s
     environment:
       <<: *env
       MTS_ROLE: card-worker
       MTS_IDEOGRAM_API_KEY: ${MTS_IDEOGRAM_API_KEY:-}
+      MTS_CARD_PROVIDER: ${MTS_CARD_PROVIDER:-ideogram}
+      MTS_CARD_CODEX_BRIDGE_KEY: ${MTS_CARD_CODEX_BRIDGE_KEY:-}
+      MTS_CARD_CODEX_CONTROL_KEY: ${MTS_CARD_CODEX_CONTROL_KEY:-}
+      MTS_CARD_CODEX_CONCURRENCY: ${MTS_CARD_CODEX_CONCURRENCY:-1}
   router:
     <<: *service
     image: nginx:alpine@sha256:54f2a904c251d5a34adf545a72d32515a15e08418dae0266e23be2e18c66fefa

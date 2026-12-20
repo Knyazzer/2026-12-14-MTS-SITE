@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
+import sharp from "sharp";
 import { WebSocket } from "ws";
 import { editorServer } from "../server.mjs";
 import { updateSnapshot, rankStories } from "../stream.js";
@@ -23,6 +24,7 @@ import { applyMailDelivery } from "./mail-webhook.mjs";
 import { parseDeliveryReport } from "./mail-delivery-report.mjs";
 import { participantMail } from "../participant-code-mail.mjs";
 import { moscowDay } from "../daily-report.mjs";
+import { packCardGeneration, processCardGenerations, reserveCardGeneration } from "./card-generation.mjs";
 
 const origin = "https://mts.test";
 const host = "mts.test";
@@ -99,7 +101,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   source.close();
   const sqlitePath = join(dir, "radio.sqlite");
   const { imported, version } = await migrate(owner, { appPassword, sqlitePath });
-  assert.equal(version, "009.sql");
+  assert.equal(version, "011.sql");
   assert.equal(imported.entries, 1);
   assert.equal(imported.map_votes, 1);
   await assert.rejects(migrate(owner, { appPassword, sqlitePath }));
@@ -120,16 +122,99 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await pool.query("SELECT 1 FROM event_outbox")).rowCount, 0);
   t.diagnostic("Проверены байты вложения, повторная миграция, запрет DDL и откат записи с outbox");
   const initialAdmins = new Set([legacy.email, "second@mts.ru"]);
-  const api = editorServer(null, { publicOrigin: origin, accounts: true, store, initialAdmins, mailWebhookKey, metrics: deps.metrics });
+  const accountCalls = [];
+  const cardAccount = async (owner, action) => {
+    accountCalls.push([owner, action]);
+    return { enabled: true, active: null, pending: action === "connect" ? { state: "starting" } : null };
+  };
+  const removedImages = [];
+  const api = editorServer(null, { publicOrigin: origin, accounts: true, store, initialAdmins,
+    mailWebhookKey, metrics: deps.metrics, cardAccount, cardGenerationAdminEnabled: true,
+    deleteCardImage: async (jobId) => { removedImages.push(jobId); } });
   const port = await listen(api);
   cleanups.push(() => api.close());
   const admin = client(port), a = client(port), other = client(port), guest = client(port);
   const originalAdmin = client(port, { radioMember: legacySession });
   assert.deepEqual(await originalAdmin.send("/admin/api/session"), { login: legacy.email });
   assert.deepEqual(await originalAdmin.send("/admin/api/card-generation"), {
-    limit: 0, remaining: 0, reserved: 0, waiting: 0, running: 0, spent: 0, uncertain: 0, ready: 0, failed: 0, enabled: false,
+    limit: 0, remaining: 0, reserved: 0, waiting: 0, running: 0, spent: 0, uncertain: 0, ready: 0, failed: 0,
+    enabled: false, adminEnabled: true,
   });
   await guest.send("/admin/api/card-generation", undefined, 401);
+  await guest.send("/admin/api/card-account", { action: "connect" }, 401);
+  await originalAdmin.send("/admin/api/card-account", { action: "password" }, 422);
+  assert.deepEqual(await originalAdmin.send("/admin/api/card-account", { action: "connect" }),
+    { enabled: true, active: null, pending: { state: "starting" } });
+  assert.deepEqual(accountCalls, [[createHash("sha256").update(legacySession).digest("hex"), "connect"]]);
+  const photo = await sharp({ create: { width: 32, height: 32, channels: 3, background: "#203060" } }).png().toBuffer();
+  const maskPixels = Buffer.from(Array.from({ length: 1024 }, (_, i) => i % 32 < 16 ? 255 : 0));
+  const mask = await sharp(maskPixels, { raw: { width: 32, height: 32, channels: 1 } }).png().toBuffer();
+  const edited = await sharp({ create: { width: 32, height: 32, channels: 3, background: "#a52020" } }).png().toBuffer();
+  const dataUrl = (bytes) => "data:image/png;base64," + bytes.toString("base64");
+  const photoRequest = { photo: dataUrl(photo), mask: dataUrl(mask), consent: true, bg: 1, tx: 2 };
+  await guest.send("/local/card-generation", photoRequest, 503);
+  assert.equal((await originalAdmin.send("/local/card-generation")).adminTest, true);
+  const jpg = await sharp(edited).jpeg().toBuffer();
+  const testCards = [];
+  for (let i = 0; i < 6; i++) {
+    const body = { ...photoRequest, requestId: randomUUID() };
+    const queued = await originalAdmin.send("/local/card-generation", body, 202);
+    assert.equal(queued.position, 1);
+    assert.deepEqual(queued.layout, { bg: 1, tx: 2 });
+    if (i === 0) {
+      assert.equal((await originalAdmin.send("/local/card-generation", body, 200)).id, queued.id);
+      await deps.forget("card-generation/" + legacyAuthor);
+    }
+    assert.equal(await processCardGenerations({ store, concurrency: 1, render: async (_source, job) => {
+      await job.record(job.jobId);
+      return edited;
+    } }), 1);
+    const ready = await originalAdmin.send("/local/card-generation?job=" + queued.id);
+    assert.equal(ready.state, "ready");
+    assert.ok(ready.waitMs >= 0 && ready.generationMs >= 0);
+    if (i === 0) {
+      const { result, source } = (await pool.query("SELECT result,source FROM card_generation_jobs WHERE id=$1", [queued.id])).rows[0];
+      assert.equal(source, null);
+      const pixels = await sharp(result).ensureAlpha().raw().toBuffer();
+      assert.deepEqual([...pixels.subarray(0, 4)], [32, 48, 96, 255]);
+      assert.deepEqual([...pixels.subarray(31 * 4, 32 * 4)], [165, 32, 32, 255]);
+    }
+    const bodyForSave = { kind: "cards", text: "Тестовая открытка", generationJob: queued.id,
+      media: "data:image/jpeg;base64," + jpg.toString("base64") };
+    const saved = await originalAdmin.send("/local/entry", bodyForSave);
+    assert.deepEqual(await originalAdmin.send("/local/entry", bodyForSave), saved);
+    testCards.push({ id: saved.id, jobId: queued.id, bodyForSave });
+  }
+  assert.equal((await originalAdmin.send("/local/card-generation")).cards.length, 6);
+  const [firstCard] = testCards;
+  await guest.send("/local/card-delete", { id: firstCard.id }, 401);
+  await originalAdmin.send("/local/card-delete", { id: firstCard.id });
+  await originalAdmin.send("/local/card-delete", { id: firstCard.id });
+  assert.deepEqual(removedImages, [firstCard.jobId]);
+  assert.equal((await pool.query("SELECT id FROM entries WHERE id=$1", [firstCard.id])).rowCount, 0);
+  assert.deepEqual((await pool.query("SELECT card_entry,result,source FROM card_generation_jobs WHERE id=$1",
+    [firstCard.jobId])).rows[0], { card_entry: null, result: null, source: null });
+  assert.equal((await originalAdmin.send("/local/card-generation")).cards.length, 5);
+  await originalAdmin.send("/local/entry", firstCard.bodyForSave, 410);
+  const cardStats = await originalAdmin.send("/admin/api/card-generation");
+  assert.equal(cardStats.spent, 0);
+  assert.equal(cardStats.ready, 6);
+  const rollbackQueueTest = Error("rollback queue test");
+  await assert.rejects(store.transaction(false, async (db) => {
+    const source = packCardGeneration(photo, mask);
+    const requestId = randomUUID();
+    const enqueue = (index, slots) => reserveCardGeneration(db, {
+      author: "queue-test/" + index, requestId, adminTest: true, source, capacity: { slots },
+    });
+    await assert.rejects(enqueue(1, 0), { http: 503 });
+    const first = await enqueue(1, 1);
+    for (let i = 2; i <= 5; i++) await enqueue(i, 1);
+    await assert.rejects(enqueue(6, 1), { http: 429, message: /больше пяти минут/ });
+    for (let i = 6; i <= 100; i++) await enqueue(i, 30);
+    await assert.rejects(enqueue(101, 30), { http: 429, message: /В очереди пока нет места/ });
+    assert.equal((await enqueue(1, 0)).id, first.id);
+    throw rollbackQueueTest;
+  }), (error) => error === rollbackQueueTest);
   assert.deepEqual(await guest.send("/documents/consent.pdf"), pdf);
   await guest.send("/admin/api/documents/rules", pdf, 401);
   const messages = new Map();

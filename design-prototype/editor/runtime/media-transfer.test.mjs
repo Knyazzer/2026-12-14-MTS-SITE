@@ -2,10 +2,153 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import sharp from "sharp";
 import { defaults } from "../shared.mjs";
 import { editorServer } from "../server.mjs";
 import { digest } from "./common.mjs";
+import { diagnostics, instrumentation } from "./services.mjs";
+import { mergeCardClothing } from "./card-image.mjs";
+import { createCardCodexBridge } from "./card-codex.mjs";
 import { saveMedia } from "../../download.js";
+
+test("Склейка использует цвет новой одежды на полупрозрачном крае и закрывает мелкий разрыв", async () => {
+  const width = 32, height = 32;
+  const photo = Buffer.alloc(width * height * 4);
+  const edited = Buffer.alloc(photo.length);
+  const mask = Buffer.alloc(width * height);
+  for (let i = 0; i < mask.length; i++) {
+    const column = i % width;
+    photo.set([180, 191, 207, column === 0 ? 0 : column === 1 ? 128 : 255], i * 4);
+    edited.set([160, 14, 29, column === 1 ? 100 : 255], i * 4);
+    mask[i] = column < 16 ? 0 : 255;
+  }
+  const missing = 8 * width + 7;
+  edited[missing * 4 + 3] = 0;
+  const png = (data, channels) => sharp(data, { raw: { width, height, channels } }).png().toBuffer();
+  const source = { photo: await png(photo, 4), mask: await png(mask, 1) };
+  const result = await sharp(await mergeCardClothing(source, await png(edited, 4))).raw().toBuffer();
+  assert.equal(result[3], 0);
+  assert.deepEqual([...result.subarray(4, 8)], [160, 14, 29, 128]);
+  assert.deepEqual([...result.subarray(missing * 4, missing * 4 + 4)], [160, 14, 29, 255]);
+  assert.deepEqual([...result.subarray(16 * 4, 17 * 4)], [180, 191, 207, 255]);
+  // Transparent repair pixels can remove background only within the returned region.
+  edited[(17 * 4) + 3] = 0;
+  edited[(19 * 4) + 3] = 0;
+  const trimmed = await sharp(await mergeCardClothing(source, await png(edited, 4), [500, 0, 563, 1000])).raw().toBuffer();
+  assert.equal(trimmed[17 * 4 + 3], 0);
+  assert.equal(trimmed[19 * 4 + 3], 255);
+  for (let i = 0; i < mask.length; i++) if (i % width < 10) edited[i * 4 + 3] = 0;
+  await assert.rejects(mergeCardClothing(source, await png(edited, 4)), { code: "CARD_MASK_MISMATCH" });
+});
+
+test("На мост передаётся уменьшенный предпросмотр, правка и расход проверки учитываются отдельно", async (t) => {
+  const jobId = "32654d18-267f-409b-b4bd-4eddf023284f";
+  const trimRegion = [440, 380, 510, 650];
+  const picture = (color, width = 48, height = width) =>
+    sharp({ create: { width, height, channels: 4, background: color } }).png().toBuffer();
+  const original = await picture("#232a3d", 960, 720);
+  const candidate = await picture("#756a55");
+  const corrected = await picture("#9d193a");
+  const start = [], reviews = [], composites = [];
+  let state = { id: jobId, state: "candidate", review: 1, attempt: 1 };
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const tail = new URL(url).pathname.split("/jobs/" + jobId)[1];
+    if (!tail && options.method === "POST") {
+      start.push(options.headers["X-MTS-Card-Review"]);
+      return Response.json({ id: jobId }, { status: 202 });
+    }
+    if (!tail) return Response.json(state);
+    if (tail === "/candidate/" + state.attempt) {
+      return new Response(new Uint8Array(candidate), { headers: { "content-length": String(candidate.length) } });
+    }
+    assert.equal(tail, "/review/" + state.attempt);
+    const current = state.attempt;
+    const { data, info } = await sharp(options.body).raw().toBuffer({ resolveWithObject: true });
+    assert.equal(info.channels, 3);
+    if (current === 1) assert.deepEqual([info.width, info.height], [640, 480]);
+    reviews.push([...data.subarray(0, 3)]);
+    state = current === 1 ? { ...state, attempt: 2, trimRegion } : {
+      ...state, state: "ready", tokens: 119, attempts: 2,
+      qualityOutcome: "repaired", qualityReason: null, reviewMs: 1200, reviewTokens: 15,
+    };
+    return Response.json(state, { status: 202 });
+  });
+  const bridge = createCardCodexBridge("a".repeat(64));
+  const receipts = [], usage = [], quality = [];
+  const result = await bridge.render({ photo: original, mask: original }, {
+    jobId, record: id => receipts.push(id), recordTokens: value => usage.push(value),
+    report: (step, outcome, details) => { if (step === "quality_review") quality.push({ outcome, ...details }); },
+    compose: async (bytes, region) => {
+      assert.deepEqual(bytes, candidate);
+      composites.push(region);
+      return region ? corrected : original;
+    },
+  });
+  assert.deepEqual(start, ["1"]);
+  assert.deepEqual(receipts, [jobId]);
+  assert.deepEqual(composites, [undefined, trimRegion]);
+  assert.deepEqual(reviews, [[35, 42, 61], [157, 25, 58]]);
+  assert.deepEqual(result, { image: corrected, composed: true });
+  assert.deepEqual(quality, [{ outcome: "repaired", reason: null, attempt: 2, attempts: 2, durationMs: 1200, tokens: 15 }]);
+  assert.equal(usage.at(-1), 119);
+});
+
+test("Сбой передачи на проверку оставляет собранный портрет доступным", async (t) => {
+  const jobId = "32654d18-267f-409b-b4bd-4eddf023284f";
+  const png = await sharp({ create: { width: 48, height: 48, channels: 4, background: "#99374b" } }).png().toBuffer();
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const tail = new URL(url).pathname.split("/jobs/" + jobId)[1];
+    if (!tail) return Response.json({ id: jobId, state: "candidate", review: 1, attempt: 1 });
+    if (tail === "/candidate/1") return new Response(new Uint8Array(png), { headers: { "content-length": String(png.length) } });
+    assert.equal(tail, "/review/1");
+    return new Response(null, { status: 422 });
+  });
+  const quality = [];
+  const result = await createCardCodexBridge("a".repeat(64)).render(null, {
+    jobId, providerId: jobId, compose: async () => png,
+    report: (step, outcome, details) => { if (step === "quality_review") quality.push({ outcome, ...details }); },
+  });
+  assert.deepEqual(result, { image: png, composed: true });
+  assert.deepEqual(quality, [{ outcome: "fallback", reason: "quality_check_unavailable", attempt: 1, attempts: 1 }]);
+});
+
+test("Метрики открыток отделяют очередь админов от участников и показывают состояние моста", async (t) => {
+  let available = true;
+  const metrics = instrumentation("card-worker");
+  const pool = { waitingCount: 0, totalCount: 1, async query(sql, [now]) {
+    assert.match(sql, /card_generation_jobs/);
+    return { rows: [{ admin_test: true, queued: 2, deferred: 1, processing: 1, queued_at: now - 54000 }] };
+  } };
+  const cardBridge = { async call(path) {
+    assert.equal(path, "/capacity");
+    if (!available) throw Error("offline");
+    return { ok: true, async json() { return { slots: 3, running: 1, memory_bytes: 190000000, memory_limit_bytes: 350000000 }; } };
+  } };
+  const server = diagnostics({ pool, metrics, redis: { status: "ready" } }, "card-worker",
+    { cardConcurrency: 2, cardBridge }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const url = "http://127.0.0.1:" + server.address().port + "/metrics";
+  const response = await fetch(url);
+  assert.equal(response.status, 200);
+  const text = await response.text();
+  const sample = (body, name, labels = {}) => {
+    const line = body.split("\n").find((entry) => entry.startsWith(name + "{") &&
+      Object.entries(labels).every(([key, value]) => entry.includes(key + '="' + value + '"')));
+    assert.ok(line, "Missing " + name);
+    return Number(line.slice(line.lastIndexOf(" ") + 1));
+  };
+  assert.equal(sample(text, "mts_card_queue_jobs", { state: "queued", audience: "admin" }), 2);
+  assert.equal(sample(text, "mts_card_queue_jobs", { state: "queued", audience: "participant" }), 0);
+  assert.equal(sample(text, "mts_card_queue_oldest_seconds", { state: "queued", audience: "admin" }), 54);
+  assert.equal(sample(text, "mts_card_effective_slots"), 2);
+  assert.equal(sample(text, "mts_card_bridge_running"), 1);
+  assert.equal(sample(text, "mts_card_bridge_memory_limit_bytes"), 350000000);
+  available = false;
+  const offline = await (await fetch(url)).text();
+  assert.equal(sample(offline, "mts_card_bridge_up"), 0);
+  assert.equal(sample(offline, "mts_card_effective_slots"), 0);
+});
 
 test("Личная открытка доступна после нового запроса состояния только ее владельцу", async (t) => {
   const db = new DatabaseSync(":memory:");

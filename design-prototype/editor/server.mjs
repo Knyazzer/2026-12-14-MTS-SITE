@@ -19,7 +19,8 @@ import { createMailSender } from "./runtime/mail.mjs";
 import { applyMailDelivery, mailWebhookPath, readMailDelivery } from "./runtime/mail-webhook.mjs";
 import { saveMailRequest } from "./runtime/mail-history.mjs";
 import { operationFor, operationId, stage } from "./runtime/operations.mjs";
-import { cardGenerationPath, cardGenerationImagePath, cardRequestLimit } from "./runtime/card-generation.mjs";
+import { cardCodexUsage, cardGenerationPath, cardGenerationImagePath, cardRequestLimit } from "./runtime/card-generation.mjs";
+import { cardAccountPath } from "./runtime/card-codex.mjs";
 import { adminPreviewPath, phaseAt, queues, siteDocuments, documentUrl, maxDocumentBytes } from "./shared.mjs";
 import { publicDelivery, withAdminPreview } from "./delivery.mjs";
 const root = fileURLToPath(new URL(".", import.meta.url));
@@ -72,7 +73,8 @@ function previewSocket(server, publicOrigin, authorizeAdmin) {
 
 export function editorServer(folder, { publicOrigin, sendParticipantMail,
   accounts = Boolean(sendParticipantMail), store, metrics, initialAdmins = new Set(), mailWebhookKey,
-  cardGenerationLimit = 0, cardGenerationEnabled = false } = {}) {
+  cardGenerationLimit = 0, cardGenerationEnabled = false, cardGenerationAdminEnabled = false, cardAccount, cardCapacity,
+  deleteCardImage } = {}) {
   if (publicOrigin) {
     const url = new URL(publicOrigin);
     check(url.protocol === "https:" && url.origin === publicOrigin, "Нужен канонический HTTPS-адрес");
@@ -113,11 +115,16 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
     const requestId = operation ? randomUUID() : null;
     const submittedTrace = req.headers["x-interaction-id"];
     const interactionId = typeof submittedTrace === "string" && operationId.test(submittedTrace) ? submittedTrace : undefined;
+    const query = new URLSearchParams(path.split("?")[1]);
+    const requestedJob = resource === cardGenerationImagePath || resource === cardGenerationPath ? query.get("job") : null;
+    let jobId = requestedJob && operationId.test(requestedJob) ? requestedJob : undefined;
+    const requestedCard = /^\/local\/media\/(\d+)$/.exec(resource)?.[1];
+    let cardId = requestedCard && Number.isSafeInteger(Number(requestedCard)) ? Number(requestedCard) : undefined;
     let failureCode;
     const start = performance.now();
-    let mailRequest;
+    let mailRequest, queuedCard;
     const trace = (step, result, detail = {}, log = true) => stage(metrics, operation, step, result, {
-      requestId, interactionId, durationMs: Math.round(performance.now() - start), ...detail,
+      requestId, interactionId, jobId, cardId, durationMs: Math.round(performance.now() - start), ...detail,
     }, log);
     if (requestId) res.setHeader("X-Request-ID", requestId);
     const mailSubmission = post && ["account_register", "account_resend", "account_recover", "account_invite"].includes(operation);
@@ -138,7 +145,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
       if (now - (mediaLog.get(bucket) ?? 0) < 60000) return;
       mediaLog.set(bucket, now);
       console.warn(JSON.stringify({ event: "media_transfer_failed", operation: mediaOperation, outcome,
-        requestId, durationMs: Math.round(duration * 1000) }));
+        requestId, interactionId, jobId, cardId, durationMs: Math.round(duration * 1000) }));
     };
     res.once("finish", () => {
       const status = res.statusCode;
@@ -217,12 +224,29 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
           "Запрос отклонен",
           403,
         );
-      if (cardGenerationSubmit) check(cardGenerationEnabled, "Замена одежды пока недоступна", 503);
       const release = admit(req);
       try {
+        if (cardGenerationSubmit && !cardGenerationEnabled)
+          check(cardGenerationAdminEnabled && await authorizeAdmin(req.headers), "Замена одежды пока недоступна", 503);
         if (!post && adminPreview) {
           check(await authorizeAdmin(req.headers), "Войдите на сайт с аккаунтом администратора", 401);
           return send(deliver?.adminPreview ?? withAdminPreview(localSite()), "text/html; charset=utf-8");
+        }
+        if (path === cardAccountPath) {
+          const admin = await authorizeAdmin(req.headers);
+          check(admin, "Войдите на сайт с аккаунтом администратора", 401);
+          if (!initialAdmins.has(admin.member.email) || !cardAccount) {
+            check(!post, "Управление аккаунтом ChatGPT недоступно", 403);
+            return send({ enabled: false });
+          }
+          let action;
+          if (post) {
+            action = (await body(req, 256)).action;
+            check(["connect", "cancel"].includes(action), "Проверьте действие");
+          }
+          const { profile, ...state } = await cardAccount(admin.hash, action);
+          if (!post && profile) state.usage = await database.transaction(true, (db) => cardCodexUsage(db, profile));
+          return send(state);
         }
         const cookies = [];
         const queuedMail = [];
@@ -243,21 +267,26 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
         } else if (post) {
           b = await body(req, cardGenerationSubmit ? cardRequestLimit : undefined);
           if (path === "/local/entry") {
-            if (b.kind === "cards") mediaOperation = "card_upload";
-            else if (b.kind === "greetings" && b.media) mediaOperation = "greeting_upload";
+            if (b.kind === "cards") {
+              mediaOperation = "card_upload";
+              if (typeof b.generationJob === "string" && operationId.test(b.generationJob)) jobId = b.generationJob;
+            } else if (b.kind === "greetings" && b.media) mediaOperation = "greeting_upload";
             if (queues.includes(b.kind)) operation = mediaOperation ?? "entry_" + b.kind;
             if (b.kind === "answers" && answerRounds.includes(b.round)) operation += "_" + b.round;
           }
+          if (path === "/local/card-delete" && Number.isSafeInteger(b.id) && b.id > 0) cardId = b.id;
         }
+        const capacity = cardGenerationSubmit ? await cardCapacity?.() : null;
         const read = !post || ["/local/state", "/local/mail-status", "/local/account-link", "/local/telemetry"].includes(path);
         const result = await database.transaction(read, async (db) => {
           const settings = await db.get("SELECT * FROM settings WHERE id=1");
           const config = JSON.parse(settings.data);
           const context = {
             settings, config, b, post, root, uploadDocument, publicOrigin, accounts, sendParticipantMail, metrics, initialAdmins,
-            cardGenerationLimit, cardGenerationEnabled,
-            path: post ? path : resource, query: new URLSearchParams(path.split("?")[1]),
+            cardGenerationLimit, cardGenerationEnabled, cardGenerationAdminEnabled, capacity, deleteCardImage,
+            path: post ? path : resource, query,
             key: req.headers["idempotency-key"], requestId, trace, queuedMail,
+            trackCard: (details) => { queuedCard = details; },
             deliveryTracking: Boolean(mailWebhookKey),
             trackMail: (details) => {
               mailRequest = { id: requestId, created: Math.round(performance.timeOrigin + start), ...mailRequest, ...details };
@@ -279,10 +308,21 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
         // Neither the acknowledgement nor a session cookie may escape a rolled-back transaction.
         if (result.code < 300) {
           for (const job of queuedMail) trace("queued", "ok", job);
-          if (cardGenerationSubmit && result.content.queued) trace("queued", "ok", { jobId: result.content.id });
+          if (cardGenerationSubmit) {
+            jobId = result.content.id;
+            if (queuedCard) {
+              trace("queued", "ok", queuedCard);
+              if (Number.isFinite(queuedCard.forecastMs)) {
+                trace("forecast", "ok", { durationMs: queuedCard.forecastMs }, false);
+              }
+            }
+          }
           for (const value of cookies) res.appendHeader("Set-Cookie", value);
           if (preview && !read && !["/local/event", "/local/account-register", "/local/account-recover", "/local/account-resend"].includes(path))
             preview.invalidate();
+        }
+        if (operation === "card_upload" && (result.code ?? 200) < 300 && Number.isSafeInteger(result.content.id)) {
+          cardId = result.content.id;
         }
         send(result.content, result.type, result.code);
       } finally {
@@ -292,6 +332,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
     } catch (e) {
       const status = e.http || (["55P03", "57014", "53300", "ECONNREFUSED", "40P01"].includes(e.code) ? 503 : 500);
       failureCode = e.publicCode;
+      if (e.cardAdmission) trace("admission_rejected", failureCode.toLowerCase(), { ...e.cardAdmission, code: failureCode, status });
       if (mailRequest) {
         await database.transaction(false, async (db) => {
           // Rejected input must not consume the quota for submitting real mail.
