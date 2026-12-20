@@ -23,9 +23,9 @@
 .globePuzzle svg { display: block; width: 100%; height: 100%; }
 .globePlaying { grid-template-columns: 22% 56% 22%; padding: 8px; }
 .globePlaying .globePuzzle { width: 100%; }
-.globeBank { width: 100%; height: 100%; display: grid; grid-template-columns: 1fr; grid-template-rows: repeat(3,minmax(0,1fr)); gap: 4px; align-items: center; }
+.globeBank { width: 100%; height: 100%; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: repeat(5,minmax(0,1fr)); gap: 4px; align-items: center; }
 .globeBank button { min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; cursor: grab; }
-.globeBank button svg { display: block; width: 100%; height: 100%; max-height: 112px; filter: drop-shadow(0 3px 4px #4044a35c); pointer-events: none; }
+.globeBank button svg { display: block; width: 100%; height: 100%; max-height: 68px; filter: drop-shadow(0 3px 4px #4044a35c); pointer-events: none; }
 .globeBank button.selected { background: #ffffff8c; outline: 2px solid #3543d5; }
 .globeBank button.selected svg { transform: scale(1.13); }
 .globeSlot { cursor: pointer; }
@@ -41,8 +41,8 @@
 @media (max-width: 650px) {
   .globePlaying { max-height: none; aspect-ratio: auto; grid-template-columns: 1fr; grid-template-rows: auto auto auto; padding: 12px; gap: 8px; }
   .globePlaying .globePuzzle { grid-row: 1; width: min(88%, 340px); }
-  .globeBank { grid-template-columns: repeat(3,minmax(0,1fr)); grid-template-rows: 84px; gap: 4px; }
-  .globeBank button { height: 84px; }
+  .globeBank { grid-template-columns: repeat(5,minmax(0,1fr)); grid-template-rows: repeat(2, 60px); gap: 4px; }
+  .globeBank button { height: 60px; }
   .globePlaying .globeBank.left { grid-row: 2; }
   .globePlaying .globeBank.right { grid-row: 3; }
   .globeBoard { border-radius: 14px; }

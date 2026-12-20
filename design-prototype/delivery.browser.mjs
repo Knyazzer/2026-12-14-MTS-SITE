@@ -257,7 +257,7 @@ test("Окошки эфира открывают игры и финальное 
   const cards = [{ id: 42, kind: "cards", status: "pending", hasMedia: true, created: Date.now() }];
   const sequence = [0, 1, 2, 3, 4];
   const warmPlan = Array.from({ length: 3 }, () => ({ target: 0, swaps: [[0, 1], [0, 1], [0, 1], [0, 1]] }));
-  const globeOrder = Array.from({ length: 6 }, (_, i) => i);
+  const globeOrder = Array.from({ length: 20 }, (_, i) => i);
   const ending = origin + "/fixture.mp4";
   let phase = 7, mapVote = null, starsWon = false, globeWon = false;
   await page.route("**/*", route => {
@@ -367,7 +367,7 @@ test("Окошки эфира открывают игры и финальное 
       await door.getByRole("heading", { name: "Собери город" }).waitFor();
       for (const id of globeOrder) {
         await door.getByRole("button", { name: `Деталь ${id + 1}`, exact: true }).click();
-        await door.getByRole("button", { name: `Ряд ${Math.floor(id / 3) + 1}, место ${id % 3 + 1}`, exact: true }).press("Enter");
+        await door.getByRole("button", { name: `Ряд ${Math.floor(id / 5) + 1}, место ${id % 5 + 1}`, exact: true }).press("Enter");
       }
       await door.getByRole("button", { name: "Открыть цифры" }).click();
       await door.getByRole("button", { name: "Сыграть ещё раз" }).waitFor();

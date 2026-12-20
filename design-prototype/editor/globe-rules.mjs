@@ -1,5 +1,5 @@
-export const globeColumns = 3;
-export const globeRows = 2;
+export const globeColumns = 5;
+export const globeRows = 4;
 export const globePieceCount = globeColumns * globeRows;
 
 export function newGlobeOrder(randomIndex = size => Math.floor(Math.random() * size)) {

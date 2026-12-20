@@ -376,9 +376,9 @@ test("Подтвержденные ответы и неизменяемый пр
   assert.equal((await send(starPlayer, "/local/state", {})).warmWon, true);
   await send("guest", "/local/event", { name: "globeStart" }, 401);
   const { order: globeOrder } = await send(starPlayer, "/local/event", { name: "globeStart" });
-  assert.equal(new Set(globeOrder).size, 6);
-  const placements = Array.from({ length: 6 }, (_, i) => i);
-  await send(starPlayer, "/local/event", { name: "globeWin", placements: placements.slice(0, 5) }, 422);
+  assert.equal(new Set(globeOrder).size, 20);
+  const placements = Array.from({ length: 20 }, (_, i) => i);
+  await send(starPlayer, "/local/event", { name: "globeWin", placements: placements.slice(0, 19) }, 422);
   assert.deepEqual(await send(starPlayer, "/local/event", { name: "globeWin", placements }), { won: true });
   assert.equal((await send(starPlayer, "/local/state", {})).globeWon, true);
   const foreignCity = { name: " Алматы ", country: "Казахстан", version: 0 };

@@ -123,9 +123,9 @@ export function createGlobe({ h, Fragment, state, ref, effect, Btn, ErrorText, L
     const full = sample || ["preview", "saving", "saveError", "won", "reward"].includes(stage);
     const count = ["won", "reward"].includes(stage) ? globePieceCount : placed.length;
     const copy = {
-      ready: ["Как играть", "Собери город из 6 деталей внутри снежного шара"],
+      ready: ["Как играть", "Собери город из 20 деталей внутри снежного шара"],
       loading: ["Готовим пазл", "Подожди немного"],
-      preview: ["Запомни город", "Скоро картинка разделится на 6 деталей"],
+      preview: ["Запомни город", "Скоро картинка разделится на 20 деталей"],
       play: sample ? ["Образец", "Посмотри, как расположены детали"] : selected === null
         ? ["Собери город", "Выбери деталь или перетащи её в шар"] : ["Найди место для детали", "Нажми на подходящее место в шаре"],
       saving: ["Город собран!", "Сохраняем результат…"],
