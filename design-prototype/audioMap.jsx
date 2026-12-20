@@ -1,7 +1,6 @@
-import { accountLogin, linked } from "./editor/participant";
+import { linked } from "./editor/participant";
 import { keepPrepositions } from "./editor/shared.mjs";
-import { createElement, Fragment, lazy, Suspense, useState, useRef, useEffect } from "react";
-import { createMapVotes } from "./map-votes";
+import { useState, useRef, useEffect } from "react";
 import {
   Play,
   Square,
@@ -166,15 +165,7 @@ function Rating({ region, votes, totals }) {
   );
 }
 
-const mapVoteContext = { h: createElement, Fragment, useState, useRef, useEffect, accountLogin, CITIES,
-  regions, effects, mapCities, mapCityIds, mapRegionOf, validMapVote, Rating };
-const MapVotes = process.env.RADIO_MAP_VOTE_MODULE
-  ? lazy(() => import(process.env.RADIO_MAP_VOTE_MODULE)
-    .then(({ createMapVotes }) => ({ default: createMapVotes(mapVoteContext) }))
-    .catch(() => ({ default: () => <p role="alert">Не удалось загрузить голосование. Обнови страницу.</p> })))
-  : createMapVotes(mapVoteContext);
-
-export function AudioMap({ demo, Btn, Line, Suggest, Wave }) {
+export function AudioMap({ demo, Btn, Wave }) {
   const [paths, setPaths] = useState(null);
   const [attempt, retry] = useState(0);
   useEffect(() => {
@@ -186,7 +177,7 @@ export function AudioMap({ demo, Btn, Line, Suggest, Wave }) {
     return () => request.abort();
   }, [attempt]);
   const [region, select] = useState(() => mapRegionOf(CITIES[demo.s.user.city]) ?? 7);
-  const [votesOpen, showVotes] = useState(false), [final, version] = useState(false);
+  const [final, version] = useState(false);
   const playback = usePlayback(demo), { active, play, silence } = playback;
   const listening = active === track(region, final);
   const [title] = regions[region];
@@ -279,13 +270,6 @@ export function AudioMap({ demo, Btn, Line, Suggest, Wave }) {
             if (listening) play(track(region, next));
           }}>{name}</button>)}</div>
       </div>}
-      <Btn soft aria-expanded={votesOpen} onClick={() => {
-        if (votesOpen && active.startsWith("fx")) silence();
-        showVotes(!votesOpen);
-      }}>Голосование и итоги</Btn>
-      {votesOpen && <Suspense fallback={<p role="status">Загружаем голосование…</p>}>
-        <MapVotes demo={demo} Btn={Btn} Line={Line} Suggest={Suggest} region={region} playback={playback} />
-      </Suspense>}
     </div>
   );
 }

@@ -2903,7 +2903,7 @@ function Cards() {
   );
 }
 function MapGame() {
-  return <AudioMap demo={useDemo()} Btn={Btn} Line={Line} Suggest={Suggest} Wave={Wave} />;
+  return <AudioMap demo={useDemo()} Btn={Btn} Wave={Wave} />;
 }
 function Traditions() {
   return <TraditionForm demo={useDemo()} Btn={Btn} Owner={Owner} Line={Line} />;

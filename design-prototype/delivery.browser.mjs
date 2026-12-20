@@ -233,7 +233,7 @@ async function fixture(t, login) {
   return { origin: "http://127.0.0.1:" + server.address().port, transfers };
 }
 
-test("Окошки эфира сохраняют ответы и финальное видео, карта принимает голос, а сохранённые открытки доступны в профиле", async (t) => {
+test("Окошки эфира сохраняют ответы и финальное видео, карта воспроизводит региональные треки, а сохранённые открытки доступны в профиле", async (t) => {
   const { origin } = await fixture(t, true);
   const browser = await chromium.launch({
     ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" }),
@@ -322,12 +322,8 @@ test("Окошки эфира сохраняют ответы и финальн�
   const played = await page.evaluate(() => window.audioStarts);
   assert.equal(played.length, 8);
   assert.equal(new Set(played).size, 8);
-  await map.getByRole("button", { name: "Голосование и итоги" }).click();
-  await map.getByLabel("Какой звук добавить в трек?").selectOption("0");
-  await map.getByRole("button", { name: "Продолжить", exact: true }).click();
-  await map.getByRole("button", { name: "Подтвердить голос" }).click();
-  await map.getByText(/^Голос учтён/).waitFor();
-  assert.deepEqual(votes, [{ city, fx: 0 }]);
+  assert.equal(await map.getByRole("button", { name: "Голосование и итоги" }).count(), 0);
+  assert.deepEqual(votes, []);
 
   await visit(8);
   const stars = await openDoor(8);
