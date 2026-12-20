@@ -1,3 +1,5 @@
+import { storyLeaderLimit } from "./shared.mjs";
+
 // Retry a lost HTTP acknowledgement with exactly the same id and body.
 export async function command(url, data, signal, interactionId) {
   const pdf = typeof File !== "undefined" && data instanceof File;
@@ -123,14 +125,14 @@ export function updateSnapshot(snapshot, events) {
   return false;
 }
 
-// A single changed row can move other stories into or out of the top three.
+// A single changed row can move other stories into or out of the category leaders.
 export function rankStories(rows) {
   const ranks = new Map(), positions = new Map();
   const candidates = rows.filter(r => r.kind === "stories" && !r.sample && r.status === "approved" && r.likes > 0);
   for (const story of candidates.sort((a, b) => b.likes - a.likes || b.id - a.id)) {
     const next = (positions.get(story.category) ?? 0) + 1;
     positions.set(story.category, next);
-    if (next <= 3) ranks.set(story.id, next);
+    if (next <= storyLeaderLimit) ranks.set(story.id, next);
   }
   return rows.map(row => row.kind === "stories" && row.storyRank !== ranks.get(row.id)
     ? { ...row, storyRank: ranks.get(row.id) } : row);

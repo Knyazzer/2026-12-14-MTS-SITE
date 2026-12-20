@@ -8,6 +8,12 @@ import { answerRounds } from "../answer-draw.mjs";
 import { binding, hasAdminRole, participantAuthor, readMemberSession, writeMemberCookie } from "./auth.mjs";
 import { check, string, list, token, digest, unpack, mediaOf } from "./common.mjs";
 import { isBrowserMeasurement, stage } from "./operations.mjs";
+import { randomInt } from "node:crypto";
+import { newStarSequence } from "../star-game.mjs";
+import { newPairDeck, validPairSolution } from "../pairs-game.mjs";
+import { newConfettiPlan, validConfettiSolution } from "../confetti-rules.mjs";
+import { newWarmPlan, validWarmSolution } from "../warm-rules.mjs";
+import { newGlobeOrder, validGlobeSolution } from "../globe-rules.mjs";
 import { cardGenerationPath, cardGenerationImagePath, cardGenerationInput, reserveCardGeneration,
   cardGenerationStatus, cardGenerationImage, cardPhotoLimit, cardPhotosRemaining, currentCardGeneration,
   cardGenerationForSave } from "./card-generation.mjs";
@@ -220,7 +226,11 @@ export async function participant(db, context) {
       writeMemberCookie(setCookie, memberSecret, Math.max(0, Math.ceil((session.expires - Date.now()) / 1000)));
     }
     const mapVote = member ? await get("SELECT city,region,fx FROM map_votes WHERE author=?", author) ?? null : null;
+    const wins = new Set((canParticipate ? await all(`SELECT DISTINCT name FROM events WHERE author=?
+      AND name IN ('starsWin','confettiWin','warmWin','globeWin','pairsWin')`, author) : []).map(row => row.name));
     return send({ config: visible, phase: phaseAt(config), chat, blocked, chatBlocked, mine, stories, documents, adventReset, mapVote,
+      starsWon: wins.has("starsWin"), confettiWon: wins.has("confettiWin"), warmWon: wins.has("warmWin"),
+      globeWon: wins.has("globeWin"), pairsWon: wins.has("pairsWin"),
       member: viewer,
       stream: await context.stream(binding(id, member ? memberHash : "")) });
   }
@@ -294,6 +304,86 @@ export async function participant(db, context) {
   }
   await rate((path === "/local/event" ? "events/" : "participant/") + author, 200, 60000);
   if (path === "/local/event") {
+    if (b.name === "globeStart" || b.name === "globeWin") {
+      if (await get("SELECT 1 FROM events WHERE author=? AND name='globeWin'", author))
+        return send({ won: true });
+      check(config.preview || phaseAt(config) === 11, "Игра сейчас закрыта", 409);
+      if (b.name === "globeStart") {
+        const order = newGlobeOrder(randomInt);
+        await run("DELETE FROM events WHERE author=? AND name='globeStart'", author);
+        await run("INSERT INTO events VALUES(?,?,?,?)", author, "globeStart", JSON.stringify(order), Date.now());
+        return send({ order });
+      }
+      const saved = await get("SELECT 1 FROM events WHERE author=? AND name='globeStart'", author);
+      check(saved && validGlobeSolution(b.placements), "Результат не подтверждён. Попробуй ещё раз.", 422);
+      await run("INSERT INTO events VALUES(?,?,?,?)", author, "globeWin", "", Date.now());
+      await db.emit?.("user:" + author, { type: "mine" });
+      return send({ won: true });
+    }
+    if (b.name === "warmStart" || b.name === "warmWin") {
+      if (await get("SELECT 1 FROM events WHERE author=? AND name='warmWin'", author))
+        return send({ won: true });
+      check(config.preview || phaseAt(config) === 10, "Игра сейчас закрыта", 409);
+      if (b.name === "warmStart") {
+        const plan = newWarmPlan(randomInt);
+        await run("DELETE FROM events WHERE author=? AND name='warmStart'", author);
+        await run("INSERT INTO events VALUES(?,?,?,?)", author, "warmStart", JSON.stringify(plan), Date.now());
+        return send({ plan });
+      }
+      const saved = await get("SELECT value FROM events WHERE author=? AND name='warmStart'", author);
+      check(saved && validWarmSolution(JSON.parse(saved.value), b.picks), "Результат не подтверждён. Попробуй ещё раз.", 422);
+      await run("INSERT INTO events VALUES(?,?,?,?)", author, "warmWin", "", Date.now());
+      await db.emit?.("user:" + author, { type: "mine" });
+      return send({ won: true });
+    }
+    if (b.name === "confettiStart" || b.name === "confettiWin") {
+      if (await get("SELECT 1 FROM events WHERE author=? AND name='confettiWin'", author))
+        return send({ won: true });
+      check(config.preview || phaseAt(config) === 9, "Игра сейчас закрыта", 409);
+      if (b.name === "confettiStart") {
+        const plan = newConfettiPlan(randomInt);
+        await run("DELETE FROM events WHERE author=? AND name='confettiStart'", author);
+        await run("INSERT INTO events VALUES(?,?,?,?)", author, "confettiStart", JSON.stringify(plan), Date.now());
+        return send({ plan });
+      }
+      const saved = await get("SELECT value,created FROM events WHERE author=? AND name='confettiStart'", author);
+      check(saved && validConfettiSolution(JSON.parse(saved.value), b.caught), "Результат не подтверждён. Попробуй ещё раз.", 422);
+      check(Date.now() - Number(saved.created) >= Math.max(...b.caught.map(p => p.at)), "Время игры не совпало", 422);
+      await run("INSERT INTO events VALUES(?,?,?,?)", author, "confettiWin", "", Date.now());
+      await db.emit?.("user:" + author, { type: "mine" });
+      return send({ won: true });
+    }
+    if (b.name === "pairsStart" || b.name === "pairsWin") {
+      if (await get("SELECT 1 FROM events WHERE author=? AND name='pairsWin'", author))
+        return send({ won: true });
+      check(config.preview || phaseAt(config) >= 12, "Финальная игра пока закрыта", 409);
+      if (b.name === "pairsStart") {
+        const deck = newPairDeck(randomInt);
+        await run("DELETE FROM events WHERE author=? AND name='pairsStart'", author);
+        await run("INSERT INTO events VALUES(?,?,?,?)", author, "pairsStart", JSON.stringify(deck), Date.now());
+        return send({ deck });
+      }
+      const saved = await get("SELECT value FROM events WHERE author=? AND name='pairsStart'", author);
+      check(saved && validPairSolution(JSON.parse(saved.value), b.matches), "Пары не совпали. Начни игру заново.", 422);
+      await run("INSERT INTO events VALUES(?,?,?,?)", author, "pairsWin", "", Date.now());
+      await db.emit?.("user:" + author, { type: "mine" });
+      return send({ won: true });
+    }
+    if (b.name === "starsStart" || b.name === "starsWin") {
+      if (await get("SELECT 1 FROM events WHERE author=? AND name='starsWin'", author))
+        return send({ won: true });
+      check(config.preview || phaseAt(config) === 8, "Игра сейчас закрыта", 409);
+      const saved = await get("SELECT value FROM events WHERE author=? AND name='starsStart'", author);
+      if (b.name === "starsStart") {
+        const sequence = saved ? JSON.parse(saved.value) : newStarSequence(randomInt);
+        if (!saved) await run("INSERT INTO events VALUES(?,?,?,?)", author, "starsStart", JSON.stringify(sequence), Date.now());
+        return send({ sequence });
+      }
+      check(saved && string(b.value, 20) === saved.value, "Последовательность не совпала. Попробуй ещё раз.", 422);
+      await run("INSERT INTO events VALUES(?,?,?,?)", author, "starsWin", "", Date.now());
+      await db.emit?.("user:" + author, { type: "mine" });
+      return send({ won: true });
+    }
     if (publicOrigin && b.name === "map") return send({ error: "Обновите страницу карты" }, undefined, 410);
     check(
       [

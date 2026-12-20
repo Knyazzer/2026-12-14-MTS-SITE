@@ -14,6 +14,7 @@ import { profileCities } from "./profile-cities.mjs";
 import { foldUserSearch, listUsers } from "./runtime/user-search.mjs";
 import { moscowDay } from "./daily-report.mjs";
 import { storyProfanityError } from "../story-text.mjs";
+import { warmOrder } from "./warm-rules.mjs";
 
 const staffEmail = "editor@mts.ru";
 const initialAdmins = new Set([staffEmail]);
@@ -239,6 +240,9 @@ test("Публичный сайт и кабинет с общей сессией
   const thirdPlace = rankedStory("Победа команды", 3);
   const secondPlace = rankedStory("Победа команды", 3);
   const fourthPlace = rankedStory("Победа команды", 2);
+  const seventhPlace = rankedStory("Победа команды", 1);
+  const sixthPlace = rankedStory("Победа команды", 1);
+  const fifthPlace = rankedStory("Победа команды", 1);
   const otherCategory = rankedStory("Другое", 1);
   rankedStory("Победа команды", 10, "rejected");
   rankedStory("Победа команды", 12, "approved", 1);
@@ -246,9 +250,10 @@ test("Публичный сайт и кабинет с общей сессией
   const ranked = (await request("/admin/api/state", { cookie: cookie.split(";")[0] })).json().rows;
   assert.deepEqual(
     ranked.filter((x) => x.storyRank).map((x) => [x.id, x.likes, x.storyRank]),
-    [[otherCategory, 1, 1], [secondPlace, 3, 2], [thirdPlace, 3, 3], [firstPlace, 5, 1]],
+    [[otherCategory, 1, 1], [fifthPlace, 1, 5], [sixthPlace, 1, 6], [fourthPlace, 2, 4], [secondPlace, 3, 2], [thirdPlace, 3, 3], [firstPlace, 5, 1]],
   );
   assert.equal(ranked.find((x) => x.id === fourthPlace).likes, 2);
+  assert.equal(ranked.find((x) => x.id === seventhPlace).storyRank, undefined);
   assert.equal(ranked.find((x) => x.id === firstPlace).email, "private@example.org");
   assert.ok(!JSON.stringify(ranked).includes("fixture-voter-"));
   assert.equal((await request("/admin/api/password", { cookie, data: {} })).status, 404);
@@ -325,6 +330,57 @@ test("Подтвержденные ответы и неизменяемый пр
     { company: "ПАО «МТС»", count: 1 },
   ]);
   assert.equal(companyStats.metrics.registered, 3);
+  await send("guest", "/local/state", {});
+  await send("guest", "/local/event", { name: "starsStart" }, 401);
+  const starPlayer = "ivan@mts.ru";
+  const { sequence } = await send(starPlayer, "/local/event", { name: "starsStart" });
+  assert.equal(sequence.length, 5);
+  assert.equal(new Set(sequence).size, 5);
+  assert.ok(sequence.every(star => Number.isInteger(star) && star >= 0 && star < 10));
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "starsStart" }), { sequence });
+  await send(starPlayer, "/local/event", { name: "starsWin", value: JSON.stringify([...sequence].reverse()) }, 422);
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "starsWin", value: JSON.stringify(sequence) }), { won: true });
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "starsStart" }), { won: true });
+  assert.equal((await send(starPlayer, "/local/state", {})).starsWon, true);
+  await send("guest", "/local/event", { name: "pairsStart" }, 401);
+  const { deck } = await send(starPlayer, "/local/event", { name: "pairsStart" });
+  assert.equal(deck.length, 10);
+  const pairs = Array.from({ length: 5 }, (_, face) => deck.flatMap((id, index) => id === face ? [index] : []));
+  assert.ok(pairs.every(pair => pair.length === 2));
+  await send(starPlayer, "/local/event", { name: "pairsWin", matches: [pairs[0], ...pairs.slice(0, 4)] }, 422);
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "pairsWin", matches: pairs }), { won: true });
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "pairsStart" }), { won: true });
+  assert.equal((await send(starPlayer, "/local/state", {})).pairsWon, true);
+  await send("guest", "/local/event", { name: "confettiStart" }, 401);
+  const { plan } = await send(starPlayer, "/local/event", { name: "confettiStart" });
+  const red = plan.filter(item => item.color === 0);
+  assert.ok(red.length >= 12);
+  const caught = red.slice(0, 12).map(item => ({ id: item.id, at: item.delay + 100 }));
+  await send(starPlayer, "/local/event", { name: "confettiWin", caught: [...caught.slice(0, 11), caught[0]] }, 422);
+  const confettiDb = new DatabaseSync(join(dir, "radio.sqlite"));
+  try {
+    confettiDb.prepare("UPDATE events SET created=? WHERE name='confettiStart' AND author=?")
+      .run(Date.now() - 30000, createHash("sha256").update("participant/" + starPlayer).digest("hex"));
+  } finally { confettiDb.close(); }
+  const tooManyMissed = red.slice(3, 15).map(item => ({ id: item.id, at: item.delay + 100 }));
+  await send(starPlayer, "/local/event", { name: "confettiWin", caught: tooManyMissed }, 422);
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "confettiWin", caught }), { won: true });
+  assert.equal((await send(starPlayer, "/local/state", {})).confettiWon, true);
+  await send("guest", "/local/event", { name: "warmStart" }, 401);
+  const { plan: warmPlan } = await send(starPlayer, "/local/event", { name: "warmStart" });
+  assert.equal(warmPlan.length, 3);
+  const picks = warmPlan.map(({ target, swaps }) => warmOrder(swaps).indexOf(target));
+  await send(starPlayer, "/local/event", { name: "warmWin", picks: [(picks[0] + 1) % 3, ...picks.slice(1)] }, 422);
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "warmWin", picks }), { won: true });
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "warmStart" }), { won: true });
+  assert.equal((await send(starPlayer, "/local/state", {})).warmWon, true);
+  await send("guest", "/local/event", { name: "globeStart" }, 401);
+  const { order: globeOrder } = await send(starPlayer, "/local/event", { name: "globeStart" });
+  assert.equal(new Set(globeOrder).size, 24);
+  const placements = Array.from({ length: 24 }, (_, i) => i);
+  await send(starPlayer, "/local/event", { name: "globeWin", placements: placements.slice(0, 23) }, 422);
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "globeWin", placements }), { won: true });
+  assert.equal((await send(starPlayer, "/local/state", {})).globeWon, true);
   const foreignCity = { name: " Алматы ", country: "Казахстан", version: 0 };
   await send("ivan@mts.ru", "/admin/api/foreign-city", foreignCity, 401);
   assert.deepEqual(await admin("session"), { login: "anna@mts.ru" });
@@ -420,6 +476,11 @@ test("Подтвержденные ответы и неизменяемый пр
   const report = await admin("daily-report?date=" + date);
   const dailyIvan = report.users.find(user => user.email === reset.email);
   assert.equal(dailyIvan.counts.quiz, 1);
+  assert.equal(dailyIvan.counts.starsWin, 1);
+  assert.equal(dailyIvan.counts.pairsWin, 1);
+  assert.equal(dailyIvan.counts.confettiWin, 1);
+  assert.equal(dailyIvan.counts.warmWin, 1);
+  assert.equal(dailyIvan.counts.globeWin, 1);
   assert.equal(dailyIvan.counts.opened, 2);
   assert.equal(dailyIvan.counts.final, 1);
   assert.equal(dailyIvan.counts.tracks, 1);
@@ -447,6 +508,11 @@ test("Подтвержденные ответы и неизменяемый пр
   assert.match(resetState.adventReset, /^[a-f0-9]{64}$/);
   assert.deepEqual(resetState.mine, []);
   assert.equal(resetState.member.email, reset.email);
+  assert.equal(resetState.starsWon, false);
+  assert.equal(resetState.pairsWon, false);
+  assert.equal(resetState.confettiWon, false);
+  assert.equal(resetState.warmWon, false);
+  assert.equal(resetState.globeWon, false);
   assert.equal(resetState.member.cityName, "Санкт-Петербург");
   assert.ok(resetState.chat.some((item) => item.id === chat.id));
   assert.deepEqual(resetState.stories, [[...publishedStory.slice(0, 2), 0, ...publishedStory.slice(3)]]);

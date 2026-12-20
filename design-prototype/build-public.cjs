@@ -5,7 +5,7 @@ const { gzipSync } = require("node:zlib");
 const es = require("esbuild");
 const sharp = require("sharp");
 const subsetFont = require("subset-font");
-const { files, cities, bundle, styles, license } = require("./build-common.cjs");
+const { files, cities, bundle, styles, gameStyles, license } = require("./build-common.cjs");
 
 const output = path.join(__dirname, "dist");
 const urls = {};
@@ -88,11 +88,19 @@ async function build() {
   const css = styles(urls).replaceAll("@font-face {", "@font-face { font-display: swap;");
   const style = asset("css", Buffer.from(es.transformSync(css, { loader: "css", minify: true }).code),
     "text/css; charset=utf-8", true);
+  urls["games.css"] = asset("css", Buffer.from(es.transformSync(gameStyles(urls), { loader: "css", minify: true }).code),
+    "text/css; charset=utf-8", false);
   // The dialog loads its client on demand. Share the page's React runtime via the component factory.
   const support = es.buildSync({ entryPoints: ["support.jsx"], bundle: true, format: "esm",
     jsxFactory: "h", minify: true, write: false }).outputFiles[0].contents;
   const moduleUrl = asset("js", Buffer.from(support), "text/javascript; charset=utf-8", false);
-  const js = "const ART=" + JSON.stringify(urls) + ",CITIES=" + JSON.stringify(cities) + ";\n" + bundle(moduleUrl, cardPhotoModule())
+  const confetti = es.buildSync({ entryPoints: ["confetti-game.jsx"], bundle: true, format: "esm",
+    jsxFactory: "h", minify: true, write: false }).outputFiles[0].contents;
+  const confettiUrl = asset("js", Buffer.from(confetti), "text/javascript; charset=utf-8", false);
+  const mapVote = es.buildSync({ entryPoints: ["map-votes.jsx"], bundle: true, format: "esm",
+    jsxFactory: "h", jsxFragment: "Fragment", minify: true, write: false }).outputFiles[0].contents;
+  const mapVoteUrl = asset("js", Buffer.from(mapVote), "text/javascript; charset=utf-8", false);
+  const js = "const ART=" + JSON.stringify(urls) + ",CITIES=" + JSON.stringify(cities) + ";\n" + bundle(moduleUrl, cardPhotoModule(), confettiUrl, mapVoteUrl)
     + "\n/*! " + license.replaceAll("*/", "* /") + " */\n";
   const script = asset("js", Buffer.from(js), "text/javascript; charset=utf-8", true);
 

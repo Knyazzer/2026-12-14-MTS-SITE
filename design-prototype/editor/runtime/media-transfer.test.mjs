@@ -59,7 +59,7 @@ test("На мост передаётся уменьшенный предпрос
     }
     if (!tail) return Response.json(state);
     if (tail === "/candidate/" + state.attempt) {
-      return new Response(candidate, { headers: { "content-length": String(candidate.length) } });
+      return new Response(new Uint8Array(candidate), { headers: { "content-length": String(candidate.length) } });
     }
     assert.equal(tail, "/review/" + state.attempt);
     const current = state.attempt;
@@ -99,7 +99,7 @@ test("Сбой передачи на проверку оставляет соб�
   t.mock.method(globalThis, "fetch", async (url) => {
     const tail = new URL(url).pathname.split("/jobs/" + jobId)[1];
     if (!tail) return Response.json({ id: jobId, state: "candidate", review: 1, attempt: 1 });
-    if (tail === "/candidate/1") return new Response(png, { headers: { "content-length": String(png.length) } });
+    if (tail === "/candidate/1") return new Response(new Uint8Array(png), { headers: { "content-length": String(png.length) } });
     assert.equal(tail, "/review/1");
     return new Response(null, { status: 422 });
   });

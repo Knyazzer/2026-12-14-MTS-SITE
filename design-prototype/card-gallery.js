@@ -2,7 +2,7 @@ import { command } from "./editor/stream";
 import { requestError } from "./telemetry";
 
 export function createCardGallery({ h, state, useDemo, Btn, Download, Loader, ErrorText, saveMedia, adminPreview }) {
-  return function Gallery({ embedded = false }) {
+  return function Gallery({ embedded = false, heading = "Мои открытки" }) {
     const { s, patch, visit, after, notify } = useDemo();
     const [focus, select] = state(null), [busy, setBusy] = state(false), [confirm, ask] = state(false);
     const admin = adminPreview || s.user?.admin;
@@ -57,7 +57,7 @@ export function createCardGallery({ h, state, useDemo, Btn, Download, Loader, Er
     }
 
     return h("div", { className: "stack" },
-      s.cards.length > 0 && h("h4", null, "Мои открытки · " + s.cards.length + (admin ? "" : " из 5")),
+      heading && s.cards.length > 0 && h("h4", null, heading + " · " + s.cards.length + (admin ? "" : " из 5")),
       s.cards.length > 0 && h("div", { className: "thumbs" }, s.cards.map((file, i) =>
         h("div", { key: file },
           h("button", { "aria-label": "Посмотреть открытку " + (i + 1), onClick: () => select(file) },

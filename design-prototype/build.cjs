@@ -1,14 +1,14 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { radioStream } = require("./media-config.mjs");
-const { files: sources, cities, bundle, styles, license } = require("./build-common.cjs");
+const { files: sources, cities, bundle, styles, gameStyles, license } = require("./build-common.cjs");
 
 const files = {};
 for (const [key, { mime, bytes }] of Object.entries(sources)) {
   files[key] = "data:" + mime + ";base64," + bytes.toString("base64");
 }
 const js = bundle();
-const css = styles(files);
+const css = styles(files) + "\n" + gameStyles(files);
 const page =
   '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><meta name="theme-color" content="#c5bdf4"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: blob:; media-src data: blob: ' +
   radioStream +

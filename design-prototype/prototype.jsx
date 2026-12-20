@@ -21,7 +21,6 @@ import {
   Send,
   LockKeyhole,
   Gift,
-  Image as Picture,
   Tv,
   ChevronRight,
   ChevronLeft,
@@ -74,6 +73,7 @@ import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./aud
 import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
 import { storyMaxLength, storyMinLength, storyProfanityError, storyTextError } from "./story-text.mjs";
+import { createConfetti, createWarm, createGlobe, createStars, createPairs } from "./confetti-game";
 const Ctx = createContext(null),
   useDemo = () => useContext(Ctx);
 const cardPhotoModule = process.env.RADIO_CARD_PHOTO_MODULE;
@@ -139,6 +139,11 @@ function blank() {
     songs: [],
     stories: [],
     guesses: {},
+    starsWon: false,
+    pairsWon: false,
+    confettiWon: false,
+    warmWon: false,
+    globeWon: false,
     cards: [],
     posts: [],
     chatDraft: "",
@@ -266,6 +271,7 @@ function App() {
     patch({
       visited: [], done: [], songs: [], stories: [], guesses: {}, cards: [], cardTimes: [],
       quiz: null, forecasts: {}, lastForecastStation: undefined, mix: null, job: null, jobMessage: undefined,
+      starsWon: false, pairsWon: false, confettiWon: false, warmWon: false, globeWon: false,
       cardPreview: null, cardTiming: null, cardViewedJob: null,
     });
     setMapData((old) => ({ ...old, votes: old.votes.filter((vote) => vote.account !== norm(email)) }));
@@ -757,7 +763,6 @@ function Calendar() {
           "tile",
           seen ? "seen" : "",
           active === n ? "opening" : "",
-          n === phase && !done ? "current" : "",
           !available(n) ? "locked" : "",
           locked === n ? "shake" : "",
           hero ? (n === 6 || n === 12 ? "tall" : n === 7 ? "wide" : "") : "",
@@ -902,46 +907,6 @@ function Broadcast() {
       >
         {big ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
       </button>
-    </div>
-  );
-}
-
-function FinalGreeting() {
-  const { playing, stop, listen, offline, down, notify } = useDemo(),
-    on = playing === "fin";
-  function toggle() {
-    stop();
-    if (on) return;
-    listen("fin");
-    sound(ART["final-demo.wav"], true).catch(() => {
-      stop();
-      notify("Не удалось включить звук");
-    });
-  }
-  return (
-    <div className={"cinema " + (on ? "on" : "")}>
-      <img className="studio" src={ART["img/studio.webp"]} alt="Новогодняя студия" />
-      <span className="onAir">Финал · демо</span>
-      <button
-        className="vplay"
-        aria-label={on ? "Приостановить видео" : "Смотреть видео"}
-        onClick={toggle}
-        disabled={offline}
-      >
-        {on ? <Pause /> : <Play />}
-      </button>
-      {on && (
-        <>
-          <Wave />
-          <div className="finalWords">С Новым 2027 годом!</div>
-        </>
-      )}
-      {offline && (
-        <button className="reconnect" onClick={() => down(false)}>
-          <RefreshCw />
-          Связь прервалась. Повторить
-        </button>
-      )}
     </div>
   );
 }
@@ -1201,7 +1166,7 @@ function Chat({ large = false }) {
 }
 
 function Modal({ id }) {
-  const { s, leave, notice, go, home, stop, playing, after, requestClose, available } = useDemo(),
+  const { s, leave, notice, go, home, after, requestClose, available } = useDemo(),
     d = ref(),
     [confirm, ask] = state(false),
     [closing, hide] = state(false);
@@ -1221,12 +1186,6 @@ function Modal({ id }) {
     el.focus({ preventScroll: true });
     return () => el.close();
   }, []);
-  effect(
-    () => () => {
-      if (id === 12 && playing === "fin") stop();
-    },
-    [playing],
-  );
   function close(force = false) {
     if (!dismissible || closing) return;
     if (!force && d.current.querySelector('[data-dirty="true"]')) return ask(true);
@@ -1251,9 +1210,13 @@ function Modal({ id }) {
     5: Jingle,
     6: Cards,
     7: MapGame,
+    8: LiveGame,
+    9: LiveGame,
+    10: LiveGame,
+    11: LiveGame,
     traditions: Traditions,
     mapEditor: MapDesk,
-    12: End,
+    12: MiniGame,
     profile: Profile,
     help: Help,
     gallery: Gallery,
@@ -1302,6 +1265,7 @@ function Modal({ id }) {
           {(isDoor || gate || air) && (
             <img alt="" src={gate ? kv("mts-logo") : air ? kv("air-mic") : door(id)} />
           )}
+          {id === 12 && <img className="finalMascot" src={ART["img/pairs/goat.webp"]} alt="" />}
         </div>
         <div className="content">
           {isDoor && !available(id) ? (
@@ -1908,7 +1872,7 @@ function PasswordChange() {
 }
 
 function Profile() {
-  const { s, go, portal: { cities } } = useDemo();
+  const { s, go, available, portal: { cities } } = useDemo();
   const { first, last, company, city, email } = s.user;
   const place = cities[city];
   const region = place?.[2] === "" ? place[1] : mapRegions[mapRegionOf(place)]?.[0];
@@ -1931,11 +1895,11 @@ function Profile() {
           <dd>{region || "Не определён"}</dd>
         </div>
       </dl>
-      {s.cards.length > 0 && (
-        <Btn onClick={() => go("gallery")}>
-          <Picture />
-          Мои открытки · {s.cards.length}
-        </Btn>
+      {(s.cards.length > 0 || available(6)) && (
+        <section className="stack">
+          <h4>Твои открытки</h4>
+          {s.cards.length ? <Gallery embedded heading={null} /> : <p className="muted">Здесь появятся готовые открытки</p>}
+        </section>
       )}
       {accountLogin && <Btn soft onClick={() => go("password")}>Сменить пароль</Btn>}
       <div className="row">
@@ -2405,6 +2369,7 @@ function Stories() {
   const canSubmit = (!publicPreview || s.user.verified) && !after && (!phase || phase >= 4);
   return (
     <div className="stack">
+      <p><b>Больше лайков — ближе к призам!</b><br />Авторы 6 самых популярных историй в каждой из 5 категорий получат подарки</p>
       {canSubmit && (s.stories.length < 3 || editing >= 0) ? (
         <form className="stack storyForm" onSubmit={submit}>
           <Line title="Категория">
@@ -2895,7 +2860,7 @@ function Cards() {
             Использовать демофото
           </button>
           <h4>Фон</h4>
-          <div className="trio">
+          <div className="trio cardBackgrounds">
             {backgrounds.map((b, i) => (
               <button key={i} aria-pressed={bg === i} onClick={() => background(i)}>
                 <img src={ART["img/p13/" + b + ".webp"]} alt="" />
@@ -2938,13 +2903,45 @@ function Cards() {
   );
 }
 function MapGame() {
-  return <AudioMap demo={useDemo()} Btn={Btn} Suggest={Suggest} Wave={Wave} />;
+  return <AudioMap demo={useDemo()} Btn={Btn} Line={Line} Suggest={Suggest} Wave={Wave} />;
 }
 function Traditions() {
   return <TraditionForm demo={useDemo()} Btn={Btn} Owner={Owner} Line={Line} />;
 }
 function MapDesk() {
   return <MapEditor demo={useDemo()} Btn={Btn} Line={Line} />;
+}
+function MiniGame({ id }) {
+  const demo = useDemo();
+  const runtime = { h: createElement, state, ref, effect, Btn, ErrorText, Loader, Check, RefreshCw, Pause, Play, Wave, Watch, range, short, sound };
+  const url = process.env.RADIO_CONFETTI_MODULE;
+  const warm = id === 10, globe = id === 11;
+  const index = id - 8;
+  const [View, setView] = state(() => process.env.RADIO_CONFETTI_MODULE ? null
+    : [createStars, createConfetti, createWarm, createGlobe, createPairs][index](runtime));
+  const [error, fail] = state("");
+  effect(() => {
+    if (!url) return;
+    let active = true;
+    import(url).then(module => {
+      const create = [module.createStars, module.createConfetti, module.createWarm, module.createGlobe, module.createPairs][index];
+      if (active) setView(() => create(runtime));
+    }).catch(() => { if (active) fail("Не удалось загрузить игру. Попробуй ещё раз."); });
+    return () => { active = false; };
+  }, []);
+  if (!View) return error ? <ErrorText text={error} /> : <Loader text="Загружаем игру…" />;
+  return <View demo={demo} linked={linked} accountLogin={accountLogin} assets={ART} art={ART[globe ? "img/pairs/globe.webp" : warm ? "img/pairs/mitten.webp" : "img/confetti/popper.webp"]}
+    city={globe ? ART["img/globe/city.webp"] : undefined}
+    stylesheet={ART["games.css"]} login={() => { loginRound = id; demo.go("login"); }} />;
+}
+function LiveGame({ id }) {
+  return <div className="stack">
+    <MiniGame id={id} />
+    <details className="box">
+      <summary className="link">Ответ в эфире</summary>
+      <Round id={id} />
+    </details>
+  </div>;
 }
 function Round({ id }) {
   const { portal, s, complete, notify, closed, home, offline, down, go } = useDemo(),
@@ -3036,37 +3033,6 @@ function Watch() {
     >
       Смотреть эфир
     </Btn>
-  );
-}
-function End() {
-  const {
-    complete,
-    playing,
-    stop,
-    portal: { config },
-  } = useDemo();
-  effect(() => {
-    if (playing === "fin") complete(12);
-  }, [playing]);
-  return (
-    <div className="stack">
-      {config.ending ? (
-        /\.mp4($|\?)/i.test(config.ending) ? (
-          <video controls playsInline src={config.ending} style={{ width: "100%" }} />
-        ) : (
-          <iframe
-            title="Финал"
-            sandbox="allow-scripts allow-presentation"
-            allowFullScreen
-            src={config.ending}
-            style={{ width: "100%", aspectRatio: "16/9", border: 0 }}
-          />
-        )
-      ) : (
-        <FinalGreeting />
-      )}
-      <Watch />
-    </div>
   );
 }
 createRoot(document.getElementById("root")).render(<App />);
