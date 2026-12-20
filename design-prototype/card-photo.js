@@ -213,3 +213,19 @@ export async function prepareCardPhoto(url) {
   }
   throw Error("Фото слишком большое для обработки. Выбери снимок меньшего размера.");
 }
+
+export async function prepareOriginalCardPhoto(url) {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  let scale = Math.min(1, 1500 / Math.max(image.naturalWidth, image.naturalHeight));
+  for (let attempt = 0; attempt < 5; attempt++, scale *= 0.8) {
+    const width = Math.round(image.naturalWidth * scale), height = Math.round(image.naturalHeight * scale);
+    if (Math.min(width, height) < 32) break;
+    const photo = canvas(width, height);
+    photo.getContext("2d").drawImage(image, 0, 0, width, height);
+    const encoded = photo.toDataURL("image/png");
+    if ((encoded.length - 22) * 0.75 <= payloadLimit) return { photo: encoded };
+  }
+  throw Error("Не удалось подготовить фото. Выбери снимок другого размера.");
+}

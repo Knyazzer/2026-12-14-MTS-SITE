@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { cardIntakePausedMessage } from "../shared.mjs";
 import { check } from "./common.mjs";
 import { stage } from "./operations.mjs";
-import { mergeCardClothing } from "./card-image.mjs";
+import { mergeCardClothing, removeCardBackdrop } from "./card-image.mjs";
 
 const operation = "card_generation";
 const admissionLock = "card-generation/admission";
@@ -55,29 +55,33 @@ function png(data, limit = cardFileLimit) {
   return width >= 32 && height >= 32 && width <= 2048 && height <= 2048 ? { width, height } : null;
 }
 
-export function packCardGeneration(photo, mask) {
+export function packCardGeneration(photo, mask = null) {
   const size = png(photo);
-  const maskSize = png(mask);
-  check(size && maskSize && size.width === maskSize.width && size.height === maskSize.height &&
-    photo.length + mask.length <= cardFileLimit, "Нужны фото и маска одного размера, вместе до 3 МБ", 422);
+  check(size, "Нужно фото в PNG до 3 МБ", 422);
+  if (mask !== null) {
+    const maskSize = png(mask);
+    check(maskSize && size.width === maskSize.width && size.height === maskSize.height &&
+      photo.length + mask.length <= cardFileLimit, "Нужны фото и маска одного размера, вместе до 3 МБ", 422);
+  }
   const header = Buffer.alloc(4);
   header.writeUInt32BE(photo.length);
-  return Buffer.concat([header, photo, mask]);
+  return Buffer.concat(mask === null ? [header, photo] : [header, photo, mask]);
 }
 
-export function cardGenerationInput(body) {
+export function cardGenerationInput(body, photoOnly = false) {
   const decode = (value) => {
     check(typeof value === "string" && value.length <= cardRequestLimit &&
       /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value), "Нужны обработанное фото и маска в PNG", 422);
     return Buffer.from(value.slice(22), "base64");
   };
   check(body?.consent === true, "Подтверди согласие на обработку фото", 422);
-  return packCardGeneration(decode(body.photo), decode(body.mask));
+  const mask = body.mask === undefined && photoOnly ? null : decode(body.mask);
+  return packCardGeneration(decode(body.photo), mask);
 }
 
 function unpackCardGeneration(source) {
   const end = source.readUInt32BE(0) + 4;
-  return { photo: source.subarray(4, end), mask: source.subarray(end) };
+  return { photo: source.subarray(4, end), mask: end < source.length ? source.subarray(end) : null };
 }
 
 async function counts(db) {
@@ -311,8 +315,9 @@ export async function processCardGenerations({ store, render, metrics, concurren
       const compose = source && (async (edited, trimRegion) => {
         if (!png(edited)) throw generationError("invalid_result", "spent");
         const mergeStarted = performance.now();
-        const image = await mergeCardClothing(source, edited, trimRegion).catch((error) => {
-          const reason = error?.code === "CARD_MASK_MISMATCH" ? "mask_mismatch" : "invalid_result";
+        const output = source.mask ? mergeCardClothing(source, edited, trimRegion) : removeCardBackdrop(edited);
+        const image = await output.catch((error) => {
+          const reason = ["CARD_MASK_MISMATCH", "CARD_BACKDROP_INVALID"].includes(error?.code) ? "mask_mismatch" : "invalid_result";
           report("merge", "failed", { reason, missingPercent: error?.missingPercent,
             durationMs: Math.round(performance.now() - mergeStarted) });
           throw generationError(reason, "spent");

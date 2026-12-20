@@ -394,7 +394,7 @@ function App() {
       if (ai) {
         const { generateCardPhoto } = await cardFlow();
         const result = await generateCardPhoto({
-          url: objectUrl || photo, bg, tx, signal, interactionId: generation.id, resume: ai.resume,
+          url: objectUrl || photo, bg, tx, signal, interactionId: generation.id, resume: ai.resume, photoOnly: ai.photoOnly,
           update: (job) => { if (token === session.current && !signal.aborted) patch({ job }); },
         });
         job = result.job;
@@ -2773,7 +2773,8 @@ function Cards() {
   function make(backup = false) {
     if (!photo) return error("Добавь фотографию");
     if (!yes) return error("Подтверди использование фото в макете");
-    create(selectedFile.current || photo, bg, tx, !backup && jobError, !backup && access?.enabled ? {} : null);
+    create(selectedFile.current || photo, bg, tx, !backup && jobError,
+      !backup && access?.enabled ? { photoOnly: access.photoOnly } : null);
     document.querySelector("dialog").scrollTop = 0;
   }
   function closeResult() {

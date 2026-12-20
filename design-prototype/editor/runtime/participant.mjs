@@ -125,14 +125,14 @@ export async function participant(db, context) {
       const cards = adminTest && (await all(`SELECT id,data FROM entries
         WHERE author=? AND kind='cards' AND mime='image/jpeg' AND file IS NOT NULL ORDER BY id DESC`, author))
         .map(row => { const { created, hidden } = JSON.parse(row.data); return { id: row.id, created, hidden: Boolean(hidden) }; });
-      return send({ enabled: Boolean(enabled) && !paused, paused, adminTest: Boolean(adminTest), remaining, current,
+      return send({ enabled: Boolean(enabled) && !paused, photoOnly: context.cardPhotoOnly, paused, adminTest: Boolean(adminTest), remaining, current,
         ...(cards ? { cards } : {}) });
     }
     await db.lock("author/" + author);
     if (!adminTest) await admitParticipantCard(db);
     check(enabled, open || adminTest ? "Замена одежды пока недоступна" : "Создание открыток сейчас закрыто", open || adminTest ? 503 : 409);
     await rate("card-generation/" + author, 6, 60000);
-    const source = cardGenerationInput(b);
+    const source = cardGenerationInput(b, context.cardPhotoOnly);
     check(!await get("SELECT 1 FROM blocks WHERE author=?", author), "Отправка материалов недоступна", 403);
     if (!adminTest) check(await cardEntriesRemaining(db, author) > 0, "Исчерпан лимит открыток", 429);
     const { bg = 0, tx = 0 } = b;

@@ -46,6 +46,7 @@ async function start() {
       deleteCardImage: codexProvider ? createCardImageDeleteClient(env.MTS_CARD_CODEX_CONTROL_KEY) : null,
       cardGenerationLimit, cardGenerationEnabled: accounts && cardGenerationLimit > 0 && env.MTS_CARD_GENERATION_ENABLED === "1",
       cardGenerationAdminEnabled: accounts && codexProvider,
+      cardPhotoOnly: codexProvider,
     });
     service = { server, close: () => new Promise(resolve => server.close(resolve)) };
   } else if (role === "gateway") service = await startGateway({ ...deps, origin, accounts, initialAdmins });

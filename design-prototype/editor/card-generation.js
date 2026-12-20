@@ -1,6 +1,6 @@
 import { command } from "./stream";
 import { requestError, startInteraction } from "../telemetry";
-import { prepareCardPhoto } from "../card-photo";
+import { prepareCardPhoto, prepareOriginalCardPhoto } from "../card-photo";
 export { createCardExamples } from "../card-examples";
 export { renderPhotoCard } from "../postcard.js";
 export { createCardGallery } from "../card-gallery";
@@ -98,17 +98,17 @@ function duration(ms) {
   return seconds < 60 ? seconds + " с" : Math.floor(seconds / 60) + " мин " + (seconds % 60) + " с";
 }
 
-export async function generateCardPhoto({ url, bg, tx, signal, interactionId, resume, update }) {
+export async function generateCardPhoto({ url, bg, tx, signal, interactionId, resume, photoOnly, update }) {
   let job = resume;
   if (!job) {
-    update("Выделяем одежду и фон на фото…");
-    const masking = startInteraction("card_mask", interactionId);
+    update(photoOnly ? "Подготавливаем фото…" : "Выделяем одежду и фон на фото…");
+    const preparation = startInteraction(photoOnly ? "card_prepare" : "card_mask", interactionId);
     let prepared;
     try {
-      prepared = await prepareCardPhoto(url);
-      masking.finish();
+      prepared = await (photoOnly ? prepareOriginalCardPhoto(url) : prepareCardPhoto(url));
+      preparation.finish();
     } catch (error) {
-      masking.finish("failed");
+      preparation.finish("failed");
       throw error;
     }
     signal.throwIfAborted();

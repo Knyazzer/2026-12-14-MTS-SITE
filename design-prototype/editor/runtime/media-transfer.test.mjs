@@ -7,8 +7,8 @@ import { defaults } from "../shared.mjs";
 import { editorServer } from "../server.mjs";
 import { digest } from "./common.mjs";
 import { diagnostics, instrumentation } from "./services.mjs";
-import { mergeCardClothing } from "./card-image.mjs";
-import { cardPhotosRemaining } from "./card-generation.mjs";
+import { mergeCardClothing, removeCardBackdrop } from "./card-image.mjs";
+import { cardGenerationInput, cardPhotosRemaining } from "./card-generation.mjs";
 import { createCardCodexBridge } from "./card-codex.mjs";
 import { saveMedia } from "../../download.js";
 
@@ -85,6 +85,39 @@ test("Склейка исправляет смещение, игнорирует
     assert.deepEqual(pixel(0, 0), [0, 0, 0, 0]);
     assert.deepEqual(pixel(45, 35), [0, 0, 0, 0]);
   }
+});
+
+test("Белая подложка исчезает, а светлые детали внутри силуэта и прозрачность кадра сохраняются", async () => {
+  const width = 32, height = 32;
+  const data = Buffer.alloc(width * height * 4, 255);
+  const at = (x, y) => (y * width + x) * 4;
+  const png = () => sharp(data, { raw: { width, height, channels: 4 } }).png().toBuffer();
+  for (let y = 8; y < 24; y++) for (let x = 8; x < 24; x++) data.set([80, 46, 35, 255], at(x, y));
+  data.set([255, 255, 255, 255], at(12, 12));
+  data.set([230, 227, 225, 255], at(7, 12));
+  const result = await sharp(await removeCardBackdrop(await png())).raw().toBuffer();
+  const pixel = (x, y) => [...result.subarray(at(x, y), at(x, y) + 4)];
+  assert.equal(pixel(0, 0)[3], 0);
+  assert.deepEqual(pixel(12, 12), [255, 255, 255, 255]);
+  assert.deepEqual(pixel(8, 12), [80, 46, 35, 255]);
+  assert.ok(pixel(7, 12)[0] < 225 && pixel(7, 12)[3] > 0 && pixel(7, 12)[3] < 255);
+  for (let x = 0; x < width; x++) data[at(x, 0) + 3] = 0;
+  const transparent = await sharp(await removeCardBackdrop(await png())).raw().toBuffer();
+  assert.deepEqual(transparent, data);
+  data.fill(255);
+  await assert.rejects(removeCardBackdrop(await png()), { code: "CARD_BACKDROP_INVALID" });
+});
+
+test("Для Codex пакет содержит целое фото без маски, прежний режим требует оба файла", async () => {
+  const png = await sharp({ create: { width: 32, height: 32, channels: 3, background: "#638acd" } }).png().toBuffer();
+  const photo = "data:image/png;base64," + png.toString("base64");
+  assert.throws(() => cardGenerationInput({ photo, consent: true }), { http: 422 });
+  assert.throws(() => cardGenerationInput({ photo }, true), { http: 422 });
+  const body = cardGenerationInput({ photo, consent: true }, true);
+  assert.equal(body.readUInt32BE(0), png.length);
+  assert.deepEqual(body.subarray(4), png);
+  const legacy = cardGenerationInput({ photo, mask: photo, consent: true }, true);
+  assert.deepEqual(legacy.subarray(4), Buffer.concat([png, png]));
 });
 
 test("На мост передаётся уменьшенный предпросмотр, правка и расход проверки учитываются отдельно", async (t) => {

@@ -190,12 +190,12 @@ class BridgeTests(unittest.TestCase):
             self.bridge.job(job, image=True)
         self.assertEqual(pending.exception.code, "image_not_found")
 
-    def check_review(self, verdicts, mismatch=()):
+    def check_review(self, verdicts, mismatch=(), payload=PREPARED):
         _, login = self.start_login("cards@example.org")
         self.approve(login)
         self.until(lambda: self.bridge.account(OWNER)["active"], bool)
         job = str(uuid.uuid4())
-        self.bridge.submit(job, PREPARED, review=True)
+        self.bridge.submit(job, payload, review=True)
         for attempt, verdict in enumerate(verdicts, 1):
             self.candidate(job, attempt)
             self.assertEqual(self.bridge.capacity()["running"], 1)
@@ -241,6 +241,13 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual((final["attempt"], final["attempts"], final["tokens"]), (1, 1, 67))
         self.assertEqual((final["qualityOutcome"], final["reviewTokens"]), ("passed", 15))
         self.assertNotIn("repairReason", final)
+        self.assertEqual(self.bridge.job(job, image=True), PNG)
+
+    def test_full_photo_without_mask_keeps_background_repair_in_the_generated_portrait(self):
+        body = len(PNG).to_bytes(4) + PNG
+        job, final = self.check_review([None, None], mismatch=(1,), payload=body)
+        self.assertEqual((final["state"], final["attempt"], final["qualityOutcome"]), ("ready", 2, "repaired"))
+        self.assertNotIn("trimRegion", final)
         self.assertEqual(self.bridge.job(job, image=True), PNG)
 
     def test_initial_mask_mismatch_skips_the_model_review(self):

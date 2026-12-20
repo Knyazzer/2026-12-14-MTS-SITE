@@ -73,7 +73,7 @@ function previewSocket(server, publicOrigin, authorizeAdmin) {
 
 export function editorServer(folder, { publicOrigin, sendParticipantMail,
   accounts = Boolean(sendParticipantMail), store, metrics, initialAdmins = new Set(), mailWebhookKey,
-  cardGenerationLimit = 0, cardGenerationEnabled = false, cardGenerationAdminEnabled = false, cardAccount, cardCapacity,
+  cardGenerationLimit = 0, cardGenerationEnabled = false, cardGenerationAdminEnabled = false, cardPhotoOnly = false, cardAccount, cardCapacity,
   deleteCardImage } = {}) {
   if (publicOrigin) {
     const url = new URL(publicOrigin);
@@ -291,7 +291,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
           const config = JSON.parse(settings.data);
           const context = {
             settings, config, b, post, root, uploadDocument, publicOrigin, accounts, sendParticipantMail, metrics, initialAdmins,
-            cardGenerationLimit, cardGenerationEnabled, cardGenerationAdminEnabled, capacity, deleteCardImage,
+            cardGenerationLimit, cardGenerationEnabled, cardGenerationAdminEnabled, cardPhotoOnly, capacity, deleteCardImage,
             path: post ? path : resource, query,
             key: req.headers["idempotency-key"], requestId, trace, queuedMail,
             trackCard: (details) => { queuedCard = details; },
