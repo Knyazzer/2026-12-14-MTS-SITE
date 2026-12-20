@@ -1,0 +1,97 @@
+.starGameBoard {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 602 / 336;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #bebaf1 url(asset:img/stars/background.webp) center / 100% 100% no-repeat;
+}
+.starGameBoard::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  background: url(asset:img/stars/frost.webp) center / 100% 100% no-repeat;
+  opacity: .9;
+  box-shadow: inset 0 0 24px #fff9;
+  pointer-events: none;
+}
+.starGameField {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 602 / 336;
+  flex-shrink: 0;
+}
+.starGameCable {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.starGameCenter {
+  position: absolute;
+  top: 6.3%;
+  left: 25.1%;
+  width: 49.8%;
+  transform: rotate(7.5deg);
+  filter: drop-shadow(3px 13px 10px #23338d5e);
+  pointer-events: none;
+}
+.starGameKey {
+  position: absolute;
+  z-index: 3;
+  transform: translate(-50%, -50%);
+  width: 10.65%;
+  min-width: 34px;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  overflow: visible;
+  cursor: pointer;
+}
+.starGameKey img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: translate(-50%, -50%) rotate(var(--tilt));
+  filter: drop-shadow(0 3px 2px #15165766);
+  transition: filter .19s;
+  pointer-events: none;
+}
+.starGameKey:disabled { opacity: 1; cursor: default; }
+.starGameKey:not(:disabled):hover img { filter: drop-shadow(0 0 6px white); }
+.starGameKey:focus-visible { outline: 2px solid #007aff; outline-offset: 3px; }
+.starGameKey.lit img {
+  width: 188.24%;
+  height: 188.24%;
+  max-width: none;
+  filter: drop-shadow(0 0 3px #ffd07880);
+}
+.starGameKey.hot { z-index: 4; }
+.starGameKey.hot img {
+  filter: drop-shadow(0 0 5px #ffcd6780);
+}
+.starGameKey.wrong img { filter: drop-shadow(0 0 9px #ff0032); }
+.starGameReward .starGameField { transform: scale(.62) translateY(-30%); }
+@media (max-width: 520px) {
+  .starGameBoard { border-radius: 14px; min-height: 210px; }
+  .starGameField { width: 112%; }
+  .starGameReward .starGameField { transform: scale(.57) translateY(-35%); }
+}
+@media (min-width: 690px) and (max-height: 785px) {
+  .starGameBoard { aspect-ratio: 1.95; }
+  .starGameField { width: 92%; }
+  .starGameReward .starGameField { transform: scale(.55) translateY(-38%); }
+}

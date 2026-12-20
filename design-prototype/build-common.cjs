@@ -42,7 +42,7 @@ const cities = profileCities.map((city) => [
   city.coords?.lat ?? null,
   city.coords?.lon ?? null,
 ]);
-const bundle = (supportModule = "") => es.buildSync({
+const bundle = (supportModule = "", confettiModule = "") => es.buildSync({
   entryPoints: ["prototype.jsx"],
   bundle: true,
   format: "iife",
@@ -53,12 +53,13 @@ const bundle = (supportModule = "") => es.buildSync({
   define: {
     "process.env.NODE_ENV": '"production"',
     "process.env.RADIO_SUPPORT_MODULE": JSON.stringify(supportModule),
+    "process.env.RADIO_CONFETTI_MODULE": JSON.stringify(confettiModule),
     "process.env.COMDI_WATCH_KEY": JSON.stringify(watchId),
     "process.env.COMDI_WIDGET_KEY": JSON.stringify(widgetId),
     "process.env.STUDIO_PHONE": JSON.stringify(studioPhone),
   },
 }).outputFiles[0].text;
-const styles = (urls) => fs.readFileSync("theme.css", "utf8").replace(/url\(asset:([^)]+)\)/g, (_, key) => {
+const styles = (urls, filename = "theme.css") => fs.readFileSync(filename, "utf8").replace(/url\(asset:([^)]+)\)/g, (_, key) => {
   if (!urls[key]) throw Error(key);
   return "url(" + urls[key] + ")";
 });

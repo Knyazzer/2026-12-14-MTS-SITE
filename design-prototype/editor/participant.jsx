@@ -75,7 +75,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
       resetAdvent(user.email);
     }
     resetAt.current = { email: user.email, value: data.adventReset };
-    const next = JSON.stringify([data.mine, data.stories, data.chat, data.blocked, data.chatBlocked, user.email, data.adventReset, data.mapVote]);
+    const next = JSON.stringify([data.mine, data.stories, data.chat, data.blocked, data.chatBlocked, user.email, data.adventReset, data.mapVote, data.starsWon, data.pairsWon, data.confettiWon, data.warmWon, data.globeWon]);
     if (saved.current === next) return;
     saved.current = next;
     const filter = (k) =>
@@ -106,6 +106,11 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
       blocked: data.blocked,
       chatBlocked: data.chatBlocked,
       publishedStories: data.stories,
+      starsWon: Boolean(data.starsWon),
+      pairsWon: Boolean(data.pairsWon),
+      confettiWon: Boolean(data.confettiWon),
+      warmWon: Boolean(data.warmWon),
+      globeWon: Boolean(data.globeWon),
       done: [
         ...new Set([
           ...old.done,
@@ -113,6 +118,11 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
           ...(stories.length ? [4] : []),
           ...(accountLogin && cards.length ? [6] : []),
           ...(data.mapVote ? [7] : []),
+          ...(data.starsWon ? [8] : []),
+          ...(data.pairsWon ? [12] : []),
+          ...(data.confettiWon ? [9] : []),
+          ...(data.warmWon ? [10] : []),
+          ...(data.globeWon ? [11] : []),
           ...Object.keys(guesses).map(Number),
         ]),
       ],
@@ -205,7 +215,8 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
       throw error;
     }
   }
-  return { config, cities, documents, memberReady, submit, likeStory, voteMap, refresh };
+  const gameEvent = (name, data = {}) => local("event", { name, ...data, email: user.email });
+  return { config, cities, documents, memberReady, submit, likeStory, voteMap, refresh, gameEvent };
 }
 export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
   const [sent, done] = useState(false),

@@ -70,6 +70,9 @@ import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./aud
 import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
 import { storyMaxLength, storyMinLength, storyProfanityError, storyTextError } from "./story-text.mjs";
+import { newStarSequence, sequenceLength } from "./star-game.mjs";
+import { newPairDeck, pairCount } from "./pairs-game.mjs";
+import { createConfetti, createWarm, createGlobe } from "./confetti-game";
 const Ctx = createContext(null),
   useDemo = () => useContext(Ctx);
 const kv = (k) => ART["img/kv/" + k + ".webp"],
@@ -133,6 +136,11 @@ function blank() {
     songs: [],
     stories: [],
     guesses: {},
+    starsWon: false,
+    pairsWon: false,
+    confettiWon: false,
+    warmWon: false,
+    globeWon: false,
     cards: [],
     posts: [],
     chatDraft: "",
@@ -256,7 +264,7 @@ function App() {
     setJobError(false);
     patch({
       visited: [], done: [], songs: [], stories: [], guesses: {}, cards: [], cardTimes: [],
-      quiz: null, forecasts: {}, lastForecastStation: undefined, mix: null, job: null, jobMessage: undefined,
+      quiz: null, forecasts: {}, lastForecastStation: undefined, mix: null, job: null, jobMessage: undefined, starsWon: false, pairsWon: false, confettiWon: false, warmWon: false, globeWon: false,
     });
     setMapData((old) => ({ ...old, votes: old.votes.filter((vote) => vote.account !== norm(email)) }));
   }
@@ -873,46 +881,6 @@ function Broadcast() {
   );
 }
 
-function FinalGreeting() {
-  const { playing, stop, listen, offline, down, notify } = useDemo(),
-    on = playing === "fin";
-  function toggle() {
-    stop();
-    if (on) return;
-    listen("fin");
-    sound(ART["final-demo.wav"], true).catch(() => {
-      stop();
-      notify("Не удалось включить звук");
-    });
-  }
-  return (
-    <div className={"cinema " + (on ? "on" : "")}>
-      <img className="studio" src={ART["img/studio.webp"]} alt="Новогодняя студия" />
-      <span className="onAir">Финал · демо</span>
-      <button
-        className="vplay"
-        aria-label={on ? "Приостановить видео" : "Смотреть видео"}
-        onClick={toggle}
-        disabled={offline}
-      >
-        {on ? <Pause /> : <Play />}
-      </button>
-      {on && (
-        <>
-          <Wave />
-          <div className="finalWords">С Новым 2027 годом!</div>
-        </>
-      )}
-      {offline && (
-        <button className="reconnect" onClick={() => down(false)}>
-          <RefreshCw />
-          Связь прервалась. Повторить
-        </button>
-      )}
-    </div>
-  );
-}
-
 function RadioBar() {
   const {
     radio,
@@ -1168,7 +1136,7 @@ function Chat({ large = false }) {
 }
 
 function Modal({ id }) {
-  const { s, leave, notice, go, home, stop, playing, after, requestClose, available } = useDemo(),
+  const { s, leave, notice, go, home, after, requestClose, available } = useDemo(),
     d = ref(),
     [confirm, ask] = state(false),
     [closing, hide] = state(false);
@@ -1188,12 +1156,6 @@ function Modal({ id }) {
     el.focus({ preventScroll: true });
     return () => el.close();
   }, []);
-  effect(
-    () => () => {
-      if (id === 12 && playing === "fin") stop();
-    },
-    [playing],
-  );
   function close(force = false) {
     if (!dismissible || closing) return;
     if (!force && d.current.querySelector('[data-dirty="true"]')) return ask(true);
@@ -1218,6 +1180,10 @@ function Modal({ id }) {
     5: Jingle,
     6: Cards,
     7: MapGame,
+    8: StarGame,
+    9: MiniGame,
+    10: MiniGame,
+    11: MiniGame,
     traditions: Traditions,
     mapEditor: MapDesk,
     12: End,
@@ -1269,6 +1235,7 @@ function Modal({ id }) {
           {(isDoor || gate || air) && (
             <img alt="" src={gate ? kv("mts-logo") : air ? kv("air-mic") : door(id)} />
           )}
+          {id === 12 && <img className="finalMascot" src={ART["img/pairs/goat.webp"]} alt="" />}
         </div>
         <div className="content">
           {isDoor && !available(id) ? (
@@ -2372,6 +2339,7 @@ function Stories() {
   const canSubmit = (!publicPreview || s.user.verified) && !after && (!phase || phase >= 4);
   return (
     <div className="stack">
+      <p><b>Больше лайков — ближе к призам!</b><br />Авторы 6 самых популярных историй в каждой из 5 категорий получат подарки</p>
       {canSubmit && (s.stories.length < 3 || editing >= 0) ? (
         <form className="stack storyForm" onSubmit={submit}>
           <Line title="Категория">
@@ -2958,13 +2926,215 @@ function Cards() {
   );
 }
 function MapGame() {
-  return <AudioMap demo={useDemo()} Btn={Btn} Suggest={Suggest} Wave={Wave} />;
+  return <AudioMap demo={useDemo()} Btn={Btn} Wave={Wave} />;
 }
 function Traditions() {
   return <TraditionForm demo={useDemo()} Btn={Btn} Owner={Owner} Line={Line} />;
 }
 function MapDesk() {
   return <MapEditor demo={useDemo()} Btn={Btn} Line={Line} />;
+}
+const starPositions = [[115, 93, -10], [161, 157, 9], [274, 162, -5], [386, 134, 10],
+  [464, 95, 9], [381, 54, -8], [122, 241, -12], [214, 278, 7], [348, 252, -10], [478, 201, 11]];
+const starAsset = (name) => ART["img/stars/" + name];
+const activityStyles = new Map();
+function loadActivityStyles(url) {
+  if (!url) return Promise.resolve();
+  if (!activityStyles.has(url)) activityStyles.set(url, new Promise((resolve, reject) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = url;
+    link.onload = resolve;
+    link.onerror = () => { link.remove(); activityStyles.delete(url); reject(Error("Не удалось загрузить игру")); };
+    document.head.append(link);
+  }));
+  return activityStyles.get(url);
+}
+const starCopy = {
+  ready: ["Как играть", "Запомни, в каком порядке загораются звёзды, и повтори их последовательность. Пройди звёздный маршрут и получи заветную цифру!"],
+  showing: ["Запоминай порядок", "Следи за звёздами на гирлянде"],
+  playing: ["Теперь твой ход", "Нажми на звёзды в том же порядке"],
+  failed: ["Не та звезда", "Посмотри ещё раз и повтори сначала"],
+  checking: ["Проверяем результат", "Подожди немного"],
+  saveError: ["Не удалось сохранить результат", "Попробуй ещё раз"],
+  won: ["Всё верно!", "Все пять звёзд зажглись в нужном порядке"],
+  reward: ["Две цифры открыты!", "Собери весь номер в других окошках"],
+};
+function StarGame() {
+  const { s, portal, complete, home, closed, go } = useDemo();
+  const [stage, setStage] = state(s.starsWon ? "reward" : "ready"),
+    [sequence, setSequence] = state([]),
+    [flash, setFlash] = state(-1),
+    [shown, setShown] = state(0),
+    [selected, setSelected] = state([]),
+    [mistake, setMistake] = state(-1),
+    [busy, setBusy] = state(false),
+    [error, setError] = state(""),
+    [styled, setStyled] = state(!ART["stars.css"]);
+  const active = ref(true), input = ref([]), requestBusy = ref(false);
+  effect(() => {
+    active.current = true;
+    loadActivityStyles(ART["stars.css"]).then(() => { if (active.current) setStyled(true); })
+      .catch(e => { if (active.current) setError(e.message); });
+    for (const name of ["star-hot.svg", "star-on.svg", "star-wrong.svg"]) {
+      const image = new Image();
+      image.src = starAsset(name);
+    }
+    return () => { active.current = false; };
+  }, []);
+  effect(() => {
+    if (s.starsWon && stage === "ready") setStage("reward");
+  }, [s.starsWon, stage]);
+  effect(() => {
+    if (stage !== "showing") return;
+    const timers = [];
+    sequence.forEach((star, index) => {
+      timers.push(setTimeout(() => { setFlash(star); setShown(index + 1); }, 520 + index * 1150));
+      timers.push(setTimeout(() => setFlash(-1), 1360 + index * 1150));
+    });
+    timers.push(setTimeout(() => setStage("playing"), 520 + sequence.length * 1150));
+    return () => timers.forEach(clearTimeout);
+  }, [stage, sequence]);
+  async function startGame() {
+    if (requestBusy.current) return;
+    requestBusy.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const result = linked ? await portal.gameEvent("starsStart") : { sequence: sequence.length ? sequence : newStarSequence() };
+      if (!active.current) return;
+      if (result.won) {
+        complete(8, { starsWon: true });
+        setStage("reward");
+        return;
+      }
+      if (result.sequence?.length !== sequenceLength) throw Error("Не удалось начать игру. Попробуй ещё раз");
+      input.current = [];
+      setSelected([]);
+      setMistake(-1);
+      setFlash(-1);
+      setShown(0);
+      setSequence(result.sequence);
+      setStage("showing");
+    } catch (e) {
+      if (active.current) setError(e.message);
+    } finally {
+      requestBusy.current = false;
+      if (active.current) setBusy(false);
+    }
+  }
+  async function saveWin(answer) {
+    if (requestBusy.current) return;
+    requestBusy.current = true;
+    setError("");
+    setStage("checking");
+    try {
+      if (linked) {
+        const result = await portal.gameEvent("starsWin", { value: JSON.stringify(answer) });
+        if (!result.won) throw Error("Результат не подтверждён");
+      }
+      if (!active.current) return;
+      complete(8, { starsWon: true });
+      setStage("won");
+    } catch (e) {
+      if (active.current) { setError(e.message); setStage("saveError"); }
+    } finally {
+      requestBusy.current = false;
+    }
+  }
+  function chooseStar(index) {
+    if (stage !== "playing" || input.current.length >= sequenceLength || mistake >= 0) return;
+    if (index !== sequence[input.current.length]) {
+      setMistake(index);
+      setStage("failed");
+      return;
+    }
+    const next = [...input.current, index];
+    input.current = next;
+    setSelected(next);
+    if (next.length === sequenceLength) saveWin(next);
+  }
+  if (accountLogin && !s.user.verified) return <Btn onClick={() => { loginRound = 8; go("login"); }}>Войти и сыграть</Btn>;
+  if (!styled) return error ? <ErrorText text={error} /> : <Loader text="Загружаем игру…" />;
+  if (closed(8) && !s.starsWon && stage !== "checking") return (
+    <div className="stack"><h3>Игра завершена</h3><Btn onClick={home}>Вернуться к календарю</Btn></div>
+  );
+  const victory = stage === "won" || stage === "reward";
+  const progress = victory ? sequenceLength : stage === "showing" ? shown : selected.length;
+  const [heading, description] = starCopy[stage];
+  return (
+    <div className="stack starGame">
+      <div className="starGameStatus">
+        <div aria-live="polite">
+          <h3 className={stage === "failed" ? "starGameError" : ""}>{heading}</h3>
+          <p>{description}</p>
+        </div>
+        <div className="starGameProgress" aria-label={`Прогресс: ${progress} из ${sequenceLength}`}>
+          <div className="starGameSegments" aria-hidden="true">
+            {range(sequenceLength).map((n) => <i key={n} className={n <= progress ? stage === "showing" ? "shown" : "filled" : stage === "failed" && n === progress + 1 ? "wrong" : ""} />)}
+          </div>
+          <b>{progress} / {sequenceLength}</b>
+        </div>
+      </div>
+      <div className={"starGameBoard" + (stage === "reward" ? " starGameReward" : "")} role="group" aria-label="Гирлянда из десяти звёзд">
+        <div className="starGameField">
+          <img className="starGameCable" src={starAsset("cable-back.svg")} alt="" draggable="false" />
+          <img className="starGameCenter" src={starAsset("knitted-star.webp")} alt="" draggable="false" />
+          <img className="starGameCable" src={starAsset("cable-front.svg")} alt="" draggable="false" />
+          {starPositions.map(([x, y, tilt], index) => {
+            const hot = index === flash;
+            const wrong = index === mistake;
+            const lit = !wrong && (victory || hot || selected.includes(index));
+            const image = wrong ? "star-wrong.svg" : hot ? "star-hot.svg" : lit ? "star-on.svg" : "star-off.svg";
+            return (
+              <button type="button" className={`starGameKey${lit ? " lit" : ""}${hot ? " hot" : ""}${wrong ? " wrong" : ""}`}
+                key={index} aria-label={`Звезда ${index + 1}`} disabled={stage !== "playing"}
+                style={{ left: x / 6.02 + "%", top: y / 3.36 + "%", "--tilt": tilt + "deg" }}
+                onClick={() => chooseStar(index)}>
+                <img src={starAsset(image)} alt="" draggable="false" />
+              </button>
+            );
+          })}
+        </div>
+        {stage === "reward" && (
+          <div className="starGameDigits">
+            <p>Часть номера телефона</p>
+            <div className="starGameNumber" aria-label="Плюс семь, открыты девять и ноль">
+              <strong>+7</strong><b>9</b><b>0</b><span>•</span><span>•••</span><span>••</span><span>••</span>
+            </div>
+          </div>
+        )}
+      </div>
+      <ErrorText text={error} />
+      {stage === "ready" || stage === "failed" ? (
+        <Btn disabled={busy} onClick={startGame}>{stage === "failed" && <RefreshCw />}{busy ? "Подожди…" : stage === "ready" ? "Начать игру" : "Попробовать снова"}</Btn>
+      ) : stage === "won" ? <Btn onClick={() => setStage("reward")}>Открыть цифры</Btn>
+        : stage === "reward" ? <Btn onClick={home}>Вернуться к календарю</Btn>
+        : stage === "saveError" ? <Btn onClick={() => saveWin(input.current)}>Сохранить результат</Btn>
+        : stage === "playing" ? <Btn soft disabled={busy} onClick={startGame}><RefreshCw />Показать ещё раз</Btn>
+        : <Btn disabled>{stage === "showing" ? "Идёт показ" : "Проверяем результат…"}</Btn>}
+    </div>
+  );
+}
+function MiniGame({ id }) {
+  const demo = useDemo();
+  const runtime = { h: createElement, state, ref, effect, Btn, ErrorText, Loader };
+  const url = process.env.RADIO_CONFETTI_MODULE;
+  const warm = id === 10, globe = id === 11;
+  const [View, setView] = state(() => process.env.RADIO_CONFETTI_MODULE ? null : (globe ? createGlobe : warm ? createWarm : createConfetti)(runtime));
+  const [error, fail] = state("");
+  effect(() => {
+    if (!url) return;
+    let active = true;
+    import(url).then(module => {
+      if (active) setView(() => (globe ? module.createGlobe : warm ? module.createWarm : module.createConfetti)(runtime));
+    }).catch(() => { if (active) fail("Не удалось загрузить игру. Попробуй ещё раз."); });
+    return () => { active = false; };
+  }, []);
+  if (!View) return error ? <ErrorText text={error} /> : <Loader text="Загружаем игру…" />;
+  return <View demo={demo} linked={linked} accountLogin={accountLogin} art={ART[globe ? "img/pairs/globe.webp" : warm ? "img/pairs/mitten.webp" : "img/confetti/popper.webp"]}
+    city={globe ? ART["img/globe/city.webp"] : undefined}
+    stylesheet={ART[globe ? "globe.css" : warm ? "warm.css" : "confetti.css"]} login={() => { loginRound = id; demo.go("login"); }} />;
 }
 function Round({ id }) {
   const { portal, s, complete, notify, closed, home, offline, down, go } = useDemo(),
@@ -3058,34 +3228,178 @@ function Watch() {
     </Btn>
   );
 }
+const pairFaces = [
+  ["Звезда", "star"], ["Варежка", "mitten"], ["Снежный шар", "globe"],
+  ["Хлопушка", "cracker"], ["Козлёнок", "goat"],
+];
+const pairAsset = (image) => ART["img/pairs/" + image + ".webp"];
 function End() {
-  const {
-    complete,
-    playing,
-    stop,
-    portal: { config },
-  } = useDemo();
+  const { s, portal, complete, go } = useDemo();
+  const [stage, setStage] = state(s.pairsWon ? "reward" : "ready"),
+    [deck, setDeck] = state([]),
+    [selected, setSelected] = state([]),
+    [matches, setMatches] = state([]),
+    [message, setMessage] = state(""),
+    [error, setError] = state(""),
+    [styled, setStyled] = state(!ART["pairs.css"]);
+  const active = ref(true), busy = ref(false);
+  const matched = matches.flat();
   effect(() => {
-    if (playing === "fin") complete(12);
-  }, [playing]);
+    active.current = true;
+    loadActivityStyles(ART["pairs.css"]).then(() => { if (active.current) setStyled(true); })
+      .catch(e => { if (active.current) setError(e.message); });
+    for (const [, image] of pairFaces) {
+      const picture = new Image();
+      picture.src = pairAsset(image);
+    }
+    return () => { active.current = false; };
+  }, []);
+  effect(() => {
+    if (s.pairsWon && stage === "ready") setStage("reward");
+  }, [s.pairsWon, stage]);
+  effect(() => {
+    if (stage !== "check" && stage !== "miss" && stage !== "won") return;
+    const timer = setTimeout(() => {
+      if (stage === "won") { setStage("reward"); return; }
+      if (stage === "miss") {
+        setSelected([]);
+        setStage("play");
+        setMessage("Открой две карточки с одинаковыми символами");
+        return;
+      }
+      const [a, b] = selected;
+      if (deck[a] !== deck[b]) { setStage("miss"); return; }
+      const next = [...matches, [a, b]];
+      setMatches(next);
+      setSelected([]);
+      if (next.length === pairCount) saveResult(next);
+      else {
+        setStage("play");
+        setMessage(next.length === pairCount - 1 ? "Осталась последняя пара" : "Продолжай открывать карточки");
+      }
+    }, short() ? 60 : stage === "won" ? 1140 : stage === "miss" ? 810 : 320);
+    return () => clearTimeout(timer);
+  }, [stage, selected, matches, deck]);
+  async function startGame(first) {
+    if (busy.current) return;
+    busy.current = true;
+    setStage("loading");
+    setError("");
+    try {
+      const result = linked && !s.pairsWon ? await portal.gameEvent("pairsStart") : { deck: newPairDeck() };
+      if (!active.current) return;
+      if (result.won) {
+        complete(12, { pairsWon: true });
+        setStage("reward");
+        return;
+      }
+      if (result.deck?.length !== pairCount * 2) throw Error("Не удалось начать игру. Попробуй ещё раз");
+      setDeck(result.deck);
+      setSelected(Number.isInteger(first) ? [first] : []);
+      setMatches([]);
+      setMessage("");
+      setStage("play");
+    } catch (e) {
+      if (active.current) { setError(e.message); setStage("ready"); }
+    } finally { busy.current = false; }
+  }
+  async function saveResult(answer) {
+    if (busy.current) return;
+    busy.current = true;
+    setStage("saving");
+    setError("");
+    try {
+      if (linked && !s.pairsWon) {
+        const result = await portal.gameEvent("pairsWin", { matches: answer });
+        if (!result.won) throw Error("Результат не подтверждён");
+      }
+      if (!active.current) return;
+      complete(12, { pairsWon: true });
+      setStage("won");
+    } catch (e) {
+      if (active.current) { setError(e.message); setStage("saveError"); }
+    } finally { busy.current = false; }
+  }
+  function choose(index) {
+    if (stage === "ready") { startGame(index); return; }
+    if (stage !== "play" || busy.current || selected.includes(index) || matched.includes(index)) return;
+    const next = [...selected, index];
+    setSelected(next);
+    if (next.length === 2) setStage("check");
+    else setMessage("");
+  }
+  if (accountLogin && !s.user.verified) return <Btn onClick={() => { loginRound = 12; go("login"); }}>Войти и сыграть</Btn>;
+  if (!styled) return error ? <div className="stack"><ErrorText text={error} /><Btn onClick={() => {
+    setError("");
+    loadActivityStyles(ART["pairs.css"]).then(() => setStyled(true)).catch(e => setError(e.message));
+  }}>Попробовать снова</Btn></div> : <Loader text="Загружаем игру…" />;
+  const reward = stage === "reward";
+  const progress = reward ? pairCount : matches.length;
+  const copy = {
+    ready: ["Как играть", "Открывай по две карточки, чтобы найти 5 пар"],
+    loading: ["Перемешиваем карточки", "Подожди немного"],
+    check: ["Проверяем пару", "Сравни картинки"],
+    miss: ["Разные картинки", "Запомни их места и попробуй ещё раз"],
+    saving: ["Все пары найдены!", "Сохраняем результат…"],
+    saveError: ["Не удалось сохранить результат", "Попробуй ещё раз"],
+    won: ["Все пары найдены!", "Открываем две цифры…"],
+    reward: ["Номер собран!", "Все 5 пар на месте"],
+    play: selected.length === 1 ? [pairFaces[deck[selected[0]]]?.[0], "Теперь найди такую же картинку"] :
+      [message === "Продолжай открывать карточки" || message === "Осталась последняя пара" ? "Есть пара!" : "Найди все пары", message || "Открой первую карточку"],
+  };
+  const [heading, description] = copy[stage];
   return (
-    <div className="stack">
-      {config.ending ? (
-        /\.mp4($|\?)/i.test(config.ending) ? (
-          <video controls playsInline src={config.ending} style={{ width: "100%" }} />
-        ) : (
-          <iframe
-            title="Финал"
-            sandbox="allow-scripts allow-presentation"
-            allowFullScreen
-            src={config.ending}
-            style={{ width: "100%", aspectRatio: "16/9", border: 0 }}
-          />
-        )
-      ) : (
-        <FinalGreeting />
-      )}
-      <Watch />
+    <div className="stack pairGame">
+      <div className="starGameStatus pairGameStatus">
+        <div aria-live="polite">
+          <h3>{heading}</h3>
+          <p>{description}</p>
+        </div>
+        <div className="starGameProgress" aria-label={`Найдено пар ${progress} из ${pairCount}`}>
+          <div className="starGameSegments" aria-hidden="true">
+            {range(pairCount).map(n => <i key={n} className={n <= progress ? "filled" : ""} />)}
+          </div>
+          <b>{progress} / {pairCount}</b>
+        </div>
+      </div>
+      <div className="pairGameBoard">
+        <div className="pairGameGrid" role="group" aria-label="Карточки" inert={reward ? true : undefined}
+          style={{ visibility: reward ? "hidden" : undefined }}>
+          {range(pairCount * 2).map(n => {
+            const index = n - 1, found = matched.includes(index), open = found || selected.includes(index);
+            const face = pairFaces[deck[index]], miss = stage === "miss" && selected.includes(index);
+            return (
+              <button type="button" className={`pairGameTile${open ? " open" : ""}${found ? " found" : ""}${miss ? " miss" : ""}`}
+                key={index} aria-label={`Карточка ${n}${open && face ? " · " + face[0] + (found ? ", пара найдена" : "") : ", закрыта"}`}
+                disabled={found || !["ready", "play"].includes(stage) || selected.includes(index)} onClick={() => choose(index)}>
+                <span className="pairGameFlip" aria-hidden="true">
+                  <span className="pairGameLid" />
+                  <span className="pairGameFace">
+                    {face && <img alt="" src={pairAsset(face[1])} draggable="false" />}
+                    {found && <span className="pairGameMark"><Check /></span>}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {reward && <div className="pairGameResult">
+          <img className="pairGameGoat" src={pairAsset("goat")} alt="Козлёнок в новогодней шапке" />
+          <div className="pairGamePrize">
+            <p>Номер телефона</p>
+            <div className="pairGameDigits" aria-label="+7 906 730 33 53">
+              <strong>+7</strong>{[9, 0, 6, 7, 3, 0, 3, 3, 5, 3].map((digit, index) => <b key={index}>{digit}</b>)}
+            </div>
+          </div>
+        </div>}
+      </div>
+      <ErrorText text={error} />
+      {stage === "ready" ? <Btn onClick={() => startGame()}>Начать игру</Btn>
+        : reward ? <Btn onClick={() => startGame()}>Сыграть ещё раз</Btn>
+        : stage === "won" ? <Btn onClick={() => setStage("reward")}>Открыть цифры</Btn>
+        : stage === "saveError" ? <Btn onClick={() => saveResult(matches)}>Сохранить результат</Btn>
+        : ["loading", "saving"].includes(stage) ? <Btn disabled>Подожди…</Btn>
+        : <Btn soft onClick={() => startGame()}><RefreshCw />Начать заново</Btn>}
     </div>
   );
 }

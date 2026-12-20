@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import {
   regions, states, sections, queues, onAir, csv, keyFor, trackKey, topTracks, phaseAt,
-  adminPreviewPath, siteDocuments, documentUrl, maxDocumentBytes, chatBlockKey, chatModerator,
+  adminPreviewPath, siteDocuments, documentUrl, maxDocumentBytes, chatBlockKey, chatModerator, storyLeaderLimit,
 } from "./shared.mjs";
 import { topics, quizResults, forecastStations, jingle } from "../content.js";
 import { AnswerPanel } from "./answer-panel";
@@ -815,7 +815,7 @@ function Queue(props) {
           <div className="pills modes">
             {[
               ["list", "Заявки"],
-              tracks ? ["top", "Топ-10 по регионам"] : ["storyLeaders", "Топ-3 по категориям"],
+              tracks ? ["top", "Топ-10 по регионам"] : ["storyLeaders", `Топ-${storyLeaderLimit} по категориям`],
             ].map(([key, title]) => (
               <button key={key} aria-pressed={view === key} onClick={() => mode(key)}>
                 {title}

@@ -202,7 +202,6 @@ small,
 .round,
 .x,
 .chatForm button,
-.vplay,
 .scenarios,
 .latest,
 .feature > button:not(.tile) {
@@ -726,16 +725,6 @@ aside {
   height: 100%;
   object-fit: cover;
 }
-.onAir {
-  position: absolute;
-  top: 8%;
-  left: 5%;
-  border-radius: 20px;
-  background: #dc002a;
-  font-size: clamp(10px, 4cqw, 20px);
-  padding: 1% 3%;
-}
-.vplay,
 .round,
 .latest,
 .x,
@@ -746,28 +735,6 @@ aside {
   height: 44px;
   box-shadow: 0 6px 18px #35197823;
 }
-.vplay {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  color: var(--ink);
-  width: clamp(48px, 16cqw, 90px);
-  height: auto;
-  aspect-ratio: 1;
-}
-.cinema.on .vplay {
-  opacity: 0.25;
-}
-.cinema.on:hover .vplay,
-.vplay:focus-visible {
-  opacity: 1;
-}
-.cinema.on .wave {
-  position: absolute;
-  bottom: 4%;
-  left: 6%;
-  height: 10cqw;
-}
 .reconnect {
   position: absolute;
   inset: 0;
@@ -777,14 +744,6 @@ aside {
   justify-content: center;
   gap: 10px;
   font-size: clamp(12px, 4cqw, 23px);
-}
-.finalWords {
-  position: absolute;
-  bottom: 5%;
-  right: 6%;
-  font: 500 4cqw Wide;
-  text-shadow: 0 2px 6px #191642;
-  animation: pop 0.6s both;
 }
 .expandedVid {
   max-width: var(--playerWidth);
@@ -1178,6 +1137,99 @@ dialog::-webkit-scrollbar {
   line-height: 1.02;
   text-wrap: wrap;
 }
+.starGameStatus {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.starGameStatus h3 {
+  margin-bottom: 4px;
+}
+.starGameStatus p {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.35;
+}
+.starGameStatus .starGameError {
+  color: var(--red);
+}
+.starGameProgress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  margin-top: 5px;
+  font-size: 14px;
+}
+.starGameSegments {
+  display: flex;
+  gap: 4px;
+}
+.starGameSegments i {
+  height: 6px;
+  width: 14px;
+  border-radius: 6px;
+  background: #e2e4ef;
+}
+.starGameSegments .filled { background: #159d65; }
+.starGameSegments .shown { background: #4658d8; }
+.starGameSegments .wrong { background: var(--red); }
+.starGameDigits {
+  position: absolute;
+  z-index: 5;
+  bottom: 7%;
+  left: 7%;
+  width: 86%;
+  padding: 13px 10px;
+  border-radius: 16px;
+  background: linear-gradient(125deg,#fffffff0,#ffffffdb);
+  border: 1px solid white;
+  box-shadow: 0 7px 30px #33388040;
+  text-align: center;
+}
+.starGameDigits p { font-size: 13px; margin-bottom: 10px; }
+.starGameNumber {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  font-size: clamp(18px, 4vw, 27px);
+  font-weight: 700;
+}
+.starGameNumber b {
+  min-width: 32px;
+  background: #3543d5;
+  color: white;
+  border-radius: 9px;
+  padding: 6px 8px;
+}
+.starGameNumber span { color: #a5a9bd; padding: 0 2px; }
+.modal-8 .banner h2,
+.modal-9 .banner h2,
+.modal-10 .banner h2,
+.modal-11 .banner h2 {
+  font-size: clamp(27px, 3.5vw, 34px);
+  text-wrap: balance;
+  line-height: 1.04;
+}
+.modal-11 .banner h2 { overflow-wrap: normal; }
+@media (max-width: 520px) {
+  .modal-8 .banner h2,
+  .modal-9 .banner h2,
+  .modal-10 .banner h2,
+  .modal-11 .banner h2 { font-size: clamp(19px, 5.6vw, 27px); }
+  .starGameStatus { flex-wrap: wrap; gap: 8px; }
+  .starGameProgress { margin: 0; width: 100%; }
+  .starGameSegments { flex: 1; }
+  .starGameSegments i { flex: 1; }
+  .starGameNumber { gap: 2px; font-size: 20px; }
+  .starGameNumber b { min-width: 26px; padding: 5px; }
+}
+@media (min-width: 690px) and (min-height: 786px) {
+  dialog.modal-8 { width: min(660px, calc(100vw - 32px)); }
+  .modal-8 .snow > img { max-width: 210px; }
+}
 .modal-2 .snow p {
   max-width: 280px;
   margin-top: 6px;
@@ -1189,6 +1241,25 @@ dialog::-webkit-scrollbar {
 .snow.tall img {
   width: 20%;
   max-width: 110px;
+}
+.modal-12 .banner > .finalMascot {
+  position: absolute;
+  z-index: 1;
+  width: 20%;
+  max-width: 120px;
+  right: 27%;
+  bottom: 40px;
+  margin: 0;
+  rotate: 0deg;
+  pointer-events: none;
+  filter: drop-shadow(0 8px 12px #3c28a04d);
+}
+@media (max-width: 560px) {
+  .modal-12 .banner > .finalMascot {
+    width: 22%;
+    right: 21%;
+    bottom: 18px;
+  }
 }
 .snow.wide img {
   width: 41%;

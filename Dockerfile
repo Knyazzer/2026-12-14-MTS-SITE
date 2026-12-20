@@ -21,6 +21,8 @@ COPY --from=build --chown=node:node /app/design-prototype/media-config.mjs ./med
 COPY --from=build --chown=node:node /app/design-prototype/content.js ./content.js
 COPY --from=build --chown=node:node /app/design-prototype/map-geography.mjs /app/design-prototype/map-city-markers.json ./
 COPY --from=build --chown=node:node /app/design-prototype/story-text.mjs ./story-text.mjs
+COPY --from=build --chown=node:node /app/design-prototype/star-game.mjs /app/design-prototype/pairs-game.mjs ./
+COPY --from=build --chown=node:node /app/design-prototype/confetti-rules.mjs /app/design-prototype/warm-rules.mjs /app/design-prototype/globe-rules.mjs ./
 COPY --from=dependencies --chown=node:node /app/design-prototype/node_modules ./node_modules
 ENV NODE_ENV=production PORT=8080 RADIO_LOCAL_DIR=/data
 USER node

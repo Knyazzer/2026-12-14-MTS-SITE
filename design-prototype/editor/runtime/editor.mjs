@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { chatBlockKey, chatModerator, regions, keyFor, onAir, phaseAt } from "../shared.mjs";
+import { chatBlockKey, chatModerator, regions, keyFor, onAir, phaseAt, storyLeaderLimit } from "../shared.mjs";
 import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "../answer-draw.mjs";
 import { profileCities } from "../profile-cities.mjs";
 import { adminRevocation, binding, participantAuthor, readAdminSession } from "./auth.mjs";
@@ -60,7 +60,7 @@ export async function editor(db, context) {
     const removed = await all(`DELETE FROM entries WHERE author=?
       AND kind IN ('tracks','stories','cards','traditions','answers') RETURNING id,kind,status`, author);
     await run(`DELETE FROM events WHERE author=? AND name IN
-      ('quiz','forecast','forecastCategory','forecastSave','receiver','jingle','jingleSave','map','doorOpen','storyLike','adventReset')`, author);
+      ('quiz','forecast','forecastCategory','forecastSave','receiver','jingle','jingleSave','map','doorOpen','storyLike','starsStart','starsWin','pairsStart','pairsWin','confettiStart','confettiWin','warmStart','warmWin','globeStart','globeWin','adventReset')`, author);
     await run("DELETE FROM map_votes WHERE author=?", author);
     await run("INSERT INTO events VALUES(?,?,?,?)", author, "adventReset", token(), Date.now());
     await audit("advent-reset");
@@ -168,7 +168,7 @@ export async function editor(db, context) {
       if (sample || row.status !== "approved") continue;
       const rank = (ranks.get(category) ?? 0) + 1;
       ranks.set(category, rank);
-      if (current && rank <= 3) current.storyRank = rank;
+      if (current && rank <= storyLeaderLimit) current.storyRank = rank;
     }
   }
   if (!post && path === "/admin/api/rows") {

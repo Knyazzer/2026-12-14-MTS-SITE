@@ -1,0 +1,51 @@
+.globeBoard {
+  position: relative;
+  min-height: 260px;
+  max-height: 420px;
+  aspect-ratio: 1.55;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #bebaf1 url(asset:img/stars/background.webp) center / cover no-repeat;
+}
+.globeBoard::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url(asset:img/stars/frost.webp) center / 100% 100% no-repeat;
+  pointer-events: none;
+  z-index: 1;
+}
+.globeIntro { width: 52%; height: 85%; object-fit: contain; }
+.globePuzzle { width: 58%; aspect-ratio: 1; filter: drop-shadow(0 6px 12px #5155a440); }
+.globePuzzle svg { display: block; width: 100%; height: 100%; }
+.globePlaying { grid-template-columns: 19% 62% 19%; padding: 8px; }
+.globePlaying .globePuzzle { width: 100%; }
+.globeBank { width: 100%; height: 100%; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(6,minmax(0,1fr)); gap: 1px; align-items: center; }
+.globeBank button { min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; cursor: grab; }
+.globeBank button svg { display: block; width: 100%; height: 100%; max-height: 58px; filter: drop-shadow(0 3px 4px #4044a35c); pointer-events: none; }
+.globeBank button.selected { background: #ffffff8c; outline: 2px solid #3543d5; }
+.globeBank button.selected svg { transform: scale(1.13); }
+.globeSlot { cursor: pointer; }
+.globeSlot:hover, .globeSlot:focus-visible { fill: #f0f3ffb0; stroke: #fff; outline: none; }
+.globeActions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.globeCount { font: 500 15px Wide, sans-serif; color: var(--blue); white-space: nowrap; }
+.globeReward .globePuzzle { width: 48%; align-self: start; margin-top: 3%; }
+.globeReward .starGameNumber { font-size: clamp(14px, 3.2vw, 21px); gap: 3px; }
+.globeReward .starGameNumber b { min-width: 23px; padding: 5px 6px; }
+@media (min-width: 690px) {
+  dialog.modal-11 { width: min(660px, calc(100vw - 32px)); }
+}
+@media (max-width: 650px) {
+  .globePlaying { max-height: none; aspect-ratio: auto; grid-template-columns: 1fr; grid-template-rows: auto auto auto; padding: 12px; gap: 8px; }
+  .globePlaying .globePuzzle { grid-row: 1; width: min(88%, 340px); }
+  .globeBank { grid-template-columns: repeat(6,minmax(0,1fr)); grid-template-rows: repeat(2, 45px); gap: 4px; }
+  .globeBank button { height: 45px; }
+  .globePlaying .globeBank.left { grid-row: 2; }
+  .globePlaying .globeBank.right { grid-row: 3; }
+  .globeBoard { border-radius: 14px; }
+  .globeReward .starGameNumber { font-size: 13px; gap: 2px; }
+  .globeReward .starGameNumber b { min-width: 17px; padding: 4px 3px; }
+}

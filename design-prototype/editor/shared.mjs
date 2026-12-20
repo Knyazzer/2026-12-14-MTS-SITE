@@ -8,6 +8,7 @@ export const siteDocuments = {
 };
 export const documentUrl = (kind) => "/documents/" + kind + ".pdf";
 export const maxDocumentBytes = 10 * 1024 * 1024;
+export const storyLeaderLimit = 6;
 
 export const regions = [
   "Дальний Восток",

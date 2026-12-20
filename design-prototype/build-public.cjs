@@ -66,11 +66,24 @@ async function build() {
   const css = styles(urls).replaceAll("@font-face {", "@font-face { font-display: swap;");
   const style = asset("css", Buffer.from(es.transformSync(css, { loader: "css", minify: true }).code),
     "text/css; charset=utf-8", true);
+  urls["stars.css"] = asset("css", Buffer.from(es.transformSync(styles(urls, "stars.css"), { loader: "css", minify: true }).code),
+    "text/css; charset=utf-8", false);
+  urls["pairs.css"] = asset("css", Buffer.from(es.transformSync(styles(urls, "pairs.css"), { loader: "css", minify: true }).code),
+    "text/css; charset=utf-8", false);
+  urls["confetti.css"] = asset("css", Buffer.from(es.transformSync(styles(urls, "confetti.css"), { loader: "css", minify: true }).code),
+    "text/css; charset=utf-8", false);
+  urls["warm.css"] = asset("css", Buffer.from(es.transformSync(styles(urls, "warm.css"), { loader: "css", minify: true }).code),
+    "text/css; charset=utf-8", false);
+  urls["globe.css"] = asset("css", Buffer.from(es.transformSync(styles(urls, "globe.css"), { loader: "css", minify: true }).code),
+    "text/css; charset=utf-8", false);
   // The dialog loads its client on demand. Share the page's React runtime via the component factory.
   const support = es.buildSync({ entryPoints: ["support.jsx"], bundle: true, format: "esm",
     jsxFactory: "h", minify: true, write: false }).outputFiles[0].contents;
   const moduleUrl = asset("js", Buffer.from(support), "text/javascript; charset=utf-8", false);
-  const js = "const ART=" + JSON.stringify(urls) + ",CITIES=" + JSON.stringify(cities) + ";\n" + bundle(moduleUrl)
+  const confetti = es.buildSync({ entryPoints: ["confetti-game.jsx"], bundle: true, format: "esm",
+    jsxFactory: "h", minify: true, write: false }).outputFiles[0].contents;
+  const confettiUrl = asset("js", Buffer.from(confetti), "text/javascript; charset=utf-8", false);
+  const js = "const ART=" + JSON.stringify(urls) + ",CITIES=" + JSON.stringify(cities) + ";\n" + bundle(moduleUrl, confettiUrl)
     + "\n/*! " + license.replaceAll("*/", "* /") + " */\n";
   const script = asset("js", Buffer.from(js), "text/javascript; charset=utf-8", true);
 
