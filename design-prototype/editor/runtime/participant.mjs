@@ -15,7 +15,7 @@ import { newConfettiPlan, validConfettiSolution } from "../confetti-rules.mjs";
 import { newWarmPlan, validWarmSolution } from "../warm-rules.mjs";
 import { newGlobeOrder, validGlobeSolution } from "../globe-rules.mjs";
 import { cardGenerationPath, cardGenerationImagePath, cardGenerationInput, reserveCardGeneration,
-  cardGenerationStatus, cardGenerationImage, cardPhotoLimit, cardPhotosRemaining, currentCardGeneration,
+  cardGenerationStatus, cardGenerationImage, cardLimitResetAt, cardEntriesRemaining, cardPhotosRemaining, currentCardGeneration,
   cardGenerationForSave } from "./card-generation.mjs";
 
 export async function participant(db, context) {
@@ -95,13 +95,10 @@ export async function participant(db, context) {
     const phase = phaseAt(config);
     const open = config.preview || (phase >= 6 && phase < 13);
     const enabled = db.pg && (adminTest && context.cardGenerationAdminEnabled || open && context.cardGenerationEnabled);
-    const freeCards = async () => {
-      const { n } = await get("SELECT count(*) AS n FROM entries WHERE kind='cards' AND author=?", author);
-      return Math.max(0, cardPhotoLimit - Number(n));
-    };
     if (!post) {
       const current = db.pg ? await currentCardGeneration(db, author, Boolean(adminTest)) : null;
-      const remaining = enabled && !adminTest ? Math.min(await freeCards(), await cardPhotosRemaining(db, author)) : null;
+      const remaining = adminTest ? null : Math.min(await cardEntriesRemaining(db, author),
+        db.pg ? await cardPhotosRemaining(db, author) : Infinity);
       const cards = adminTest && (await all(`SELECT id,data FROM entries
         WHERE author=? AND kind='cards' AND mime='image/jpeg' AND file IS NOT NULL ORDER BY id DESC`, author))
         .map(row => ({ id: row.id, created: JSON.parse(row.data).created }));
@@ -113,7 +110,7 @@ export async function participant(db, context) {
     const source = cardGenerationInput(b);
     await db.lock("author/" + author);
     check(!await get("SELECT 1 FROM blocks WHERE author=?", author), "Отправка материалов недоступна", 403);
-    if (!adminTest) check(await freeCards() > 0, "Исчерпан лимит открыток", 429);
+    if (!adminTest) check(await cardEntriesRemaining(db, author) > 0, "Исчерпан лимит открыток", 429);
     const { bg = 0, tx = 0 } = b;
     check(Number.isInteger(bg) && bg >= 0 && bg < backgrounds.length &&
       Number.isInteger(tx) && tx >= 0 && tx < captions.length, "Выбери фон и текст открытки", 422);
@@ -221,6 +218,7 @@ export async function participant(db, context) {
     const adventReset = member && (await get(
       "SELECT value FROM events WHERE author=? AND name='adventReset' LIMIT 1", author,
     ))?.value;
+    const cardLimitReset = member ? await cardLimitResetAt(db, author) : 0;
     if (viewer?.admin) {
       // Upgrade existing participant sessions whose cookie was scoped to /local.
       writeMemberCookie(setCookie, memberSecret, Math.max(0, Math.ceil((session.expires - Date.now()) / 1000)));
@@ -228,7 +226,7 @@ export async function participant(db, context) {
     const mapVote = member ? await get("SELECT city,region,fx FROM map_votes WHERE author=?", author) ?? null : null;
     const wins = new Set((canParticipate ? await all(`SELECT DISTINCT name FROM events WHERE author=?
       AND name IN ('starsWin','confettiWin','warmWin','globeWin','pairsWin')`, author) : []).map(row => row.name));
-    return send({ config: visible, phase: phaseAt(config), chat, blocked, chatBlocked, mine, stories, documents, adventReset, mapVote,
+    return send({ config: visible, phase: phaseAt(config), chat, blocked, chatBlocked, mine, stories, documents, adventReset, cardLimitReset, mapVote,
       starsWon: wins.has("starsWin"), confettiWon: wins.has("confettiWin"), warmWon: wins.has("warmWin"),
       globeWon: wins.has("globeWin"), pairsWon: wins.has("pairsWin"),
       member: viewer,
@@ -495,7 +493,10 @@ export async function participant(db, context) {
     row.city = city.name;
     row.region = region;
   }
-  if (kind === "cards" && !adminCard) check(mine.length < cardPhotoLimit, "Исчерпан лимит открыток");
+  if (kind === "cards" && !adminCard) {
+    check(await cardEntriesRemaining(db, author) > 0, "Исчерпан лимит открыток");
+    row.created = Math.max(row.created, await cardLimitResetAt(db, author) + 1);
+  }
   if (kind === "answers") {
     check(answerRounds.includes(b.round));
     check(!await get("SELECT draw FROM answer_rounds WHERE round=? AND draw IS NOT NULL", b.round),

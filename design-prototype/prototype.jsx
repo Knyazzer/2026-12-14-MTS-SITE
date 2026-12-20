@@ -2692,7 +2692,8 @@ function Cards() {
   const connected = cardPhotoModule && (accountLogin || adminPreview);
   const testing = access?.enabled && access.adminTest;
   const staff = adminPreview || s.user?.admin || access?.adminTest;
-  const remaining = Math.min(Math.max(0, 5 - s.cards.length), access?.remaining ?? 5);
+  const savedRemaining = (linked && accountLogin ? s.cardLimitRemaining : undefined) ?? Math.max(0, 5 - s.cards.length);
+  const remaining = Math.min(savedRemaining, access?.remaining ?? 5);
   const checking = connected && !access && !accessError;
   const result = s.cardPreview || (s.cards.length > count ? s.cards[0] : null);
   effect(() => {
@@ -2717,7 +2718,7 @@ function Cards() {
       if (!controller.signal.aborted) setAccessError(failure.message);
     });
     return () => controller.abort();
-  }, [connected, s.user?.email, accessRevision]);
+  }, [connected, s.user?.email, s.cardLimitReset, accessRevision]);
   effect(() => () => { loadVersion.current++; }, []);
   effect(() => () => {
     if (photo.startsWith("blob:")) URL.revokeObjectURL(photo);
@@ -2795,7 +2796,7 @@ function Cards() {
             reloadAccess((n) => n + 1);
           }}
         >
-          {staff || s.cards.length < 5 ? "Сделать ещё" : "Мои открытки"}
+          {staff || remaining > 0 ? "Сделать ещё" : "Мои открытки"}
         </Btn>
       </div>
     );

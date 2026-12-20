@@ -129,15 +129,31 @@ async function view(db, row, now = Date.now()) {
   };
 }
 
+export async function cardLimitResetAt(db, author) {
+  const { reset } = await db.get("SELECT max(created) AS reset FROM events WHERE author=? AND name='cardLimitReset'", author);
+  return Number(reset) || 0;
+}
+
+export async function cardEntriesRemaining(db, author) {
+  const reset = await cardLimitResetAt(db, author);
+  const created = db.pg ? "(data::jsonb->>'created')::bigint" : "json_extract(data,'$.created')";
+  const { n } = reset
+    ? await db.get(`SELECT count(*) AS n FROM entries WHERE kind='cards' AND author=? AND ${created}>?`, author, reset)
+    : await db.get("SELECT count(*) AS n FROM entries WHERE kind='cards' AND author=?", author);
+  return Math.max(0, cardPhotoLimit - Number(n));
+}
+
 export async function cardPhotosRemaining(db, author) {
-  const { n } = await db.get("SELECT count(*) AS n FROM card_generation_jobs WHERE author=? AND NOT admin_test AND charge<>'none'", author);
+  const reset = await cardLimitResetAt(db, author);
+  const { n } = await db.get("SELECT count(*) AS n FROM card_generation_jobs WHERE author=? AND NOT admin_test AND charge<>'none' AND created>?", author, reset);
   return Math.max(0, cardPhotoLimit - Number(n));
 }
 
 export async function currentCardGeneration(db, author, adminTest, now = Date.now()) {
+  const reset = adminTest ? 0 : await cardLimitResetAt(db, author);
   const row = await db.get(`SELECT ${selected} FROM card_generation_jobs
-    WHERE author=? AND admin_test=? AND card_entry IS NULL AND (state='processing' OR (state IN ('queued','ready') AND expires>?))
-    ORDER BY created DESC,id DESC LIMIT 1`, author, adminTest, now);
+    WHERE author=? AND admin_test=? AND created>? AND card_entry IS NULL AND (state='processing' OR (state IN ('queued','ready') AND expires>?))
+    ORDER BY created DESC,id DESC LIMIT 1`, author, adminTest, reset, now);
   return row ? view(db, row, now) : null;
 }
 
@@ -146,7 +162,9 @@ export async function reserveCardGeneration(db, {
 }) {
   check(db.pg && (adminTest || limit > 0), "Замена одежды пока недоступна", 503);
   if (adminTest) check(typeof requestId === "string" && uuid.test(requestId), "Нужен идентификатор теста", 422);
-  const identity = adminTest ? "test/" + requestId : "card/" + layout.bg + "/" + layout.tx;
+  const reset = adminTest ? 0 : await cardLimitResetAt(db, author);
+  now = Math.max(now, reset + 1);
+  const identity = adminTest ? "test/" + requestId : "card/" + layout.bg + "/" + layout.tx + (reset ? "/reset/" + reset : "");
   const inputHash = createHash("sha256").update(identity + "/").update(source).digest("hex");
   await db.lock(admissionLock);
   const previous = await db.get(`SELECT ${selected} FROM card_generation_jobs WHERE author=? AND input_hash=?`, author, inputHash);

@@ -1078,6 +1078,10 @@ function RegisteredUsers({ onSessionExpired, mutate, busy, embedded = false }) {
                     selectResetUser({ email, name });
                   }}
                     aria-label={`Сбросить прогресс в окошках у ${email}`}>Сбросить прогресс в окошках</button>
+                  <button disabled={busy} onClick={() => {
+                    setResetError("");
+                    selectResetUser({ email, name, cards: true });
+                  }} aria-label={`Сбросить лимит открыток у ${email}`}>Сбросить лимит открыток</button>
                 </div>
               </div>
               <dl className="userFacts">
@@ -1108,18 +1112,20 @@ function RegisteredUsers({ onSessionExpired, mutate, busy, embedded = false }) {
         </div>
       )}
       {resetUser && (
-        <Modal title="Сбросить прогресс в окошках?" close={closeReset}>
+        <Modal title={resetUser.cards ? "Сбросить лимит открыток?" : "Сбросить прогресс в окошках?"} close={closeReset}>
           <p><b>{resetUser.name || resetUser.email}</b>{resetUser.name && <> · {resetUser.email}</>}</p>
-          <p>Будут удалены результаты и выборы в окошках, предложенные треки, истории, включая опубликованные, открытки, голоса, лайки и ответы. Аккаунт, сообщения чата и протоколы завершённых розыгрышей сохранятся.</p>
+          {resetUser.cards ? <p>Пользователю снова будут доступны пять генераций в окошке 6. Ранее созданные открытки сохранятся в профиле. Общий лимит кампании учитывается как прежде.</p>
+            : <p>Будут удалены результаты и выборы в окошках, предложенные треки, истории, включая опубликованные, открытки, голоса, лайки и ответы. Аккаунт, сообщения чата и протоколы завершённых розыгрышей сохранятся.</p>}
           {resetError && <p role="alert">{resetError}</p>}
           <div className="actions">
             <button autoFocus disabled={busy} onClick={closeReset}>Отмена</button>
             <button className="primary" disabled={busy} onClick={async () => {
               setResetError("");
-              if (await mutate("user-reset-advent", { email: resetUser.email, confirmed: true }, "Прогресс в окошках сброшен", setResetError)) {
+              if (await mutate(resetUser.cards ? "user-reset-card-limit" : "user-reset-advent", { email: resetUser.email, confirmed: true },
+                resetUser.cards ? "Лимит открыток восстановлен" : "Прогресс в окошках сброшен", setResetError)) {
                 selectResetUser(null);
               }
-            }}>Сбросить прогресс</button>
+            }}>{resetUser.cards ? "Сбросить лимит" : "Сбросить прогресс"}</button>
           </div>
         </Modal>
       )}
