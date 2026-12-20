@@ -43,12 +43,14 @@ async function response(url, signal, data, interactionId) {
 
 export async function cardAccess(signal) {
   const state = await response(path, signal).then((result) => result.json());
-  if (state.cards) state.gallery = {
-    cards: state.cards.map(({ id }) => "/local/media/" + id),
-    cardTimes: state.cards.map(({ created }) => new Date(created).toLocaleTimeString("ru-RU", {
+  if (state.cards) {
+    const visible = state.cards.filter(card => !card.hidden), hidden = state.cards.filter(card => card.hidden);
+    const urls = cards => cards.map(({ id }) => "/local/media/" + id);
+    const times = cards => cards.map(({ created }) => new Date(created).toLocaleTimeString("ru-RU", {
       timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit",
-    })),
-  };
+    }));
+    state.gallery = { cards: urls(visible), cardTimes: times(visible), hiddenCards: urls(hidden), hiddenCardTimes: times(hidden) };
+  }
   return state;
 }
 

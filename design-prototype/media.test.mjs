@@ -40,6 +40,19 @@ test("Маска открытки сохраняет две фигуры и уб
   assert.equal(clothes[3 * width + 4], 0);
 });
 
+test("Маска одежды сохраняет явно распознанные лицо, волосы и аксессуары даже при пересечении с одеждой", () => {
+  const width = 8, height = 8;
+  const foreground = new Float32Array(width * height).fill(1);
+  const apparel = new Float32Array(width * height).fill(0.9);
+  const protectedAreas = new Float32Array(width * height);
+  protectedAreas[3 * width + 3] = 0.8;
+  const scores = { foreground, apparel, protectedAreas, width, height };
+  const { person, clothes } = portraitMatte(scores, portraitSupport(scores));
+  assert.equal(clothes[3 * width + 3], 255);
+  assert.equal(clothes[3 * width + 4], 0);
+  assert.equal(person[3 * width + 3], 255);
+});
+
 test("Контур убирает полосу стены и сохраняет контрастную деталь рядом", () => {
   const person = Uint8ClampedArray.of(0, 255, 255, 255, 255);
   const clothes = Uint8ClampedArray.of(255, 0, 0, 255, 0);

@@ -62,6 +62,21 @@ export async function participant(db, context) {
     return send({ error: "Обнови страницу, чтобы войти по почте и паролю" }, undefined, 410);
   const profile = member?.email ?? string(b.email ?? "anna@example.org", 160, 3).toLowerCase();
   const author = member ? participantAuthor(profile) : digest("visitor/" + id + "/" + profile);
+  if (post && path === "/local/card-hide") {
+    check(member?.verified, "Войди по рабочей почте", 401);
+    check(Number.isSafeInteger(b.id) && b.id > 0 && b.id <= 2147483647 && typeof b.hidden === "boolean", "Открытка недоступна", 404);
+    await db.lock("author/" + author);
+    const card = await get("SELECT data FROM entries WHERE id=? AND author=? AND kind='cards'", b.id, author);
+    check(card, "Открытка недоступна", 404);
+    const data = JSON.parse(card.data);
+    if (Boolean(data.hidden) !== b.hidden) {
+      data.hidden = b.hidden;
+      await run("UPDATE entries SET data=?,rev=rev+1 WHERE id=?", JSON.stringify(data), b.id);
+      await db.emit?.("user:" + author, { type: "mine" });
+      await db.emit?.("admin", { type: "update", id: b.id });
+    }
+    return send({ ok: true });
+  }
   if (post && path === "/local/card-delete") {
     check(member?.verified && db.pg, "Войди с аккаунтом администратора", 401);
     await db.lock("admin-roles", true);
@@ -102,7 +117,7 @@ export async function participant(db, context) {
         db.pg ? await cardPhotosRemaining(db, author, reset) : Infinity);
       const cards = adminTest && (await all(`SELECT id,data FROM entries
         WHERE author=? AND kind='cards' AND mime='image/jpeg' AND file IS NOT NULL ORDER BY id DESC`, author))
-        .map(row => ({ id: row.id, created: JSON.parse(row.data).created }));
+        .map(row => { const { created, hidden } = JSON.parse(row.data); return { id: row.id, created, hidden: Boolean(hidden) }; });
       return send({ enabled: Boolean(enabled), adminTest: Boolean(adminTest), remaining, current,
         ...(cards ? { cards } : {}) });
     }
@@ -187,7 +202,7 @@ export async function participant(db, context) {
       author,
     ))
       .map((row) => {
-        const { id, kind, status, text, region, category, round, created, consent, generationCreated } = unpack(row);
+        const { id, kind, status, text, region, category, round, created, consent, generationCreated, hidden } = unpack(row);
         return {
           id,
           kind,
@@ -198,7 +213,7 @@ export async function participant(db, context) {
           round,
           created,
           ...(kind === "stories" ? { consent: consent === true } : {}),
-          ...(kind === "cards" ? { hasMedia: Boolean(row.has_media), generationCreated } : {}),
+          ...(kind === "cards" ? { hasMedia: Boolean(row.has_media), generationCreated, hidden: Boolean(hidden) } : {}),
         };
       });
     const stories = (await all(

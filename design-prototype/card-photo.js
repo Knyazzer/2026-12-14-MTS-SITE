@@ -44,19 +44,29 @@ function predict(engine, image, { x = 0, y = 0, w = image.width, h = image.heigh
     const outside = background.getAsFloat32Array();
     const apparel = new Float32Array(clothing.getAsFloat32Array());
     const foreground = Float32Array.from(outside, (value) => 1 - value);
-    scores = { foreground, apparel, width, height };
+    const protectedAreas = new Float32Array(apparel.length);
+    // Keep face, body skin and hair protected across all detail passes.
+    for (const index of [1, 2, 3]) {
+      const confidence = confidenceMasks[index]?.getAsFloat32Array();
+      if (!confidence) continue;
+      for (let i = 0; i < protectedAreas.length; i++) protectedAreas[i] = Math.max(protectedAreas[i], confidence[i]);
+    }
+    const otherAreas = new Float32Array(confidenceMasks[5]?.getAsFloat32Array() ?? apparel.length);
+    scores = { foreground, apparel, protectedAreas, otherAreas, width, height };
   });
   if (!scores) throw Error("Не удалось выделить человека. Попробуй загрузить другое фото.");
   return scores;
 }
 
-function refineWidePortrait(engine, image, { foreground, apparel, width, height }, { left, top, right, bottom }, feet) {
+function refineWidePortrait(engine, image, { foreground, apparel, protectedAreas, otherAreas, width, height }, { left, top, right, bottom }, feet) {
   const w = right - left, h = bottom - top;
   const tileWidth = Math.ceil(w * 0.62);
   const stride = w - tileWidth;
   const sampleWeights = new Float32Array(foreground.length);
   const people = new Float32Array(foreground.length);
   const garments = new Float32Array(foreground.length);
+  const protectedScores = new Float32Array(foreground.length);
+  const otherScores = new Float32Array(foreground.length);
   const proposed = new Float32Array(foreground);
   for (const shift of [0, stride]) {
     const tile = predict(engine, image, {
@@ -72,12 +82,16 @@ function refineWidePortrait(engine, image, { foreground, apparel, width, height 
         sampleWeights[at] += weight;
         people[at] += tile.foreground[sample] * weight;
         garments[at] += tile.apparel[sample] * weight;
+        protectedScores[at] += tile.protectedAreas[sample] * weight;
+        otherScores[at] += tile.otherAreas[sample] * weight;
       }
     }
   }
   for (let i = 0; i < foreground.length; i++) {
     const weight = sampleWeights[i];
     if (weight < 0.4) continue;
+    protectedAreas[i] = Math.max(protectedAreas[i], protectedScores[i] / weight * 0.9);
+    otherAreas[i] = (otherAreas[i] + otherScores[i] / weight) / 2;
     // A close crop can lose a held object that the full frame sees clearly.
     if (foreground[i] >= 0.75 && foreground[i] - apparel[i] >= 0.37) continue;
     const subject = people[i] / weight;
@@ -90,7 +104,7 @@ function refineWidePortrait(engine, image, { foreground, apparel, width, height 
 
 function refine(engine, image) {
   const scores = predict(engine, image);
-  const { foreground, apparel, width, height } = scores;
+  const { foreground, apparel, protectedAreas, otherAreas, width, height } = scores;
   const { bounds, mask } = portraitSupport(scores);
   if (!bounds) throw Error("Не удалось выделить человека. Выбери фото, где он хорошо виден.");
   const marginX = Math.max(width * 0.06, (bounds.right - bounds.left + 1) * 0.16);
@@ -116,13 +130,37 @@ function refine(engine, image) {
       const closeup = full < 0.18 && focused < 0.90 ? full : full * 0.40 + focused * 0.60;
       foreground[i] = mask[i] === 2 && full >= 0.83 ? Math.max(closeup, full * 0.92) : closeup;
       apparel[i] = apparel[i] * 0.35 + detail.apparel[j] * 0.65;
+      protectedAreas[i] = Math.max(protectedAreas[i], detail.protectedAreas[j] * 0.9);
+      otherAreas[i] = otherAreas[i] * 0.35 + detail.otherAreas[j] * 0.65;
     }
   }
   const wide = (bounds.right - bounds.left) > (bounds.bottom - bounds.top) * 1.10;
   if (wide) refineWidePortrait(engine, image, scores, { left, top, right, bottom },
     Math.floor(bounds.bottom - (bounds.bottom - bounds.top) * 0.14));
+  // On full-height portraits, another close view helps distinguish dark jacket fabric from objects.
+  if (image.height > image.width * 1.15 && (bottom - top) / height > 0.72) {
+    const upperHeight = Math.ceil(h * 0.65);
+    const upper = predict(engine, image, {
+      x: left * image.width / width, y: top * image.height / height,
+      w: w * image.width / width, h: upperHeight * image.height / height,
+    });
+    for (let y = top; y < top + upperHeight; y++) {
+      const sy = Math.floor((y - top + 0.5) * upper.height / upperHeight);
+      for (let x = left; x < right; x++) {
+        const sx = Math.floor((x - left + 0.5) * upper.width / w);
+        const i = y * width + x, j = sy * upper.width + sx;
+        protectedAreas[i] = Math.max(protectedAreas[i], upper.protectedAreas[j] * 0.9);
+        if (upper.apparel[j] > 0.40 && upper.otherAreas[j] < 0.18) {
+          foreground[i] = Math.max(foreground[i], upper.foreground[j] * 0.95);
+          apparel[i] = Math.max(apparel[i], upper.apparel[j] * 0.9);
+          otherAreas[i] = otherAreas[i] * 0.3 + upper.otherAreas[j] * 0.7;
+        }
+      }
+    }
+  }
+  for (let i = 0; i < protectedAreas.length; i++) protectedAreas[i] = Math.max(protectedAreas[i], otherAreas[i]);
   const support = portraitSupport(scores);
-  return { ...portraitMatte(scores, support), foreground, width, height, wide };
+  return { ...portraitMatte(scores, support), foreground, protectedAreas, width, height, wide };
 }
 
 export async function prepareCardPhoto(url) {
@@ -146,7 +184,7 @@ export async function prepareCardPhoto(url) {
   const clothes = canvas(width, height), clothesContext = clothes.getContext("2d");
   const maskPixels = clothesContext.createImageData(width, height);
   const pixels = originalContext.getImageData(0, 0, width, height);
-  applyPortraitAlpha(pixels, guidePixels, matte.person, matte.clothes, maskPixels.data);
+  applyPortraitAlpha(pixels, guidePixels, matte.person, matte.clothes, maskPixels.data, matte.protectedAreas);
   originalContext.putImageData(pixels, 0, 0);
   clothesContext.putImageData(maskPixels, 0, 0);
   scale = 1;

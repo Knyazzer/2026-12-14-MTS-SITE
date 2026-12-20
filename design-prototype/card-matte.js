@@ -39,7 +39,7 @@ export function portraitSupport({ foreground, width, height }) {
   return { mask, bounds: bounds.right < 0 ? null : bounds };
 }
 
-export function portraitMatte({ foreground, apparel, width }, { mask }) {
+export function portraitMatte({ foreground, apparel, protectedAreas, width }, { mask }) {
   const person = new Uint8ClampedArray(mask.length);
   const clothes = new Uint8ClampedArray(mask.length);
   for (let i = 0; i < person.length; i++) {
@@ -52,7 +52,8 @@ export function portraitMatte({ foreground, apparel, width }, { mask }) {
     const alpha = inside ? 1 : mask[i] === 2 || edge ? smoothstep(foreground[i], 0.30, 0.75) : 0;
     person[i] = 255 * alpha;
     // Clothing describes which color to use. The silhouette determines its opacity separately.
-    const clothing = alpha > 0.06 ? smoothstep(apparel[i] / Math.max(0.35, foreground[i]), 0.36, 0.63) : 0;
+    const protection = 1 - smoothstep(protectedAreas?.[i] ?? 0, 0.18, 0.40);
+    const clothing = alpha > 0.06 ? smoothstep(apparel[i] / Math.max(0.35, foreground[i]), 0.38, 0.65) * protection : 0;
     clothes[i] = 255 * (1 - clothing);
   }
   return { person, clothes };
@@ -129,7 +130,7 @@ export function clearPortraitBackdrop({ person, clothes, foreground }, { data, w
     const lightest = Math.max(data[background], data[background + 1], data[background + 2]);
     const darkest = Math.min(data[background], data[background + 1], data[background + 2]);
     const quiet = darkest >= 102 && lightest - darkest < 34;
-    if (!quiet || distance[from] >= 15 ||
+    if (!quiet || (darkest >= 230 && foreground[to] >= 0.40) || distance[from] >= 15 ||
         colorDistance(data, from * 4, data, to * 4) > 289 ||
         colorDistance(data, background, data, to * 4) > 1444) return;
     seed[to] = seed[from];
@@ -152,7 +153,7 @@ function colorWeight(pixels, p, guide, g) {
 }
 
 // Upsample the model mask using the original colors as a guide along the contour.
-export function applyPortraitAlpha(photo, guide, mask, clothesMask, editPixels) {
+export function applyPortraitAlpha(photo, guide, mask, clothesMask, editPixels, protectedAreas) {
   const { data: pixels, width, height } = photo;
   const { data: colors, width: mw, height: mh } = guide;
   for (let y = 0; y < height; y++) {
@@ -193,7 +194,8 @@ export function applyPortraitAlpha(photo, guide, mask, clothesMask, editPixels) 
       }
       pixels[at + 3] *= alpha / 255;
       if (editPixels) {
-        const value = pixels[at + 3] > 15 ? clothing : 255;
+        const nearest = Math.round(v) * mw + Math.round(u);
+        const value = pixels[at + 3] > 15 && (protectedAreas?.[nearest] ?? 0) < 0.40 ? clothing : 255;
         editPixels[at] = editPixels[at + 1] = editPixels[at + 2] = value;
         editPixels[at + 3] = 255;
       }

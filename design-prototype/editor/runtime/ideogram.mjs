@@ -4,7 +4,10 @@ import { cardFileLimit, generationError } from "./card-generation.mjs";
 const api = "https://api.ideogram.ai";
 const generationId = /^[A-Za-z0-9_-]{1,200}$/;
 const prompt = "Replace only the clothing inside the mask with realistic festive red and cream knit winter sweaters and scarves. " +
-  "Keep every person's face, hair, hands, body proportions, pose, and the rest of the photo intact.";
+  "Work garment by garment, preserving necklines, collars, cuffs, seams, folds and clothing silhouettes. " +
+  "Use coherent knit patterns across all selected fabric, including sleeves. " +
+  "Keep every person's face, hair, exposed skin, hands, shoes, jewelry, phone, bags, badges, body proportions, pose, " +
+  "and original framing intact. Preserve every person, up to seven, and the rest of the photo without shifting or recropping.";
 
 async function downloadImage(request, url, signal) {
   const parsed = new URL(url);

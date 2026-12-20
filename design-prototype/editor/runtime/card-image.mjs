@@ -17,16 +17,50 @@ function nearbyClothing(pixel, mask, photo, edited, width, height) {
   return -1;
 }
 
+function subjectBounds(pixels, width, height) {
+  let left = width, top = height, right = -1, bottom = -1, opaque = 0;
+  for (let i = 0; i < width * height; i++) {
+    if (pixels[i * 4 + 3] < 128) continue;
+    const x = i % width, y = Math.floor(i / width);
+    left = Math.min(left, x); right = Math.max(right, x);
+    top = Math.min(top, y); bottom = Math.max(bottom, y);
+    opaque++;
+  }
+  if (!opaque) return null;
+  // Keep the antialiased edge outside the solid silhouette.
+  left = Math.max(0, left - 2); top = Math.max(0, top - 2);
+  right = Math.min(width - 1, right + 2); bottom = Math.min(height - 1, bottom + 2);
+  return { left, top, width: right - left + 1, height: bottom - top + 1, opaque };
+}
+
+async function alignClothing(photo, edited, width, height) {
+  const original = subjectBounds(photo, width, height), candidate = subjectBounds(edited, width, height);
+  if (!original || !candidate || candidate.opaque > width * height * 0.9) return edited;
+  const sx = original.width / candidate.width, sy = original.height / candidate.height;
+  const drift = Math.max(Math.abs(original.left - candidate.left) / width, Math.abs(original.top - candidate.top) / height,
+    Math.abs(sx - 1), Math.abs(sy - 1));
+  // The provider may recenter or zoom a cutout despite the requested crop.
+  // Only align genuinely transparent, similarly proportioned silhouettes.
+  if (drift < 0.04 || Math.abs(sx / sy - 1) > 0.2 || sx < 0.5 || sy < 0.5 || sx > 2 || sy > 2) return edited;
+  const resized = await sharp(edited, { raw: { width, height, channels: 4 } })
+    .extract({ left: candidate.left, top: candidate.top, width: candidate.width, height: candidate.height })
+    .resize(original.width, original.height, { fit: "fill" }).png().toBuffer();
+  return sharp(resized).extend({ left: original.left, top: original.top,
+    right: width - original.left - original.width, bottom: height - original.top - original.height,
+    background: { r: 0, g: 0, b: 0, alpha: 0 } }).raw().toBuffer();
+}
+
 export async function mergeCardClothing(source, edited, trimRegion) {
   const { data: photo, info: { width, height } } = await sharp(source.photo, options)
     .ensureAlpha().toColourspace("srgb").raw().toBuffer({ resolveWithObject: true });
-  const [{ data: mask, info: maskInfo }, clothes] = await Promise.all([
+  const [{ data: mask, info: maskInfo }, candidate] = await Promise.all([
     sharp(source.mask, options).removeAlpha().toColourspace("b-w").raw().toBuffer({ resolveWithObject: true }),
     sharp(edited, options).resize(width, height, { fit: "cover" })
       .ensureAlpha().toColourspace("srgb").raw().toBuffer(),
   ]);
   if (maskInfo.width !== width || maskInfo.height !== height ||
-      mask.length * 4 !== photo.length || clothes.length !== photo.length) throw Error("Размер маски не совпадает с фото");
+      mask.length * 4 !== photo.length || candidate.length !== photo.length) throw Error("Размер маски не совпадает с фото");
+  const clothes = await alignClothing(photo, candidate, width, height);
 
   if (trimRegion) {
     if (!Array.isArray(trimRegion) || trimRegion.length !== 4 ||
