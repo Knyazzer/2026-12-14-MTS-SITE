@@ -86,7 +86,8 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
       stories = filter("stories"),
       traditions = filter("traditions"),
       cardEntries = filter("cards"),
-      cards = cardEntries.filter((card) => card.hasMedia),
+      cards = cardEntries.filter((card) => card.hasMedia && !card.hidden),
+      hiddenCards = cardEntries.filter((card) => card.hasMedia && card.hidden),
       guesses = {};
     filter("answers").forEach((x) => (guesses[x.round] ??= []).push({ ...x, time: time(x.created) }));
     const posts = data.chat.map((x) => ({
@@ -103,7 +104,10 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
       guesses,
       posts,
       ...(accountLogin ? { cards: cards.map((card) => cardUrl(card.id)),
-        cardTimes: cards.map((card) => time(card.created)) } : {}),
+        cardTimes: cards.map((card) => time(card.created)),
+        hiddenCards: hiddenCards.map((card) => cardUrl(card.id)),
+        hiddenCardTimes: hiddenCards.map((card) => time(card.created)),
+        ...(hiddenCards.some(card => cardUrl(card.id) === old.cardPreview) ? { cardPreview: null, cardTiming: null } : {}) } : {}),
       cardLimitReset: data.cardLimitReset || 0,
       cardLimitRemaining: Math.max(0, 5 - cardEntries.filter(card =>
         !data.cardLimitReset || (card.generationCreated ?? card.created) > data.cardLimitReset).length),
@@ -120,7 +124,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
           ...old.done,
           ...(songs.length ? [2] : []),
           ...(stories.length ? [4] : []),
-          ...(accountLogin && cards.length ? [6] : []),
+          ...(accountLogin && (cards.length || hiddenCards.length) ? [6] : []),
           ...(data.mapVote ? [7] : []),
           ...(data.starsWon ? [8] : []),
           ...(data.pairsWon ? [12] : []),

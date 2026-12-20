@@ -119,6 +119,7 @@ async function view(db, row, now = Date.now()) {
   const finished = row.finished_at == null ? null : Number(row.finished_at);
   const position = state === "queued" ? 1 + Number((await db.get(`SELECT count(*) n FROM card_generation_jobs
     WHERE state='queued' AND expires>? AND (created,id)<(?,?)`, now, created, row.id)).n) : null;
+  const savedCard = row.card_entry == null ? null : await db.get("SELECT data FROM entries WHERE id=? AND kind='cards'", row.card_entry);
   return {
     id: row.id, state, reason: expired ? "expired" : row.reason, expiresAt, position, adminTest: row.admin_test,
     waitMs: started != null ? Math.max(0, started - created) : state === "queued" ? Math.max(0, now - created) : null,
@@ -126,6 +127,7 @@ async function view(db, row, now = Date.now()) {
       ? Math.max(0, (finished ?? now) - started) : null,
     retryable: row.state === "failed" && row.charge === "none", layout: row.layout,
     cardId: row.card_entry == null ? null : Number(row.card_entry),
+    ...(savedCard && JSON.parse(savedCard.data).hidden ? { cardHidden: true } : {}),
   };
 }
 

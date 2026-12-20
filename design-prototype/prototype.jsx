@@ -146,6 +146,8 @@ function blank() {
     warmWon: false,
     globeWon: false,
     cards: [],
+    hiddenCards: [],
+    hiddenCardTimes: [],
     posts: [],
     chatDraft: "",
     chatMode: "normal",
@@ -270,7 +272,7 @@ function App() {
     setScene((value) => value + 1);
     setJobError(false);
     patch({
-      visited: [], done: [], songs: [], stories: [], guesses: {}, cards: [], cardTimes: [],
+      visited: [], done: [], songs: [], stories: [], guesses: {}, cards: [], cardTimes: [], hiddenCards: [], hiddenCardTimes: [],
       quiz: null, forecasts: {}, lastForecastStation: undefined, mix: null, job: null, jobMessage: undefined,
       starsWon: false, pairsWon: false, confettiWon: false, warmWon: false, globeWon: false,
       cardPreview: null, cardTiming: null, cardViewedJob: null,
@@ -398,6 +400,15 @@ function App() {
         job = result.job;
         cardTiming = result.timing;
         if (result.image) generatedUrl = URL.createObjectURL(result.image);
+        if (job?.cardHidden) {
+          if (token === session.current && !signal.aborted) {
+            patch({ job: null, cardPreview: null, cardViewedJob: job.id });
+            notify("Эта открытка скрыта. Её можно восстановить в профиле");
+          }
+          generation.finish();
+          measurement.finish();
+          return;
+        }
       }
       let file = job?.cardId ? cardUrl(job.cardId)
         : await picture(6, { photo: generatedUrl || objectUrl || photo, bg, tx, cutout: Boolean(generatedUrl) });
@@ -1896,10 +1907,10 @@ function Profile() {
           <dd>{region || "Не определён"}</dd>
         </div>
       </dl>
-      {(s.cards.length > 0 || available(6)) && (
+      {(s.cards.length > 0 || s.hiddenCards.length > 0 || available(6)) && (
         <section className="stack">
           <h4>Твои открытки</h4>
-          {s.cards.length ? <Gallery embedded heading={null} /> : <p className="muted">Здесь появятся готовые открытки</p>}
+          {s.cards.length || s.hiddenCards.length ? <Gallery embedded heading={null} allowHidden /> : <p className="muted">Здесь появятся готовые открытки</p>}
         </section>
       )}
       {accountLogin && <Btn soft onClick={() => go("password")}>Сменить пароль</Btn>}
@@ -2681,7 +2692,7 @@ function Cards() {
     [tx, title] = state(0),
     [yes, agree] = state(false),
     [err, error] = state(""),
-    [count, previous] = state(s.cards.length),
+    [count, previous] = state(s.cards.length + s.hiddenCards.length),
     [downloading, setDownloading] = state(false),
     [access, setAccess] = state(null),
     [accessError, setAccessError] = state(""),
@@ -2692,10 +2703,11 @@ function Cards() {
   const connected = cardPhotoModule && (accountLogin || adminPreview);
   const testing = access?.enabled && access.adminTest;
   const staff = adminPreview || s.user?.admin || access?.adminTest;
-  const savedRemaining = (linked && accountLogin ? s.cardLimitRemaining : undefined) ?? Math.max(0, 5 - s.cards.length);
+  const total = s.cards.length + s.hiddenCards.length;
+  const savedRemaining = (linked && accountLogin ? s.cardLimitRemaining : undefined) ?? Math.max(0, 5 - total);
   const remaining = Math.min(savedRemaining, access?.remaining ?? 5);
   const checking = connected && !access && !accessError;
-  const result = s.cardPreview || (s.cards.length > count ? s.cards[0] : null);
+  const result = s.cardPreview || (total > count ? s.cards[0] : null);
   effect(() => {
     if (!connected) return;
     const controller = new AbortController();
@@ -2704,7 +2716,7 @@ function Cards() {
       if (controller.signal.aborted) return;
       setAccess(value);
       if (adminPreview && value.gallery) {
-        previous(value.gallery.cards.length);
+        previous(value.gallery.cards.length + value.gallery.hiddenCards.length);
         patch(value.gallery);
       }
       const current = value.current;
@@ -2787,7 +2799,7 @@ function Cards() {
         <Btn
           soft
           onClick={() => {
-            previous(s.cards.length);
+            previous(total);
             loadVersion.current++;
             selectedFile.current = null;
             usePhoto("");
@@ -2803,7 +2815,7 @@ function Cards() {
   return (
     <div className="stack">
       {testing && <small>Тестовая генерация</small>}
-      {s.cards.length > 0 && <Gallery embedded />}
+      {total > 0 && <Gallery embedded allowHidden />}
       {!staff && !checking && (remaining <= 0 || after) ? (
         <p>
           {after ? "Создание открыток завершено." : "Лимит пяти фото исчерпан."}

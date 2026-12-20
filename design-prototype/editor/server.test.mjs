@@ -517,8 +517,16 @@ test("Подтвержденные ответы и неизменяемый пр
   await admin("user-reset-card-limit", { ...resetCards, confirmed: false }, 422);
   const firstCards = [];
   for (let i = 0; i < 5; i++) firstCards.push((await ivan("entry", postcard)).id);
+  const hideCard = { id: firstCards[0], hidden: true };
+  await send("guest", "/local/card-hide", hideCard, 401);
+  await send("anna", "/local/card-hide", hideCard, 404);
+  await ivan("card-hide", hideCard);
+  await ivan("card-hide", hideCard);
+  assert.equal((await ivan("state", {})).mine.find(item => item.id === hideCard.id).hidden, true);
   assert.equal((await ivan("card-generation")).remaining, 0);
   await ivan("entry", postcard, 422);
+  await ivan("card-hide", { ...hideCard, hidden: false });
+  assert.equal((await ivan("state", {})).mine.find(item => item.id === hideCard.id).hidden, false);
   const otherQuota = (await send("anna", "/local/card-generation")).remaining;
   await admin("user-reset-card-limit", resetCards);
   assert.equal((await ivan("card-generation")).remaining, 5);

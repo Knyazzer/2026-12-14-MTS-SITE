@@ -322,6 +322,13 @@ test("Окошки эфира открывают игры и показываю�
           body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSWQAAAAASUVORK5CYII=", "base64") });
       case "/local/card-generation":
         return route.fulfill({ json: { enabled: true, remaining: 5, current: null } });
+      case "/local/card-hide": {
+        const { id, hidden } = request.postDataJSON();
+        assert.equal(id, 42);
+        assert.match(request.headers()["idempotency-key"], /^[a-f0-9-]{36}$/);
+        cards[0].hidden = hidden;
+        return route.fulfill({ json: { ok: true } });
+      }
       case "/fixture.mp4":
         return route.fulfill({ status: 204 });
       default:
@@ -427,6 +434,25 @@ test("Окошки эфира открывают игры и показываю�
   await profile.getByRole("heading", { name: "Твои открытки" }).waitFor();
   await profile.getByRole("button", { name: "Посмотреть открытку 1" }).click();
   assert.equal(await profile.getByRole("img", { name: "Твоя открытка" }).getAttribute("src"), "/local/media/42");
+  await profile.getByRole("button", { name: "Скрыть открытку", exact: true }).click();
+  await profile.getByRole("button", { name: /Скрытые открытки/ }).waitFor();
+  assert.equal(await profile.getByRole("button", { name: "Посмотреть открытку 1" }).count(), 0);
+  await visit(6);
+  const hiddenHistory = await openDoor(6);
+  await hiddenHistory.getByRole("button", { name: "Сделать открытку" }).waitFor();
+  assert.equal(await hiddenHistory.getByRole("button", { name: "Посмотреть открытку 1" }).count(), 0);
+  await hiddenHistory.getByRole("button", { name: /Скрытые открытки/ }).click();
+  await hiddenHistory.getByRole("button", { name: "Посмотреть открытку 1" }).click();
+  const restore = hiddenHistory.getByRole("button", { name: "Восстановить открытку" });
+  await restore.click();
+  await restore.waitFor({ state: "detached" });
+  await hiddenHistory.getByRole("button", { name: "К открыткам", exact: true }).click();
+  await hiddenHistory.getByRole("button", { name: "Посмотреть открытку 1" }).waitFor();
+  assert.equal(await hiddenHistory.getByRole("heading", { name: "Открытка готова!" }).count(), 0);
+
+  await visit(6);
+  await page.getByRole("button", { name: "Мой профиль" }).click();
+  await profile.getByRole("button", { name: "Посмотреть открытку 1" }).waitFor();
 
   cardLimitReset = cards[0].created + 1;
   for (let id = 43; id <= 47; id++) cards.push({ ...cards[0], id });

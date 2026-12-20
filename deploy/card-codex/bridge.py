@@ -35,15 +35,18 @@ PROMPT = (
     "Use the built-in image generation tool to edit the first image. "
     "The second image is a mask: black selects the clothing and white means preserve. "
     "Replace only the selected clothing with red and cream festive knitwear. "
-    "Keep every face, the number of subjects, poses, hands, accessories and the camera view. "
+    "Work garment by garment. Follow each original garment's neckline, cuffs, collar, seams, folds, silhouette and overlap. "
+    "Use realistic knit texture and coherent red and cream Nordic patterns across the entire selected fabric, including sleeves. "
+    "Keep every face, expression, hair, exposed skin, hands, shoes, jewelry, phone, bags, badges, accessories, number of subjects and camera view. "
+    "Keep the original positions and proportions of one to seven subjects. Do not shift, zoom, recrop or invent any body parts. "
     "Preserve the transparency outside the subject. "
     "Return one edited PNG with the same crop and proportions. Do not add text or graphics."
 )
 REVIEW_PROMPT = (
     "Quickly check this holiday portrait at normal size. The lavender backdrop is intentional. "
     "Return none for a usable picture. Ignore specks, thin halos, and slight seams. "
-    "Flag only a large leftover background patch or doubled silhouette (background), a badly broken garment "
-    "(clothing), or a severely distorted face or body (subject). Return uncertain if unclear. "
+    "Flag only a large leftover background patch or doubled silhouette (background), a badly broken garment or "
+    "a large patch of visibly unedited or mismatched fabric (clothing), or a severely distorted face or body (subject). Return uncertain if unclear. "
     "Give a tight rectangle as left, top, right, bottom on a 0 to 1000 scale, or four zeroes for none or uncertain. "
     "Return only the structured verdict."
 )

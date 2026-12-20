@@ -2,7 +2,7 @@ const routes = new Map([
   ["/local/state", "participant_state"], ["/local/entry", "entry_submit"], ["/local/event", "participant_event"],
   ["/local/profile-city", "profile_city"], ["/local/story-like", "story_like"], ["/local/map-vote", "map_vote"],
   ["/local/map-results", "map_results"],
-  ["/local/card-generation", "card_generation"], ["/local/card-delete", "card_delete"],
+  ["/local/card-generation", "card_generation"], ["/local/card-delete", "card_delete"], ["/local/card-hide", "card_hide"],
   ["/admin/api/card-generation", "card_generation_stats"],
   ["/admin/api/card-account", "card_account"],
   ["/local/account-register", "account_register"], ["/local/account-resend", "account_resend"],
