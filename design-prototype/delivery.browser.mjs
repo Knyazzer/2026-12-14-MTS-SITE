@@ -333,11 +333,8 @@ test("Окошки эфира сохраняют ответы и финальн�
   await stars.getByRole("button", { name: "Открыть цифры" }).click();
   await stars.getByRole("button", { name: "Сыграть ещё раз" }).waitFor();
   assert.deepEqual(gameRequests, ["starsStart", "starsWin"]);
-  await stars.getByText("Ответ в эфире", { exact: true }).click();
-  await stars.getByPlaceholder("Твой ответ").fill("Тестовый ответ");
-  await stars.getByRole("button", { name: "Отправить ответ" }).click();
-  await stars.getByText("Тестовый ответ", { exact: true }).waitFor();
-  assert.deepEqual(answers.map(({ text, round }) => ({ text, round })), [{ text: "Тестовый ответ", round: 8 }]);
+  assert.equal(await stars.getByText("Ответ в эфире", { exact: true }).count(), 0);
+  assert.deepEqual(answers, []);
 
   for (const [phase, selector] of [[9, ".confettiGame"], [10, ".warmGame"], [11, ".globeGame"]]) {
     await visit(phase);
@@ -345,6 +342,13 @@ test("Окошки эфира сохраняют ответы и финальн�
     await door.locator(selector).waitFor();
     await door.getByRole("button", { name: "Начать игру" }).waitFor();
     await door.getByText("Ответ в эфире", { exact: true }).waitFor();
+    if (phase === 9) {
+      await door.getByText("Ответ в эфире", { exact: true }).click();
+      await door.getByPlaceholder("Твой ответ").fill("Тестовый ответ");
+      await door.getByRole("button", { name: "Отправить ответ" }).click();
+      await door.getByText("Тестовый ответ", { exact: true }).waitFor();
+      assert.deepEqual(answers.map(({ text, round }) => ({ text, round })), [{ text: "Тестовый ответ", round: 9 }]);
+    }
   }
   await visit(12);
   const final = await openDoor(12);

@@ -1210,7 +1210,7 @@ function Modal({ id }) {
     5: Jingle,
     6: Cards,
     7: MapGame,
-    8: LiveGame,
+    8: MiniGame,
     9: LiveGame,
     10: LiveGame,
     11: LiveGame,
