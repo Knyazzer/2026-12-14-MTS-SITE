@@ -2692,7 +2692,7 @@ function Cards() {
     [tx, title] = state(0),
     [yes, agree] = state(false),
     [err, error] = state(""),
-    [count, previous] = state(s.cards.length),
+    [count, previous] = state(s.cards.length + s.hiddenCards.length),
     [downloading, setDownloading] = state(false),
     [access, setAccess] = state(null),
     [accessError, setAccessError] = state(""),
@@ -2703,10 +2703,11 @@ function Cards() {
   const connected = cardPhotoModule && (accountLogin || adminPreview);
   const testing = access?.enabled && access.adminTest;
   const staff = adminPreview || s.user?.admin || access?.adminTest;
-  const savedRemaining = (linked && accountLogin ? s.cardLimitRemaining : undefined) ?? Math.max(0, 5 - s.cards.length - s.hiddenCards.length);
+  const total = s.cards.length + s.hiddenCards.length;
+  const savedRemaining = (linked && accountLogin ? s.cardLimitRemaining : undefined) ?? Math.max(0, 5 - total);
   const remaining = Math.min(savedRemaining, access?.remaining ?? 5);
   const checking = connected && !access && !accessError;
-  const result = s.cardPreview || (s.cards.length > count ? s.cards[0] : null);
+  const result = s.cardPreview || (total > count ? s.cards[0] : null);
   effect(() => {
     if (!connected) return;
     const controller = new AbortController();
@@ -2715,7 +2716,7 @@ function Cards() {
       if (controller.signal.aborted) return;
       setAccess(value);
       if (adminPreview && value.gallery) {
-        previous(value.gallery.cards.length);
+        previous(value.gallery.cards.length + value.gallery.hiddenCards.length);
         patch(value.gallery);
       }
       const current = value.current;
@@ -2798,7 +2799,7 @@ function Cards() {
         <Btn
           soft
           onClick={() => {
-            previous(s.cards.length);
+            previous(total);
             loadVersion.current++;
             selectedFile.current = null;
             usePhoto("");
@@ -2814,7 +2815,7 @@ function Cards() {
   return (
     <div className="stack">
       {testing && <small>Тестовая генерация</small>}
-      {s.cards.length > 0 && <Gallery embedded />}
+      {total > 0 && <Gallery embedded allowHidden />}
       {!staff && !checking && (remaining <= 0 || after) ? (
         <p>
           {after ? "Создание открыток завершено." : "Лимит пяти фото исчерпан."}

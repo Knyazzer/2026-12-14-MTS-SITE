@@ -63,21 +63,28 @@ test("Склейка использует цвет новой одежды на 
   await assert.rejects(mergeCardClothing(source, await png(edited, 4)), { code: "CARD_MASK_MISMATCH" });
 });
 
-test("Склейка совмещает смещённую генерацию с исходной фигурой и сохраняет лицо", async () => {
+test("Склейка исправляет смещение, игнорирует одиночный артефакт и сохраняет лицо", async () => {
   const width = 64, height = 64;
   const photo = Buffer.alloc(width * height * 4), edited = Buffer.alloc(photo.length), mask = Buffer.alloc(width * height, 255);
+  const withSpeck = Buffer.alloc(photo.length);
+  withSpeck.set([160, 14, 29, 255], 0);
   for (let y = 10; y < 50; y++) for (let x = 10; x < 40; x++) {
     const i = y * width + x;
     photo.set([180, 191, 207, 255], i * 4);
     edited.set([160, 14, 29, 255], (i + 12) * 4);
+    withSpeck.set([160, 14, 29, 255], i * 4);
     if (y >= 26) mask[i] = 0;
   }
   const png = (data, channels) => sharp(data, { raw: { width, height, channels } }).png().toBuffer();
-  const result = await sharp(await mergeCardClothing({ photo: await png(photo, 4), mask: await png(mask, 1) }, await png(edited, 4))).raw().toBuffer();
-  const pixel = (x, y) => [...result.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)];
-  assert.deepEqual(pixel(15, 20), [180, 191, 207, 255]);
-  assert.deepEqual(pixel(15, 35), [160, 14, 29, 255]);
-  assert.deepEqual(pixel(45, 35), [0, 0, 0, 0]);
+  const source = { photo: await png(photo, 4), mask: await png(mask, 1) };
+  for (const candidate of [edited, withSpeck]) {
+    const result = await sharp(await mergeCardClothing(source, await png(candidate, 4))).raw().toBuffer();
+    const pixel = (x, y) => [...result.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)];
+    assert.deepEqual(pixel(15, 20), [180, 191, 207, 255]);
+    assert.deepEqual(pixel(15, 35), [160, 14, 29, 255]);
+    assert.deepEqual(pixel(0, 0), [0, 0, 0, 0]);
+    assert.deepEqual(pixel(45, 35), [0, 0, 0, 0]);
+  }
 });
 
 test("На мост передаётся уменьшенный предпросмотр, правка и расход проверки учитываются отдельно", async (t) => {

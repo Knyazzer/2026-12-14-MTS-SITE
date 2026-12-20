@@ -124,7 +124,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
           ...old.done,
           ...(songs.length ? [2] : []),
           ...(stories.length ? [4] : []),
-          ...(accountLogin && cards.length ? [6] : []),
+          ...(accountLogin && (cards.length || hiddenCards.length) ? [6] : []),
           ...(data.mapVote ? [7] : []),
           ...(data.starsWon ? [8] : []),
           ...(data.pairsWon ? [12] : []),

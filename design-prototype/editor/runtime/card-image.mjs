@@ -33,6 +33,16 @@ function subjectBounds(pixels, width, height) {
   return { left, top, width: right - left + 1, height: bottom - top + 1, opaque };
 }
 
+function silhouetteOverlap(first, second) {
+  let intersection = 0, union = 0;
+  for (let alpha = 3; alpha < first.length; alpha += 4) {
+    const original = first[alpha] >= 128, candidate = second[alpha] >= 128;
+    if (original && candidate) intersection++;
+    if (original || candidate) union++;
+  }
+  return union ? intersection / union : 0;
+}
+
 async function alignClothing(photo, edited, width, height) {
   const original = subjectBounds(photo, width, height), candidate = subjectBounds(edited, width, height);
   if (!original || !candidate || candidate.opaque > width * height * 0.9) return edited;
@@ -42,12 +52,15 @@ async function alignClothing(photo, edited, width, height) {
   // The provider may recenter or zoom a cutout despite the requested crop.
   // Only align genuinely transparent, similarly proportioned silhouettes.
   if (drift < 0.04 || Math.abs(sx / sy - 1) > 0.2 || sx < 0.5 || sy < 0.5 || sx > 2 || sy > 2) return edited;
-  const resized = await sharp(edited, { raw: { width, height, channels: 4 } })
+  const overlap = silhouetteOverlap(photo, edited);
+  // An isolated opaque pixel must not move an already aligned subject.
+  if (overlap >= 0.98) return edited;
+  const aligned = await sharp(edited, { raw: { width, height, channels: 4 } })
     .extract({ left: candidate.left, top: candidate.top, width: candidate.width, height: candidate.height })
-    .resize(original.width, original.height, { fit: "fill" }).png().toBuffer();
-  return sharp(resized).extend({ left: original.left, top: original.top,
-    right: width - original.left - original.width, bottom: height - original.top - original.height,
-    background: { r: 0, g: 0, b: 0, alpha: 0 } }).raw().toBuffer();
+    .resize(original.width, original.height, { fit: "fill" })
+    .extend({ left: original.left, top: original.top, right: width - original.left - original.width,
+      bottom: height - original.top - original.height, background: { r: 0, g: 0, b: 0, alpha: 0 } }).raw().toBuffer();
+  return silhouetteOverlap(photo, aligned) > overlap ? aligned : edited;
 }
 
 export async function mergeCardClothing(source, edited, trimRegion) {

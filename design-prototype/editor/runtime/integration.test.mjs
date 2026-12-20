@@ -284,6 +284,16 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.ok((await a.state()).mine.some(item => item.kind === "cards" && item.id === restored.id));
   assert.equal((await admin.send("/admin/api/card-generation")).spent, 1);
   assert.equal((await pool.query("SELECT 1 FROM events WHERE author=$1 AND name='cardLimitReset'", [cardAuthor])).rowCount, 1);
+  const hidePath = "/local/card-hide", hiddenCard = { id: restored.id, hidden: true };
+  await other.send(hidePath, hiddenCard, 404);
+  const hideKey = randomUUID();
+  await a.send(hidePath, hiddenCard, 200, hideKey);
+  assert.equal((await a.send("/local/card-generation?job=" + participantJob.id)).cardHidden, true);
+  await a.send(hidePath, { ...hiddenCard, hidden: false });
+  await a.send(hidePath, hiddenCard, 200, hideKey);
+  assert.equal((await a.state()).mine.find(item => item.id === restored.id).hidden, false);
+  assert.equal((await a.send("/local/card-generation?job=" + participantJob.id)).cardHidden, undefined);
+  await a.send(hidePath, { ...hiddenCard, hidden: false }, 409, hideKey);
   await a.send("/admin/api/users", undefined, 401);
   await a.send("/admin/api/user-role", { email: "first@mts.ru", action: "grant" }, 401);
   assert.deepEqual(await admin.send("/admin/api/users"), { total: 3, page: 1, pages: 1, users: [

@@ -66,7 +66,12 @@ export async function participant(db, context) {
     check(member?.verified, "Войди по рабочей почте", 401);
     check(Number.isSafeInteger(b.id) && b.id > 0 && b.id <= 2147483647 && typeof b.hidden === "boolean", "Открытка недоступна", 404);
     await db.lock("author/" + author);
-    const card = await get("SELECT data FROM entries WHERE id=? AND author=? AND kind='cards'", b.id, author);
+    if (db.pg) {
+      check(key, "Нужен идентификатор команды");
+      const previous = await db.previous(author, path, key, b);
+      if (previous) return previous;
+    }
+    const card = await get("SELECT data FROM entries WHERE id=? AND author=? AND kind='cards'" + db.forUpdate, b.id, author);
     check(card, "Открытка недоступна", 404);
     const data = JSON.parse(card.data);
     if (Boolean(data.hidden) !== b.hidden) {
