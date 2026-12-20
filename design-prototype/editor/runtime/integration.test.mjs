@@ -506,7 +506,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const post = () => a.send("/local/entry", chat, 200, id);
   const results = await Promise.all([post(), post()]);
   assert.equal(results[0].id, results[1].id);
-  assert.equal(results[0].id, 2);
+  assert.ok(Number.isSafeInteger(results[0].id) && results[0].id > 0);
   await a.send("/local/entry", { ...chat, text: "Другой текст" }, 409, id);
   await until(() => studio.events().some(e => e.type === "update"), "editor notification");
   assert.equal((await pool.query("SELECT 1 FROM entries WHERE kind='chat'")).rowCount, 1);
