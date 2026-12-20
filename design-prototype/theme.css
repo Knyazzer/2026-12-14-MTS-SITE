@@ -546,15 +546,6 @@ h2,
   width: calc(var(--c) * 0.26);
   height: calc(var(--c) * 0.26);
 }
-.tile.current:before {
-  content: "";
-  position: absolute;
-  inset: -4px;
-  border: 3px solid white;
-  border-radius: inherit;
-  box-shadow: 0 0 18px white;
-  animation: pulse 1.8s infinite alternate;
-}
 .shake {
   animation: shake 0.4s;
 }
@@ -2387,12 +2378,6 @@ dialog .toast {
   from {
     opacity: 0;
     transform: translateY(8px);
-  }
-}
-@keyframes pulse {
-  to {
-    opacity: 0.35;
-    scale: 1.016;
   }
 }
 @keyframes rotate {

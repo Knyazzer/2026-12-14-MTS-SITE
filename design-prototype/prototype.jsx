@@ -765,7 +765,6 @@ function Calendar() {
           "tile",
           seen ? "seen" : "",
           active === n ? "opening" : "",
-          n === phase && !done ? "current" : "",
           !available(n) ? "locked" : "",
           locked === n ? "shake" : "",
           hero ? (n === 6 || n === 12 ? "tall" : n === 7 ? "wide" : "") : "",
