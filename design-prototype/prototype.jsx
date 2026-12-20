@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   createContext,
   createElement,
+  Fragment,
   useContext,
   lazy,
   Suspense,
@@ -1213,7 +1214,7 @@ function Modal({ id }) {
     8: MiniGame,
     9: MiniGame,
     10: MiniGame,
-    11: LiveGame,
+    11: MiniGame,
     traditions: Traditions,
     mapEditor: MapDesk,
     12: MiniGame,
@@ -2913,7 +2914,7 @@ function MapDesk() {
 }
 function MiniGame({ id }) {
   const demo = useDemo();
-  const runtime = { h: createElement, state, ref, effect, Btn, ErrorText, Loader, Check, RefreshCw, Pause, Play, Wave, Watch, range, short, sound };
+  const runtime = { h: createElement, Fragment, state, ref, effect, Btn, ErrorText, Loader, Check, RefreshCw, Pause, Play, Wave, Watch, range, short, sound };
   const url = process.env.RADIO_CONFETTI_MODULE;
   const warm = id === 10, globe = id === 11;
   const index = id - 8;
@@ -2933,15 +2934,6 @@ function MiniGame({ id }) {
   return <View demo={demo} linked={linked} accountLogin={accountLogin} assets={ART} art={ART[globe ? "img/pairs/globe.webp" : warm ? "img/pairs/mitten.webp" : "img/confetti/popper.webp"]}
     city={globe ? ART["img/globe/city.webp"] : undefined}
     stylesheet={ART["games.css"]} login={() => { loginRound = id; demo.go("login"); }} />;
-}
-function LiveGame({ id }) {
-  return <div className="stack">
-    <MiniGame id={id} />
-    <details className="box">
-      <summary className="link">Ответ в эфире</summary>
-      <Round id={id} />
-    </details>
-  </div>;
 }
 function Round({ id }) {
   const { portal, s, complete, notify, closed, home, offline, down, go } = useDemo(),

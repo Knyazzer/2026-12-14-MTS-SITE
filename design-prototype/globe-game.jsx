@@ -23,7 +23,7 @@ function puzzlePath(id) {
 }
 const paths = Array.from({ length: globePieceCount }, (_, id) => puzzlePath(id));
 
-export function createGlobe({ h, state, ref, effect, Btn, ErrorText, Loader }) {
+export function createGlobe({ h, Fragment, state, ref, effect, Btn, ErrorText, Loader }) {
   return function GlobeGame({ demo, linked, accountLogin, login, art, stylesheet, city }) {
     const { s, portal, complete, closed, home } = demo;
     const [stage, setStage] = state(s.globeWon ? "reward" : "ready");
@@ -170,7 +170,7 @@ export function createGlobe({ h, state, ref, effect, Btn, ErrorText, Loader }) {
       </div>
       <div className={"globeBoard" + (result ? " globeReward" : "") + (stage === "play" && !sample ? " globePlaying" : "")}>
         {["ready", "loading"].includes(stage) ? <img className="globeIntro" src={art} alt="Снежный шар" />
-          : <>
+          : <Fragment>
             {stage === "play" && !sample && bank(order.slice(0, 12), "left")}
             <div className="globePuzzle">
               <svg viewBox="0 0 600 600" aria-label={`Зимний город. Собрано деталей ${count} из ${globePieceCount}`}>
@@ -200,7 +200,7 @@ export function createGlobe({ h, state, ref, effect, Btn, ErrorText, Loader }) {
               </svg>
             </div>
             {stage === "play" && !sample && bank(order.slice(12), "right")}
-          </>}
+          </Fragment>}
         {result && <div className="starGameDigits">
           <p>Часть номера телефона</p>
           <div className="starGameNumber" aria-label="Плюс семь, открыты цифры 90673033">

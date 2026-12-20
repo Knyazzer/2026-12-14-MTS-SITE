@@ -233,7 +233,7 @@ async function fixture(t, login) {
   return { origin: "http://127.0.0.1:" + server.address().port, transfers };
 }
 
-test("Окошки эфира сохраняют ответы и финальное видео, карта воспроизводит региональные треки, а сохранённые открытки доступны в профиле", async (t) => {
+test("Окошки эфира открывают игры и финальное видео, карта воспроизводит региональные треки, а сохранённые открытки доступны в профиле", async (t) => {
   const { origin } = await fixture(t, true);
   const browser = await chromium.launch({
     ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" }),
@@ -257,8 +257,9 @@ test("Окошки эфира сохраняют ответы и финальн�
   const cards = [{ id: 42, kind: "cards", status: "pending", hasMedia: true, created: Date.now() }];
   const sequence = [0, 1, 2, 3, 4];
   const warmPlan = Array.from({ length: 3 }, () => ({ target: 0, swaps: [[0, 1], [0, 1], [0, 1], [0, 1]] }));
+  const globeOrder = Array.from({ length: 24 }, (_, i) => i);
   const ending = origin + "/fixture.mp4";
-  let phase = 7, mapVote = null, starsWon = false;
+  let phase = 7, mapVote = null, starsWon = false, globeWon = false;
   await page.route("**/*", route => {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
@@ -266,11 +267,21 @@ test("Окошки эфира сохраняют ответы и финальн�
       case "/local/state":
         return route.fulfill({ json: { config: { ...defaults, ending }, phase, member,
           mine: [...cards, ...answers], chat: [], stories: [], documents: [], stream: { cursor: 0, binding: "test" },
-          mapVote, starsWon, blocked: false, chatBlocked: false } });
+          mapVote, starsWon, globeWon, blocked: false, chatBlocked: false } });
       case "/local/event": {
         const event = request.postDataJSON();
         if (event.name === "starsStart") { gameRequests.push(event.name); return route.fulfill({ json: { sequence } }); }
         if (event.name === "warmStart") return route.fulfill({ json: { plan: warmPlan } });
+        if (event.name === "globeStart") {
+          gameRequests.push(event.name);
+          return route.fulfill({ json: { order: globeOrder } });
+        }
+        if (event.name === "globeWin") {
+          assert.deepEqual(event.placements, globeOrder);
+          gameRequests.push(event.name);
+          globeWon = true;
+          return route.fulfill({ json: { won: true } });
+        }
         if (event.name === "starsWin") {
           assert.deepEqual(JSON.parse(event.value), sequence);
           gameRequests.push(event.name);
@@ -343,23 +354,25 @@ test("Окошки эфира сохраняют ответы и финальн�
     const door = await openDoor(phase);
     await door.locator(selector).waitFor();
     await door.getByRole("button", { name: "Начать игру" }).waitFor();
-    if (phase === 9 || phase === 10) {
-      assert.equal(await door.getByText("Ответ в эфире", { exact: true }).count(), 0);
-      if (phase === 10) {
-        await door.getByRole("button", { name: "Начать игру" }).click();
-        await door.getByRole("heading", { name: "Где снежинка?" }).waitFor();
-        await door.getByRole("button", { name: "Варежка 1", exact: true }).click();
-        await door.locator(".warmMark.correct svg").waitFor();
-      }
-      continue;
+    assert.equal(await door.getByText("Ответ в эфире", { exact: true }).count(), 0);
+    if (phase === 10) {
+      await door.getByRole("button", { name: "Начать игру" }).click();
+      await door.getByRole("heading", { name: "Где снежинка?" }).waitFor();
+      await door.getByRole("button", { name: "Варежка 1", exact: true }).click();
+      await door.locator(".warmMark.correct svg").waitFor();
     }
-    await door.getByText("Ответ в эфире", { exact: true }).waitFor();
     if (phase === 11) {
-      await door.getByText("Ответ в эфире", { exact: true }).click();
-      await door.getByPlaceholder("Твой ответ").fill("Тестовый ответ");
-      await door.getByRole("button", { name: "Отправить ответ" }).click();
-      await door.getByText("Тестовый ответ", { exact: true }).waitFor();
-      assert.deepEqual(answers.map(({ text, round }) => ({ text, round })), [{ text: "Тестовый ответ", round: 11 }]);
+      await door.getByRole("button", { name: "Начать игру" }).click();
+      await door.getByRole("heading", { name: "Запомни город" }).waitFor();
+      await door.getByRole("heading", { name: "Собери город" }).waitFor();
+      for (const id of globeOrder) {
+        await door.getByRole("button", { name: `Деталь ${id + 1}`, exact: true }).click();
+        await door.getByRole("button", { name: `Ряд ${Math.floor(id / 6) + 1}, место ${id % 6 + 1}`, exact: true }).press("Enter");
+      }
+      await door.getByRole("button", { name: "Открыть цифры" }).click();
+      await door.getByRole("button", { name: "Сыграть ещё раз" }).waitFor();
+      assert.deepEqual(gameRequests, ["starsStart", "starsWin", "globeStart", "globeWin"]);
+      assert.deepEqual(answers, []);
     }
   }
   await visit(12);
