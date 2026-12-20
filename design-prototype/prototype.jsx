@@ -69,7 +69,7 @@ import {
   usePortal, cardUrl, event as trackEvent,
 } from "./editor/participant";
 import { AccountGate, PasswordChangeForm, readAccountLink } from "./editor/account";
-import { adminPreviewPath, chatModerator, documentUrl, keepPrepositions, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
+import { adminPreviewPath, cardIntakePausedMessage, chatModerator, documentUrl, keepPrepositions, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
 import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./audioMap";
 import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
@@ -2686,7 +2686,7 @@ const CardExamples = process.env.RADIO_CARD_PHOTO_MODULE
   : createCardExamples(cardExampleContext);
 
 function Cards() {
-  const { s, patch, create, jobError, home, setJobError, after, notify } = useDemo(),
+  const { s, portal, patch, create, jobError, home, setJobError, after, notify } = useDemo(),
     [photo, usePhoto] = state(""),
     [bg, background] = state(0),
     [tx, title] = state(0),
@@ -2703,6 +2703,9 @@ function Cards() {
   const connected = cardPhotoModule && (accountLogin || adminPreview);
   const testing = access?.enabled && access.adminTest;
   const staff = adminPreview || s.user?.admin || access?.adminTest;
+  const intakePaused = portal.config.cardIntakePaused === true;
+  const paused = !staff && (intakePaused || access?.paused);
+  const pauseNotice = paused && <p className="box" role="status">{cardIntakePausedMessage}</p>;
   const total = s.cards.length + s.hiddenCards.length;
   const savedRemaining = (linked && accountLogin ? s.cardLimitRemaining : undefined) ?? Math.max(0, 5 - total);
   const remaining = Math.min(savedRemaining, access?.remaining ?? 5);
@@ -2730,7 +2733,7 @@ function Cards() {
       if (!controller.signal.aborted) setAccessError(failure.message);
     });
     return () => controller.abort();
-  }, [connected, s.user?.email, s.cardLimitReset, accessRevision]);
+  }, [connected, s.user?.email, s.cardLimitReset, accessRevision, intakePaused]);
   effect(() => () => { loadVersion.current++; }, []);
   effect(() => () => {
     if (photo.startsWith("blob:")) URL.revokeObjectURL(photo);
@@ -2787,6 +2790,7 @@ function Cards() {
       <div className="stack center">
         <Loader text={s.job} />
         <p>{access?.enabled ? "Можно вернуться к заданию из этого окошка." : "Можешь закрыть окошко. Оставь вкладку открытой."}</p>
+        {pauseNotice}
         <Btn onClick={home}>К календарю</Btn>
       </div>
     );
@@ -2796,6 +2800,7 @@ function Cards() {
         <h3>Открытка готова!</h3>
         <img src={result} className="postcard" alt="Готовая открытка" />
         {s.cardTiming && <p>{s.cardTiming}</p>}
+        {pauseNotice}
         <Btn disabled={downloading} onClick={async () => {
           setDownloading(true);
           try { await saveMedia(result, "Открытка.jpg"); }
@@ -2807,7 +2812,7 @@ function Cards() {
         </Btn>
         <Gallery embedded actionFile={result} onHidden={closeResult} />
         <Btn soft onClick={closeResult}>
-          {staff || remaining > 0 ? "Сделать ещё" : "Мои открытки"}
+          {staff || (!paused && remaining > 0) ? "Сделать ещё" : "Мои открытки"}
         </Btn>
       </div>
     );
@@ -2815,7 +2820,7 @@ function Cards() {
     <div className="stack">
       {testing && <small>Тестовая генерация</small>}
       {total > 0 && <Gallery embedded allowHidden />}
-      {!staff && !checking && (remaining <= 0 || after) ? (
+      {paused ? pauseNotice : !staff && !checking && (remaining <= 0 || after) ? (
         <p>
           {after ? "Создание открыток завершено." : "Лимит пяти фото исчерпан."}
         </p>

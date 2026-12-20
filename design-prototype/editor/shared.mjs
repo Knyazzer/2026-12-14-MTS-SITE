@@ -45,6 +45,7 @@ export const onAir = ["air", "greetings", "cards"];
 export const chatModerator = "Модератор";
 export const chatBlockKey = (author) => "chat/" + author;
 export const queues = Object.keys(sections).slice(0, 8);
+export const cardIntakePausedMessage = "Сейчас заявок на открытки слишком много. Вернись немного позже.";
 export const defaults = {
   start: "2026-12-16",
   date: "2026-12-23",

@@ -7,7 +7,7 @@ export async function publishChanges(db, { path, b, config }, result) {
   if (path.startsWith("/admin/api/documents/")) {
     const documents = (await db.all("SELECT kind FROM site_documents")).map((row) => row.kind);
     await db.emit("public", { type: "documents", documents });
-  } else if (path === "/admin/api/settings" || path === "/admin/api/foreign-city") {
+  } else if (["/admin/api/settings", "/admin/api/foreign-city", "/admin/api/card-intake"].includes(path)) {
     const { domains, allowed, ...visible } = b.config ?? config;
     if (domains !== config.domains || allowed !== config.allowed || visible.chat !== config.chat) {
       await db.emit("revalidate", {});

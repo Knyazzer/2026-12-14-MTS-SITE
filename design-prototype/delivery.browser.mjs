@@ -262,12 +262,13 @@ test("Окошки эфира открывают игры и показываю�
   const pairDeck = [0, 1, 2, 3, 4, 0, 1, 2, 3, 4];
   const pairMatches = Array.from({ length: 5 }, (_, i) => [i, i + 5]);
   let phase = 7, mapVote = null, starsWon = false, globeWon = false, pairsWon = false, cardLimitReset = 0, cardAI = true;
+  let cardIntakePaused = false;
   await page.route("**/*", route => {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
     switch (url.pathname) {
       case "/local/state":
-        return route.fulfill({ json: { config: { ...defaults, ending }, phase, member,
+        return route.fulfill({ json: { config: { ...defaults, ending, cardIntakePaused }, phase, member,
           mine: [...cards, ...answers], chat: [], stories: [], documents: [], stream: { cursor: 0, binding: "test" },
           mapVote, starsWon, globeWon, pairsWon, cardLimitReset, blocked: false, chatBlocked: false } });
       case "/local/event": {
@@ -326,7 +327,7 @@ test("Окошки эфира открывают игры и показываю�
         return route.fulfill({ status: 200, contentType: "image/png",
           body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSWQAAAAASUVORK5CYII=", "base64") });
       case "/local/card-generation":
-        return route.fulfill({ json: { enabled: cardAI, remaining: 5, current: null } });
+        return route.fulfill({ json: { enabled: cardAI && !cardIntakePaused, paused: cardIntakePaused, remaining: 5, current: null } });
       case "/local/card-hide": {
         const { id, hidden } = request.postDataJSON();
         const card = cards.find(item => item.id === id);
@@ -486,6 +487,18 @@ test("Окошки эфира открывают игры и показываю�
   assert.equal(await editor.getByRole("checkbox").isChecked(), false);
   assert.equal(cards.find(card => card.id === 48).hidden, true);
   await editor.getByText(/^Осталось 4 из/).waitFor();
+
+  cardIntakePaused = true;
+  await visit(6);
+  const pausedDoor = await openDoor(6);
+  await pausedDoor.getByText("Сейчас заявок на открытки слишком много. Вернись немного позже.", { exact: true }).waitFor();
+  assert.equal(await pausedDoor.getByRole("button", { name: "Сделать открытку" }).count(), 0);
+  await pausedDoor.getByRole("button", { name: "Посмотреть открытку 1", exact: true }).click();
+  await pausedDoor.getByRole("button", { name: "Сохранить", exact: true }).waitFor();
+
+  cardIntakePaused = false;
+  await visit(6);
+  await (await openDoor(6)).getByRole("button", { name: "Сделать открытку" }).waitFor();
   assert.deepEqual(errors, []);
 });
 

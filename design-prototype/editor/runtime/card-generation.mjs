@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
+import { cardIntakePausedMessage } from "../shared.mjs";
 import { check } from "./common.mjs";
 import { stage } from "./operations.mjs";
 import { mergeCardClothing } from "./card-image.mjs";
 
 const operation = "card_generation";
 const admissionLock = "card-generation/admission";
+export const cardIntakeLock = "card-generation/intake";
 export const defaultCardConcurrency = 4;
 const queueCapacity = 100;
 const mediaCapacity = 256;
@@ -24,6 +26,19 @@ const reasons = new Set(["expired", "provider_timeout", "provider_rejected", "pr
   "insufficient_funds", "unsafe_image", "invalid_result", "mask_mismatch", "account_required",
   "quality_rejected", "quality_check_unavailable"]);
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+export function checkCardIntake(config) {
+  if (config.cardIntakePaused === true) {
+    throw Object.assign(Error(cardIntakePausedMessage), { http: 409, publicCode: "CARD_INTAKE_PAUSED" });
+  }
+}
+
+export async function admitParticipantCard(db) {
+  // Read after acquiring the lock so an update to intake and a new card are ordered.
+  await db.lock(cardIntakeLock, true);
+  const { data } = await db.get("SELECT data FROM settings WHERE id=1");
+  checkCardIntake(JSON.parse(data));
+}
 
 export function generationLimit(value) {
   const limit = Number(value ?? 0);

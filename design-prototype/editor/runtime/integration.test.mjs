@@ -138,7 +138,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.deepEqual(await originalAdmin.send("/admin/api/session"), { login: legacy.email });
   assert.deepEqual(await originalAdmin.send("/admin/api/card-generation"), {
     limit: 0, remaining: 0, reserved: 0, waiting: 0, running: 0, spent: 0, uncertain: 0, ready: 0, failed: 0,
-    enabled: false, adminEnabled: true,
+    paused: false, enabled: false, adminEnabled: true,
   });
   await guest.send("/admin/api/card-generation", undefined, 401);
   await guest.send("/admin/api/card-account", { action: "connect" }, 401);
@@ -264,11 +264,30 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const participantJob = await store.transaction(false, (db) => reserveCardGeneration(db, {
     author: cardAuthor, source: packCardGeneration(photo, mask), limit: 10, layout: { bg: 1, tx: 2 },
   }));
+  const intakePath = "/admin/api/card-intake";
+  const pauseKey = randomUUID();
+  const pauseSettingsVersion = (await admin.send("/admin/api/state")).version;
+  await a.send(intakePath, { paused: true }, 401);
+  assert.deepEqual(await admin.send(intakePath, { paused: true }, 200, pauseKey), { paused: true, enabled: false });
+  const pausedState = await a.send("/local/card-generation");
+  assert.equal(pausedState.paused, true);
+  assert.equal(pausedState.current?.id, participantJob.id);
+  assert.equal((await a.state()).config.cardIntakePaused, true);
+  assert.equal((await a.send("/local/card-generation", photoRequest, 409)).code, "CARD_INTAKE_PAUSED");
+  const card = { kind: "cards", text: "Тестовая открытка", media: "data:image/jpeg;base64," + jpg.toString("base64") };
+  assert.equal((await a.send("/local/entry", card, 409)).code, "CARD_INTAKE_PAUSED");
+  const { config: savedConfig, version: duringPauseVersion } = await admin.send("/admin/api/state");
+  assert.equal(duringPauseVersion, pauseSettingsVersion);
+  delete savedConfig.cardIntakePaused;
+  await admin.send("/admin/api/settings", { config: savedConfig, version: pauseSettingsVersion });
+  assert.equal((await a.state()).config.cardIntakePaused, true);
+  const adminJob = await admin.send("/local/card-generation", { ...photoRequest, requestId: randomUUID() }, 202);
+  assert.equal(adminJob.adminTest, true);
   const resetPath = "/admin/api/user-reset-card-limit";
   const resetCards = { email: "first@mts.ru", confirmed: true };
   await a.send(resetPath, resetCards, 401);
   await admin.send(resetPath, resetCards, 409);
-  assert.equal(await processCardGenerations({ store, concurrency: 1, render: async () => edited }), 1);
+  assert.equal(await processCardGenerations({ store, concurrency: 2, render: async () => edited }), 2);
   assert.equal((await a.send("/local/card-generation")).remaining, 4);
   const resetKey = randomUUID();
   await admin.send(resetPath, resetCards, 200, resetKey);
@@ -294,6 +313,10 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await a.state()).mine.find(item => item.id === restored.id).hidden, false);
   assert.equal((await a.send("/local/card-generation?job=" + participantJob.id)).cardHidden, undefined);
   await a.send(hidePath, { ...hiddenCard, hidden: false }, 409, hideKey);
+  await admin.send(intakePath, { paused: false });
+  await admin.send(intakePath, { paused: true }, 200, pauseKey);
+  assert.equal((await a.state()).config.cardIntakePaused, false);
+  await a.send("/local/entry", card);
   await a.send("/admin/api/users", undefined, 401);
   await a.send("/admin/api/user-role", { email: "first@mts.ru", action: "grant" }, 401);
   assert.deepEqual(await admin.send("/admin/api/users"), { total: 3, page: 1, pages: 1, users: [
