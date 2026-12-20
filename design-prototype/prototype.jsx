@@ -2773,6 +2773,15 @@ function Cards() {
     create(selectedFile.current || photo, bg, tx, !backup && jobError, !backup && access?.enabled ? {} : null);
     document.querySelector("dialog").scrollTop = 0;
   }
+  function closeResult() {
+    previous(total);
+    loadVersion.current++;
+    selectedFile.current = null;
+    usePhoto("");
+    agree(false);
+    patch({ cardPreview: null, cardTiming: null });
+    reloadAccess((n) => n + 1);
+  }
   if (s.job && !fail)
     return (
       <div className="stack center">
@@ -2796,19 +2805,8 @@ function Cards() {
           <Download />
           Сохранить
         </Btn>
-        <Gallery embedded actionFile={result} onHidden={() => { previous(total); reloadAccess(n => n + 1); }} />
-        <Btn
-          soft
-          onClick={() => {
-            previous(total);
-            loadVersion.current++;
-            selectedFile.current = null;
-            usePhoto("");
-            agree(false);
-            patch({ cardPreview: null, cardTiming: null });
-            reloadAccess((n) => n + 1);
-          }}
-        >
+        <Gallery embedded actionFile={result} onHidden={closeResult} />
+        <Btn soft onClick={closeResult}>
           {staff || remaining > 0 ? "Сделать ещё" : "Мои открытки"}
         </Btn>
       </div>

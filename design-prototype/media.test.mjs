@@ -29,6 +29,20 @@ test("Маска свитера защищает нижнюю одежду дв�
   assert.equal(protectedAreas[7 * width + 5], 1);
 });
 
+test("Маска свитера учитывает наклон тела на несоразмерной маске", () => {
+  const width = 20, height = 20;
+  const clothes = new Uint8ClampedArray(width * height), protectedAreas = new Float32Array(clothes.length);
+  const points = Array.from({ length: 33 }, () => ({ x: 0, y: 0, visibility: 0 }));
+  for (const [i, x, y] of [[11,.22,.29], [12,.28,.21], [13,.32,.41], [15,.36,.55],
+    [23,.63,.54], [24,.67,.46], [25,.82,.59], [26,.83,.49], [27,.95,.64], [28,.95,.57]]) {
+    points[i] = { x, y, visibility: 1 };
+  }
+  protectLowerGarments({ clothes, protectedAreas, width, height }, [points], 1.5);
+  assert.equal(clothes[10 * width + 6], 0);
+  assert.equal(clothes[9 * width + 15], 255);
+  assert.equal(protectedAreas[9 * width + 15], 1);
+});
+
 test("Маска открытки сохраняет две фигуры и убирает маленький фрагмент фона", () => {
   const width = 24, height = 16, foreground = new Float32Array(width * height);
   const apparel = new Float32Array(foreground.length);

@@ -192,7 +192,7 @@ export async function prepareCardPhoto(url) {
   clearPortraitBackdrop(matte, guidePixels);
   if (!matte.wide) tightenPortraitEdge(matte);
   const pose = await poseLandmarker();
-  pose.detect(guide, ({ landmarks }) => protectLowerGarments(matte, landmarks));
+  pose.detect(original, ({ landmarks }) => protectLowerGarments(matte, landmarks, width / height));
   const selected = matte.clothes.reduce((count, value) => count + (value < 128 ? 1 : 0), 0);
   if (selected < matte.clothes.length * 0.008) throw Error("Не удалось выделить одежду. Выбери фото, где хорошо виден человек.");
   const clothes = canvas(width, height), clothesContext = clothes.getContext("2d");
