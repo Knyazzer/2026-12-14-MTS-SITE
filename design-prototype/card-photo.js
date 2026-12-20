@@ -1,11 +1,11 @@
-import { FilesetResolver, ImageSegmenter } from "@mediapipe/tasks-vision";
+import { FilesetResolver, ImageSegmenter, PoseLandmarker } from "@mediapipe/tasks-vision";
 import {
-  applyPortraitAlpha, clearPortraitBackdrop, portraitMatte, portraitSupport, reconcilePortraitBackdrop, tightenPortraitEdge,
+  applyPortraitAlpha, clearPortraitBackdrop, portraitMatte, portraitSupport, reconcilePortraitBackdrop, tightenPortraitEdge, protectLowerGarments,
 } from "./card-matte.js";
 
 const assets = process.env.RADIO_CARD_PHOTO_ASSETS;
 const payloadLimit = 3 * 1024 * 1024;
-let model;
+let model, poseModel;
 
 function segmenter() {
   return model ??= FilesetResolver.isSimdSupported()
@@ -17,6 +17,18 @@ function segmenter() {
     })).catch(() => {
       model = null;
       throw Error("Не удалось загрузить обработку фото. Проверь связь и попробуй ещё раз.");
+    });
+}
+
+function poseLandmarker() {
+  return poseModel ??= FilesetResolver.isSimdSupported()
+    .then(simd => PoseLandmarker.createFromOptions(simd ? assets.simd : assets.fallback, {
+      baseOptions: { modelAssetPath: assets.pose, delegate: "CPU" },
+      runningMode: "IMAGE", numPoses: 7,
+      minPoseDetectionConfidence: 0.35, minPosePresenceConfidence: 0.35,
+    })).catch(() => {
+      poseModel = null;
+      throw Error("Не удалось загрузить обработку одежды. Попробуй ещё раз.");
     });
 }
 
@@ -179,6 +191,8 @@ export async function prepareCardPhoto(url) {
   const guidePixels = guideContext.getImageData(0, 0, guide.width, guide.height);
   clearPortraitBackdrop(matte, guidePixels);
   if (!matte.wide) tightenPortraitEdge(matte);
+  const pose = await poseLandmarker();
+  pose.detect(original, ({ landmarks }) => protectLowerGarments(matte, landmarks, width / height));
   const selected = matte.clothes.reduce((count, value) => count + (value < 128 ? 1 : 0), 0);
   if (selected < matte.clothes.length * 0.008) throw Error("Не удалось выделить одежду. Выбери фото, где хорошо виден человек.");
   const clothes = canvas(width, height), clothesContext = clothes.getContext("2d");

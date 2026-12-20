@@ -33,10 +33,10 @@ OWNER = re.compile(r"[0-9a-f]{64}")
 CODE = re.compile(r"[A-Z0-9]{3,8}(?:-[A-Z0-9]{3,8}){1,2}")
 PROMPT = (
     "Use the built-in image generation tool to edit the first image. "
-    "The second image is a mask: black selects the clothing and white means preserve. "
-    "Replace only the selected clothing with red and cream festive knitwear. "
+    "The second image is a mask: black selects upper-body clothing and white means preserve. "
+    "Replace only selected upper-body garments with red and cream festive knitted sweaters. Keep all original trousers, jeans, skirts, shorts, dresses below the waist, and footwear exactly intact. "
     "Work garment by garment. Follow each original garment's neckline, cuffs, collar, seams, folds, silhouette and overlap. "
-    "Use realistic knit texture and coherent red and cream Nordic patterns across the entire selected fabric, including sleeves. "
+    "Use realistic knit texture and coherent red and cream Nordic patterns across the selected upper-body fabric, including sleeves. "
     "Keep every face, expression, hair, exposed skin, hands, shoes, jewelry, phone, bags, badges, accessories, number of subjects and camera view. "
     "Keep the original positions and proportions of one to seven subjects. Do not shift, zoom, recrop or invent any body parts. "
     "Preserve the transparency outside the subject. "
@@ -46,7 +46,7 @@ REVIEW_PROMPT = (
     "Quickly check this holiday portrait at normal size. The lavender backdrop is intentional. "
     "Return none for a usable picture. Ignore specks, thin halos, and slight seams. "
     "Flag only a large leftover background patch or doubled silhouette (background), a badly broken garment or "
-    "a large patch of visibly unedited or mismatched fabric (clothing), or a severely distorted face or body (subject). Return uncertain if unclear. "
+    "a large patch of visibly mismatched sweater fabric (clothing), or a severely distorted face or body (subject). Return uncertain if unclear. "
     "Give a tight rectangle as left, top, right, bottom on a 0 to 1000 scale, or four zeroes for none or uncertain. "
     "Return only the structured verdict."
 )
@@ -54,7 +54,7 @@ REPAIR = {
     "background": "Remove the old background, halo and double edge in the indicated region, even outside the clothing mask. "
                   "Use a genuinely transparent alpha channel there, including gaps between subjects. "
                   "Preserve all subject details and the exact positions in the original.",
-    "clothing": "Replace the exposed original fabric and clean the seam in the indicated region. "
+    "clothing": "Replace exposed original upper-body fabric and clean the sweater seam in the indicated region. Preserve all trousers, skirts and lower garments. "
                 "Make the new material extend right to the original garment's edge without moving the seam.",
     "subject": "Restore the original outlines, hands, accessories and number of subjects in the indicated region. "
                "Keep the original pose, crop, scale and alignment while replacing the garment.",

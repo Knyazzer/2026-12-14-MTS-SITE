@@ -2,7 +2,7 @@ import { command } from "./editor/stream";
 import { requestError } from "./telemetry";
 
 export function createCardGallery({ h, state, useDemo, Btn, Download, Loader, ErrorText, saveMedia, adminPreview }) {
-  return function Gallery({ embedded = false, heading = "Мои открытки", allowHidden = !embedded }) {
+  return function Gallery({ embedded = false, heading = "Мои открытки", allowHidden = !embedded, actionFile, onHidden }) {
     const { s, patch, visit, after, notify } = useDemo();
     const [focus, select] = state(null), [busy, setBusy] = state(false), [confirm, ask] = state(false), [hiddenView, showHidden] = state(false);
     const admin = adminPreview || s.user?.admin;
@@ -22,11 +22,12 @@ export function createCardGallery({ h, state, useDemo, Btn, Download, Loader, Er
       }
     }
 
-    async function setHidden(value) {
+    async function setHidden(value, file = focus) {
       setBusy(true);
       try {
-        if (id) {
-          const response = await command("/local/card-hide", { id: Number(id), hidden: value }, AbortSignal.timeout(10000));
+        const fileId = file?.match(/^\/local\/media\/(\d+)$/)?.[1];
+        if (fileId) {
+          const response = await command("/local/card-hide", { id: Number(fileId), hidden: value }, AbortSignal.timeout(10000));
           if (!response.ok) {
             const error = await response.json().catch(() => null);
             throw requestError(error?.error || "Не удалось изменить видимость открытки. Попробуй ещё раз.", response);
@@ -35,14 +36,15 @@ export function createCardGallery({ h, state, useDemo, Btn, Download, Loader, Er
         patch(old => {
           const from = value ? old.cards : old.hiddenCards, fromTimes = value ? old.cardTimes : old.hiddenCardTimes;
           const to = value ? old.hiddenCards : old.cards, toTimes = value ? old.hiddenCardTimes : old.cardTimes;
-          if (!from.includes(focus)) return {};
-          const filtered = from.filter(file => file !== focus), filteredTimes = fromTimes.filter((_, i) => from[i] !== focus);
-          const moved = [focus, ...to], movedTimes = [fromTimes[from.indexOf(focus)], ...toTimes];
+          if (!from.includes(file)) return {};
+          const filtered = from.filter(item => item !== file), filteredTimes = fromTimes.filter((_, i) => from[i] !== file);
+          const moved = [file, ...to], movedTimes = [fromTimes[from.indexOf(file)], ...toTimes];
           return { cards: value ? filtered : moved, cardTimes: value ? filteredTimes : movedTimes,
             hiddenCards: value ? moved : filtered, hiddenCardTimes: value ? movedTimes : filteredTimes,
-            ...(old.cardPreview === focus ? { cardPreview: null, cardTiming: null } : {}) };
+            ...(old.cardPreview === file ? { cardPreview: null, cardTiming: null } : {}) };
         });
         select(null);
+        onHidden?.();
         notify(value ? "Открытка скрыта" : "Открытка восстановлена");
       } catch (error) { notify(error.message); }
       finally { setBusy(false); }
@@ -73,6 +75,8 @@ export function createCardGallery({ h, state, useDemo, Btn, Download, Loader, Er
       }
     }
 
+    if (actionFile) return h(Btn, { soft: true, disabled: busy, onClick: () => setHidden(true, actionFile) }, "Скрыть открытку");
+
     if (focus && files.includes(focus)) {
       return h("div", { className: "stack" },
         h("img", { className: "postcard", src: focus, alt: "Твоя открытка" }),
@@ -95,7 +99,8 @@ export function createCardGallery({ h, state, useDemo, Btn, Download, Loader, Er
           h("button", { "aria-label": "Посмотреть открытку " + (i + 1), onClick: () => select(file) },
             h("img", { alt: "", loading: "lazy", src: file })),
           h("small", null, times[i] + " МСК"),
-          h("button", { className: "link", disabled: busy, onClick: () => download(file, "Открытка-" + (i + 1) + ".jpg") }, "Скачать")))),
+          h("button", { className: "link", disabled: busy, onClick: () => download(file, "Открытка-" + (i + 1) + ".jpg") }, "Скачать"),
+          h("button", { className: "link", disabled: busy, "aria-label": (hidden ? "Восстановить открытку " : "Скрыть открытку ") + (i + 1), onClick: () => setHidden(!hidden, file) }, hidden ? "Восстановить" : "Скрыть")))),
       allowHidden && (s.hiddenCards.length > 0 || hidden) && h(Btn, { soft: true, onClick: () => { select(null); ask(false); showHidden(!hidden); } }, hidden ? "К открыткам" : "Скрытые открытки · " + s.hiddenCards.length),
       !embedded && (s.job && s.job !== "Ошибка"
         ? h(Loader, { text: s.job })

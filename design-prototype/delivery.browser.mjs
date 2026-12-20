@@ -261,7 +261,7 @@ test("Окошки эфира открывают игры и показываю�
   const ending = origin + "/fixture.mp4";
   const pairDeck = [0, 1, 2, 3, 4, 0, 1, 2, 3, 4];
   const pairMatches = Array.from({ length: 5 }, (_, i) => [i, i + 5]);
-  let phase = 7, mapVote = null, starsWon = false, globeWon = false, pairsWon = false, cardLimitReset = 0;
+  let phase = 7, mapVote = null, starsWon = false, globeWon = false, pairsWon = false, cardLimitReset = 0, cardAI = true;
   await page.route("**/*", route => {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
@@ -313,20 +313,26 @@ test("Окошки эфира открывают игры и показываю�
         return route.fulfill({ json: { totals: [{ region: 7, fx: 0, count: 1 }] } });
       case "/local/entry": {
         const { text, kind, round } = request.postDataJSON();
+        if (kind === "cards") {
+          cards.unshift({ id: 48, kind, status: "pending", hasMedia: true, created: Date.now() });
+          return route.fulfill({ json: { id: 48 } });
+        }
         assert.equal(kind, "answers");
         answers.push({ id: 43, kind, round, text, status: "pending", created: Date.now() });
         return route.fulfill({ json: { id: 43 } });
       }
       case "/local/media/42":
+      case "/local/media/48":
         return route.fulfill({ status: 200, contentType: "image/png",
           body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSWQAAAAASUVORK5CYII=", "base64") });
       case "/local/card-generation":
-        return route.fulfill({ json: { enabled: true, remaining: 5, current: null } });
+        return route.fulfill({ json: { enabled: cardAI, remaining: 5, current: null } });
       case "/local/card-hide": {
         const { id, hidden } = request.postDataJSON();
-        assert.equal(id, 42);
+        const card = cards.find(item => item.id === id);
+        assert.ok(card);
         assert.match(request.headers()["idempotency-key"], /^[a-f0-9-]{36}$/);
-        cards[0].hidden = hidden;
+        card.hidden = hidden;
         return route.fulfill({ json: { ok: true } });
       }
       case "/fixture.mp4":
@@ -434,7 +440,8 @@ test("Окошки эфира открывают игры и показываю�
   await profile.getByRole("heading", { name: "Твои открытки" }).waitFor();
   await profile.getByRole("button", { name: "Посмотреть открытку 1" }).click();
   assert.equal(await profile.getByRole("img", { name: "Твоя открытка" }).getAttribute("src"), "/local/media/42");
-  await profile.getByRole("button", { name: "Скрыть открытку", exact: true }).click();
+  await profile.getByRole("button", { name: "К открыткам", exact: true }).click();
+  await profile.getByRole("button", { name: "Скрыть открытку 1", exact: true }).click();
   await profile.getByRole("button", { name: /Скрытые открытки/ }).waitFor();
   assert.equal(await profile.getByRole("button", { name: "Посмотреть открытку 1" }).count(), 0);
   await visit(6);
@@ -449,6 +456,11 @@ test("Окошки эфира открывают игры и показываю�
   await hiddenHistory.getByRole("button", { name: "К открыткам", exact: true }).click();
   await hiddenHistory.getByRole("button", { name: "Посмотреть открытку 1" }).waitFor();
   assert.equal(await hiddenHistory.getByRole("heading", { name: "Открытка готова!" }).count(), 0);
+  await hiddenHistory.getByRole("button", { name: "Скрыть открытку 1", exact: true }).click();
+  await hiddenHistory.getByRole("button", { name: /Скрытые открытки/ }).click();
+  await hiddenHistory.getByRole("button", { name: "Восстановить открытку 1", exact: true }).click();
+  await hiddenHistory.getByRole("button", { name: "К открыткам", exact: true }).click();
+  await hiddenHistory.getByRole("button", { name: "Посмотреть открытку 1" }).waitFor();
 
   await visit(6);
   await page.getByRole("button", { name: "Мой профиль" }).click();
@@ -461,6 +473,19 @@ test("Окошки эфира открывают игры и показываю�
   await gallery.getByRole("heading", { name: "Мои открытки · 6", exact: true }).waitFor();
   await gallery.getByText(/^Осталось 5 из/).waitFor();
   assert.equal(await gallery.getByRole("button", { name: /^Посмотреть открытку / }).count(), 6);
+
+  cardAI = false;
+  await visit(6);
+  const editor = await openDoor(6);
+  await editor.getByRole("button", { name: "Использовать демофото" }).click();
+  await editor.getByRole("checkbox").check();
+  await editor.getByRole("button", { name: "Сделать открытку" }).click();
+  await editor.getByRole("heading", { name: "Открытка готова!" }).waitFor();
+  await editor.getByRole("button", { name: "Скрыть открытку", exact: true }).click();
+  await editor.getByRole("button", { name: /Загрузить фото/ }).waitFor();
+  assert.equal(await editor.getByRole("checkbox").isChecked(), false);
+  assert.equal(cards.find(card => card.id === 48).hidden, true);
+  await editor.getByText(/^Осталось 4 из/).waitFor();
   assert.deepEqual(errors, []);
 });
 
