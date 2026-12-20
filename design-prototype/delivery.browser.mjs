@@ -341,13 +341,17 @@ test("Окошки эфира сохраняют ответы и финальн�
     const door = await openDoor(phase);
     await door.locator(selector).waitFor();
     await door.getByRole("button", { name: "Начать игру" }).waitFor();
-    await door.getByText("Ответ в эфире", { exact: true }).waitFor();
     if (phase === 9) {
+      assert.equal(await door.getByText("Ответ в эфире", { exact: true }).count(), 0);
+      continue;
+    }
+    await door.getByText("Ответ в эфире", { exact: true }).waitFor();
+    if (phase === 10) {
       await door.getByText("Ответ в эфире", { exact: true }).click();
       await door.getByPlaceholder("Твой ответ").fill("Тестовый ответ");
       await door.getByRole("button", { name: "Отправить ответ" }).click();
       await door.getByText("Тестовый ответ", { exact: true }).waitFor();
-      assert.deepEqual(answers.map(({ text, round }) => ({ text, round })), [{ text: "Тестовый ответ", round: 9 }]);
+      assert.deepEqual(answers.map(({ text, round }) => ({ text, round })), [{ text: "Тестовый ответ", round: 10 }]);
     }
   }
   await visit(12);

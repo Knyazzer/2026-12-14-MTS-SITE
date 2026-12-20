@@ -321,7 +321,7 @@ export function createConfetti({ h, state, ref, effect, Btn, ErrorText, Loader }
       missed: ["Три пропуска", "Попробуй ещё раз"],
       saving: [`${confettiGoal} из ${confettiGoal}!`, "Сохраняем результат…"],
       saveError: ["Не удалось сохранить результат", "Попробуй ещё раз"],
-      won: [`${confettiGoal} из ${confettiGoal}!`, `Все ${confettiGoal} красных конфетти собраны!`],
+      won: [`${confettiGoal} из ${confettiGoal}!`, "Все красные конфетти собраны!"],
       reward: ["Две цифры открыты!", "Собери весь номер в других окошках"],
     };
     const [title, description] = copy[stage];

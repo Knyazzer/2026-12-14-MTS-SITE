@@ -1211,7 +1211,7 @@ function Modal({ id }) {
     6: Cards,
     7: MapGame,
     8: MiniGame,
-    9: LiveGame,
+    9: MiniGame,
     10: LiveGame,
     11: LiveGame,
     traditions: Traditions,
