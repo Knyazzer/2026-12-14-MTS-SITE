@@ -256,6 +256,7 @@ test("Окошки эфира сохраняют ответы и финальн�
   const member = { email: "fixture@mts.ru", first: "Мария", last: "Орлова", city, company: "МТС", verified: true };
   const cards = [{ id: 42, kind: "cards", status: "pending", hasMedia: true, created: Date.now() }];
   const sequence = [0, 1, 2, 3, 4];
+  const warmPlan = Array.from({ length: 3 }, () => ({ target: 0, swaps: [[0, 1], [0, 1], [0, 1], [0, 1]] }));
   const ending = origin + "/fixture.mp4";
   let phase = 7, mapVote = null, starsWon = false;
   await page.route("**/*", route => {
@@ -269,6 +270,7 @@ test("Окошки эфира сохраняют ответы и финальн�
       case "/local/event": {
         const event = request.postDataJSON();
         if (event.name === "starsStart") { gameRequests.push(event.name); return route.fulfill({ json: { sequence } }); }
+        if (event.name === "warmStart") return route.fulfill({ json: { plan: warmPlan } });
         if (event.name === "starsWin") {
           assert.deepEqual(JSON.parse(event.value), sequence);
           gameRequests.push(event.name);
@@ -341,17 +343,23 @@ test("Окошки эфира сохраняют ответы и финальн�
     const door = await openDoor(phase);
     await door.locator(selector).waitFor();
     await door.getByRole("button", { name: "Начать игру" }).waitFor();
-    if (phase === 9) {
+    if (phase === 9 || phase === 10) {
       assert.equal(await door.getByText("Ответ в эфире", { exact: true }).count(), 0);
+      if (phase === 10) {
+        await door.getByRole("button", { name: "Начать игру" }).click();
+        await door.getByRole("heading", { name: "Где снежинка?" }).waitFor();
+        await door.getByRole("button", { name: "Варежка 1", exact: true }).click();
+        await door.locator(".warmMark.correct svg").waitFor();
+      }
       continue;
     }
     await door.getByText("Ответ в эфире", { exact: true }).waitFor();
-    if (phase === 10) {
+    if (phase === 11) {
       await door.getByText("Ответ в эфире", { exact: true }).click();
       await door.getByPlaceholder("Твой ответ").fill("Тестовый ответ");
       await door.getByRole("button", { name: "Отправить ответ" }).click();
       await door.getByText("Тестовый ответ", { exact: true }).waitFor();
-      assert.deepEqual(answers.map(({ text, round }) => ({ text, round })), [{ text: "Тестовый ответ", round: 10 }]);
+      assert.deepEqual(answers.map(({ text, round }) => ({ text, round })), [{ text: "Тестовый ответ", round: 11 }]);
     }
   }
   await visit(12);

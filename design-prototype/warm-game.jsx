@@ -1,6 +1,6 @@
 import { newWarmPlan, warmOrder, warmRoundCount } from "./editor/warm-rules.mjs";
 
-export function createWarm({ h, state, ref, effect, Btn, ErrorText, Loader }) {
+export function createWarm({ h, state, ref, effect, Btn, ErrorText, Loader, Check }) {
   return function WarmGame({ demo, linked, accountLogin, login, art, stylesheet }) {
     const { s, portal, complete, closed, home } = demo;
     const [stage, setStage] = state(s.warmWon ? "reward" : "ready");
@@ -160,7 +160,7 @@ export function createWarm({ h, state, ref, effect, Btn, ErrorText, Loader }) {
               <img src={art} alt="" draggable="false" />
             </button>
             {["wrong", "correct"].includes(stage) && position === picked &&
-              <span className={"warmMark " + stage} aria-label={stage === "correct" ? "Верно" : "Неверно"}>{stage === "correct" ? "✓" : "×"}</span>}
+              <span className={"warmMark " + stage} aria-label={stage === "correct" ? "Верно" : "Неверно"}>{stage === "correct" ? <Check aria-hidden="true" /> : "×"}</span>}
           </div>;
         })}
         {result && <div className="starGameDigits">

@@ -1212,7 +1212,7 @@ function Modal({ id }) {
     7: MapGame,
     8: MiniGame,
     9: MiniGame,
-    10: LiveGame,
+    10: MiniGame,
     11: LiveGame,
     traditions: Traditions,
     mapEditor: MapDesk,

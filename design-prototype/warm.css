@@ -66,7 +66,8 @@
   font: 500 24px/1 Arial, sans-serif;
   background: #ff0032;
 }
-.warmMark.correct { background: #159d65; }
+.warmMark.correct { background: #14a872; }
+.warmMark svg { width: 23px; height: 23px; }
 .warmReward .warmMitten { top: 9%; width: 22%; left: calc(9% + var(--position) * 31%); }
 .warmReward .starGameNumber { font-size: clamp(14px, 3.5vw, 23px); gap: 3px; }
 .warmReward .starGameNumber b { min-width: 24px; padding: 5px 6px; }
