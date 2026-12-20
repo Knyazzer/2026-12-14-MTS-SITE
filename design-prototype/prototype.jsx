@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   createContext,
   createElement,
+  Fragment,
   useContext,
   lazy,
   Suspense,
@@ -1210,10 +1211,10 @@ function Modal({ id }) {
     5: Jingle,
     6: Cards,
     7: MapGame,
-    8: LiveGame,
-    9: LiveGame,
-    10: LiveGame,
-    11: LiveGame,
+    8: MiniGame,
+    9: MiniGame,
+    10: MiniGame,
+    11: MiniGame,
     traditions: Traditions,
     mapEditor: MapDesk,
     12: MiniGame,
@@ -2691,7 +2692,8 @@ function Cards() {
   const connected = cardPhotoModule && (accountLogin || adminPreview);
   const testing = access?.enabled && access.adminTest;
   const staff = adminPreview || s.user?.admin || access?.adminTest;
-  const remaining = Math.min(Math.max(0, 5 - s.cards.length), access?.remaining ?? 5);
+  const savedRemaining = (linked && accountLogin ? s.cardLimitRemaining : undefined) ?? Math.max(0, 5 - s.cards.length);
+  const remaining = Math.min(savedRemaining, access?.remaining ?? 5);
   const checking = connected && !access && !accessError;
   const result = s.cardPreview || (s.cards.length > count ? s.cards[0] : null);
   effect(() => {
@@ -2716,7 +2718,7 @@ function Cards() {
       if (!controller.signal.aborted) setAccessError(failure.message);
     });
     return () => controller.abort();
-  }, [connected, s.user?.email, accessRevision]);
+  }, [connected, s.user?.email, s.cardLimitReset, accessRevision]);
   effect(() => () => { loadVersion.current++; }, []);
   effect(() => () => {
     if (photo.startsWith("blob:")) URL.revokeObjectURL(photo);
@@ -2794,7 +2796,7 @@ function Cards() {
             reloadAccess((n) => n + 1);
           }}
         >
-          {staff || s.cards.length < 5 ? "Сделать ещё" : "Мои открытки"}
+          {staff || remaining > 0 ? "Сделать ещё" : "Мои открытки"}
         </Btn>
       </div>
     );
@@ -2903,7 +2905,7 @@ function Cards() {
   );
 }
 function MapGame() {
-  return <AudioMap demo={useDemo()} Btn={Btn} Line={Line} Suggest={Suggest} Wave={Wave} />;
+  return <AudioMap demo={useDemo()} Btn={Btn} Wave={Wave} />;
 }
 function Traditions() {
   return <TraditionForm demo={useDemo()} Btn={Btn} Owner={Owner} Line={Line} />;
@@ -2913,7 +2915,7 @@ function MapDesk() {
 }
 function MiniGame({ id }) {
   const demo = useDemo();
-  const runtime = { h: createElement, state, ref, effect, Btn, ErrorText, Loader, Check, RefreshCw, Pause, Play, Wave, Watch, range, short, sound };
+  const runtime = { h: createElement, Fragment, state, ref, effect, Btn, ErrorText, Loader, Check, RefreshCw, Pause, Play, Wave, Watch, range, short, sound };
   const url = process.env.RADIO_CONFETTI_MODULE;
   const warm = id === 10, globe = id === 11;
   const index = id - 8;
@@ -2933,15 +2935,6 @@ function MiniGame({ id }) {
   return <View demo={demo} linked={linked} accountLogin={accountLogin} assets={ART} art={ART[globe ? "img/pairs/globe.webp" : warm ? "img/pairs/mitten.webp" : "img/confetti/popper.webp"]}
     city={globe ? ART["img/globe/city.webp"] : undefined}
     stylesheet={ART["games.css"]} login={() => { loginRound = id; demo.go("login"); }} />;
-}
-function LiveGame({ id }) {
-  return <div className="stack">
-    <MiniGame id={id} />
-    <details className="box">
-      <summary className="link">Ответ в эфире</summary>
-      <Round id={id} />
-    </details>
-  </div>;
 }
 function Round({ id }) {
   const { portal, s, complete, notify, closed, home, offline, down, go } = useDemo(),

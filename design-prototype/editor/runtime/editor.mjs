@@ -13,7 +13,7 @@ import { operationId } from "./operations.mjs";
 import { uniSenderJobId } from "./unisender.mjs";
 import { listUsers } from "./user-search.mjs";
 import { registrationStatistics } from "./company-statistics.mjs";
-import { cardGenerationStats } from "./card-generation.mjs";
+import { cardGenerationStats, cardLimitResetAt } from "./card-generation.mjs";
 
 export async function editor(db, context) {
   const { get, all, run, insert } = db;
@@ -39,6 +39,26 @@ export async function editor(db, context) {
   if (!post && path === "/admin/api/card-generation") {
     return send({ ...await cardGenerationStats(db, context.cardGenerationLimit),
       enabled: db.pg && context.cardGenerationEnabled, adminEnabled: db.pg && context.cardGenerationAdminEnabled });
+  }
+  if (post && path === "/admin/api/user-reset-card-limit") {
+    await db.lock("admin-roles");
+    check(await authenticate(), "Войдите на сайт с аккаунтом администратора", 401);
+    const email = string(b.email, 160, 3).toLowerCase();
+    check(b.confirmed === true, "Подтвердите сброс лимита открыток");
+    if (db.pg) check(key, "Нужен идентификатор команды");
+    const replay = await db.previous?.(sid, path, key, b);
+    if (replay) return replay;
+    check(await get("SELECT 1 FROM participant_accounts WHERE email=?", email), "Аккаунт не найден", 404);
+    const author = participantAuthor(email);
+    await db.lock("author/" + author);
+    if (db.pg) check(!await get("SELECT 1 FROM card_generation_jobs WHERE author=? AND NOT admin_test AND state IN ('queued','processing') LIMIT 1", author),
+      "Дождитесь завершения текущей генерации и повторите сброс", 409);
+    const reset = Math.max(Date.now(), await cardLimitResetAt(db, author) + 1);
+    await run("INSERT INTO events VALUES(?,?,?,?)", author, "cardLimitReset", "", reset);
+    await audit("card-limit-reset");
+    await db.emit?.("user:" + author, { type: "mine" });
+    await db.emit?.("admin", { type: "update" });
+    return send({ ok: true });
   }
   if (post && path === "/admin/api/user-reset-advent") {
     await db.lock("admin-roles");
@@ -184,7 +204,7 @@ export async function editor(db, context) {
     const updatedAt = Date.now();
     const accountAuthor = db.pg ? "encode(sha256(convert_to('participant/' || email,'UTF8')),'hex')" : "participant_author(email)";
     const authors = `WITH authors AS MATERIALIZED (SELECT ${accountAuthor} AS author FROM participant_accounts)`;
-    const from = `FROM events e LEFT JOIN authors a ON a.author=e.author AND e.name<>'map' WHERE e.name<>'adventReset'`;
+    const from = `FROM events e LEFT JOIN authors a ON a.author=e.author AND e.name<>'map' WHERE e.name NOT IN ('adventReset','cardLimitReset')`;
     const grouped = await all(`${authors} SELECT e.name,e.value,a.author IS NOT NULL AS enrolled,COUNT(*) n,COUNT(DISTINCT e.author) people
       ${from} GROUP BY e.name,e.value,a.author IS NOT NULL`);
     const activity = await get(`${authors} SELECT

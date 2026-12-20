@@ -75,7 +75,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
       resetAdvent(user.email);
     }
     resetAt.current = { email: user.email, value: data.adventReset };
-    const next = JSON.stringify([data.mine, data.stories, data.chat, data.blocked, data.chatBlocked, user.email, data.adventReset, data.mapVote, data.starsWon, data.pairsWon, data.confettiWon, data.warmWon, data.globeWon]);
+    const next = JSON.stringify([data.mine, data.stories, data.chat, data.blocked, data.chatBlocked, user.email, data.adventReset, data.cardLimitReset, data.mapVote, data.starsWon, data.pairsWon, data.confettiWon, data.warmWon, data.globeWon]);
     if (saved.current === next) return;
     saved.current = next;
     const filter = (k) =>
@@ -85,7 +85,8 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
     const songs = filter("tracks"),
       stories = filter("stories"),
       traditions = filter("traditions"),
-      cards = filter("cards").filter((card) => card.hasMedia),
+      cardEntries = filter("cards"),
+      cards = cardEntries.filter((card) => card.hasMedia),
       guesses = {};
     filter("answers").forEach((x) => (guesses[x.round] ??= []).push({ ...x, time: time(x.created) }));
     const posts = data.chat.map((x) => ({
@@ -103,6 +104,9 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
       posts,
       ...(accountLogin ? { cards: cards.map((card) => cardUrl(card.id)),
         cardTimes: cards.map((card) => time(card.created)) } : {}),
+      cardLimitReset: data.cardLimitReset || 0,
+      cardLimitRemaining: Math.max(0, 5 - cardEntries.filter(card =>
+        !data.cardLimitReset || (card.generationCreated ?? card.created) > data.cardLimitReset).length),
       blocked: data.blocked,
       chatBlocked: data.chatBlocked,
       publishedStories: data.stories,

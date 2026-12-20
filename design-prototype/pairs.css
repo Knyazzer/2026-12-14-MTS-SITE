@@ -93,21 +93,20 @@
 .pairGameMark svg { width: 13px; height: 13px; }
 .pairGameTile.miss .pairGameFace { box-shadow: inset 0 0 0 2px #ff466b, 0 3px 6px #a4347544; }
 .pairGameResult {
-  position: absolute;
-  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-around;
-  animation: fade .38s both;
+  gap: 12px;
+  padding: 18px 10px;
 }
 .pairGameGoat {
   width: 50%;
-  height: 53%;
+  height: clamp(120px, 28vw, 190px);
   object-fit: contain;
   filter: drop-shadow(0 4px 6px #49498238);
 }
 .pairGamePrize {
+  position: relative;
   z-index: 4;
   width: 86%;
   padding: 14px 8px;
@@ -154,5 +153,5 @@
   .pairGameDigits b { border-radius: 5px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pairGameFlip, .pairGameResult { transition: none; animation: none; }
+  .pairGameFlip { transition: none; animation: none; }
 }

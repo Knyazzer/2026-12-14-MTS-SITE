@@ -23,7 +23,7 @@ function puzzlePath(id) {
 }
 const paths = Array.from({ length: globePieceCount }, (_, id) => puzzlePath(id));
 
-export function createGlobe({ h, state, ref, effect, Btn, ErrorText, Loader }) {
+export function createGlobe({ h, Fragment, state, ref, effect, Btn, ErrorText, Loader }) {
   return function GlobeGame({ demo, linked, accountLogin, login, art, stylesheet, city }) {
     const { s, portal, complete, closed, home } = demo;
     const [stage, setStage] = state(s.globeWon ? "reward" : "ready");
@@ -68,7 +68,8 @@ export function createGlobe({ h, state, ref, effect, Btn, ErrorText, Loader }) {
       setStage("loading");
       fail("");
       try {
-        const result = linked && !s.globeWon ? await portal.gameEvent("globeStart") : { order: newGlobeOrder() };
+        const result = linked && !s.globeWon
+          ? await portal.gameEvent("globeStart", { pieces: globePieceCount }) : { order: newGlobeOrder() };
         if (!active.current) return;
         if (result.won) {
           complete(11, { globeWon: true });
@@ -123,9 +124,9 @@ export function createGlobe({ h, state, ref, effect, Btn, ErrorText, Loader }) {
     const full = sample || ["preview", "saving", "saveError", "won", "reward"].includes(stage);
     const count = ["won", "reward"].includes(stage) ? globePieceCount : placed.length;
     const copy = {
-      ready: ["Как играть", "Собери город из 24 деталей внутри снежного шара"],
+      ready: ["Как играть", `Собери город из ${globePieceCount} деталей внутри снежного шара`],
       loading: ["Готовим пазл", "Подожди немного"],
-      preview: ["Запомни город", "Скоро картинка разделится на 24 детали"],
+      preview: ["Запомни город", `Скоро картинка разделится на ${globePieceCount} деталей`],
       play: sample ? ["Образец", "Посмотри, как расположены детали"] : selected === null
         ? ["Собери город", "Выбери деталь или перетащи её в шар"] : ["Найди место для детали", "Нажми на подходящее место в шаре"],
       saving: ["Город собран!", "Сохраняем результат…"],
@@ -170,8 +171,8 @@ export function createGlobe({ h, state, ref, effect, Btn, ErrorText, Loader }) {
       </div>
       <div className={"globeBoard" + (result ? " globeReward" : "") + (stage === "play" && !sample ? " globePlaying" : "")}>
         {["ready", "loading"].includes(stage) ? <img className="globeIntro" src={art} alt="Снежный шар" />
-          : <>
-            {stage === "play" && !sample && bank(order.slice(0, 12), "left")}
+          : <Fragment>
+            {stage === "play" && !sample && bank(order.slice(0, globePieceCount / 2), "left")}
             <div className="globePuzzle">
               <svg viewBox="0 0 600 600" aria-label={`Зимний город. Собрано деталей ${count} из ${globePieceCount}`}>
                 <defs>
@@ -199,8 +200,8 @@ export function createGlobe({ h, state, ref, effect, Btn, ErrorText, Loader }) {
                 <path d="M66 166 Q100 94 174 60" fill="none" stroke="#ffffff9c" strokeWidth="13" strokeLinecap="round" pointerEvents="none" />
               </svg>
             </div>
-            {stage === "play" && !sample && bank(order.slice(12), "right")}
-          </>}
+            {stage === "play" && !sample && bank(order.slice(globePieceCount / 2), "right")}
+          </Fragment>}
         {result && <div className="starGameDigits">
           <p>Часть номера телефона</p>
           <div className="starGameNumber" aria-label="Плюс семь, открыты цифры 90673033">

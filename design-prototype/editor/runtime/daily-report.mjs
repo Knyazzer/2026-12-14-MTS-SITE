@@ -19,7 +19,7 @@ export async function dailyReport(db, date) {
     }];
   }));
   const events = await db.all(`SELECT author,name,value,COUNT(*) AS n FROM events
-    WHERE created>=? AND created<? AND name NOT IN ('adventReset','map') GROUP BY author,name,value`, start, end);
+    WHERE created>=? AND created<? AND name NOT IN ('adventReset','cardLimitReset','map') GROUP BY author,name,value`, start, end);
   function add(author, key, count) {
     const user = indexed.get(author);
     if (user && Object.hasOwn(user.counts, key)) user.counts[key] += Number(count);

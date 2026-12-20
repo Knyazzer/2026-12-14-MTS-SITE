@@ -8,8 +8,30 @@ import { editorServer } from "../server.mjs";
 import { digest } from "./common.mjs";
 import { diagnostics, instrumentation } from "./services.mjs";
 import { mergeCardClothing } from "./card-image.mjs";
+import { cardPhotosRemaining } from "./card-generation.mjs";
 import { createCardCodexBridge } from "./card-codex.mjs";
 import { saveMedia } from "../../download.js";
+
+test("Сброс личного лимита не удаляет платные генерации и не затрагивает другого участника", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  try {
+    sqlite.exec(`CREATE TABLE events(author TEXT, name TEXT, value TEXT, created INTEGER);
+      CREATE TABLE card_generation_jobs(author TEXT, admin_test BOOLEAN, charge TEXT, created INTEGER)`);
+    const insert = sqlite.prepare("INSERT INTO card_generation_jobs VALUES(?,?,?,?)");
+    for (let i = 0; i < 5; i++) insert.run("first", 0, "spent", i + 1);
+    insert.run("second", 0, "uncertain", 5);
+    insert.run("first", 1, "spent", 6);
+    const db = { get: (sql, ...args) => sqlite.prepare(sql).get(...args) };
+    assert.equal(await cardPhotosRemaining(db, "first"), 0);
+    assert.equal(await cardPhotosRemaining(db, "second"), 4);
+    sqlite.prepare("INSERT INTO events VALUES(?,?,?,?)").run("first", "cardLimitReset", "", 6);
+    assert.equal(await cardPhotosRemaining(db, "first"), 5);
+    assert.equal(await cardPhotosRemaining(db, "second"), 4);
+    insert.run("first", 0, "spent", 7);
+    assert.equal(await cardPhotosRemaining(db, "first"), 4);
+    assert.equal(sqlite.prepare("SELECT count(*) AS n FROM card_generation_jobs WHERE NOT admin_test AND charge<>'none'").get().n, 7);
+  } finally { sqlite.close(); }
+});
 
 test("Склейка использует цвет новой одежды на полупрозрачном крае и закрывает мелкий разрыв", async () => {
   const width = 32, height = 32;

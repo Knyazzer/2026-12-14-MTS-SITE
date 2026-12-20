@@ -260,6 +260,30 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   await register(other, "second@mts.ru", 0);
   await admin.state();
   assert.equal((await admin.send("/local/account-login", { email: "second@mts.ru", password: "012345" })).member.admin, true);
+  const cardAuthor = createHash("sha256").update("participant/first@mts.ru").digest("hex");
+  const participantJob = await store.transaction(false, (db) => reserveCardGeneration(db, {
+    author: cardAuthor, source: packCardGeneration(photo, mask), limit: 10, layout: { bg: 1, tx: 2 },
+  }));
+  const resetPath = "/admin/api/user-reset-card-limit";
+  const resetCards = { email: "first@mts.ru", confirmed: true };
+  await a.send(resetPath, resetCards, 401);
+  await admin.send(resetPath, resetCards, 409);
+  assert.equal(await processCardGenerations({ store, concurrency: 1, render: async () => edited }), 1);
+  assert.equal((await a.send("/local/card-generation")).remaining, 4);
+  const resetKey = randomUUID();
+  await admin.send(resetPath, resetCards, 200, resetKey);
+  await admin.send(resetPath, resetCards, 200, resetKey);
+  const resetState = await a.send("/local/card-generation");
+  assert.equal(resetState.remaining, 5);
+  assert.equal(resetState.current?.id, participantJob.id);
+  const restored = await a.send("/local/entry", {
+    kind: "cards", text: "Открытка до сброса", generationJob: participantJob.id,
+    media: "data:image/jpeg;base64," + jpg.toString("base64"),
+  });
+  assert.equal((await a.send("/local/card-generation")).remaining, 5);
+  assert.ok((await a.state()).mine.some(item => item.kind === "cards" && item.id === restored.id));
+  assert.equal((await admin.send("/admin/api/card-generation")).spent, 1);
+  assert.equal((await pool.query("SELECT 1 FROM events WHERE author=$1 AND name='cardLimitReset'", [cardAuthor])).rowCount, 1);
   await a.send("/admin/api/users", undefined, 401);
   await a.send("/admin/api/user-role", { email: "first@mts.ru", action: "grant" }, 401);
   assert.deepEqual(await admin.send("/admin/api/users"), { total: 3, page: 1, pages: 1, users: [
@@ -482,7 +506,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const post = () => a.send("/local/entry", chat, 200, id);
   const results = await Promise.all([post(), post()]);
   assert.equal(results[0].id, results[1].id);
-  assert.equal(results[0].id, 2);
+  assert.ok(Number.isSafeInteger(results[0].id) && results[0].id > 0);
   await a.send("/local/entry", { ...chat, text: "Другой текст" }, 409, id);
   await until(() => studio.events().some(e => e.type === "update"), "editor notification");
   assert.equal((await pool.query("SELECT 1 FROM entries WHERE kind='chat'")).rowCount, 1);
