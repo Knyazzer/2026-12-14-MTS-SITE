@@ -1,4 +1,4 @@
-import { globeColumns, globeRows, globePieceCount, newGlobeOrder } from "./globe-rules.mjs";
+import { globeColumns, globeRows, globePieceCount, newGlobeOrder } from "./editor/globe-rules.mjs";
 
 const size = 600, center = size / 2, radius = 294;
 const w = size / globeColumns, height = size / globeRows;

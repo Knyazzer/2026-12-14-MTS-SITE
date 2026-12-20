@@ -1,4 +1,4 @@
-import { confettiDuration, confettiGoal, confettiMissLimit, missedConfetti, newConfettiPlan } from "./confetti-rules.mjs";
+import { confettiDuration, confettiGoal, confettiMissLimit, missedConfetti, newConfettiPlan } from "./editor/confetti-rules.mjs";
 
 const palettes = [
   [[137,0,29], [247,1,39], [255,82,89], [255,195,187]],
@@ -378,3 +378,4 @@ export function createConfetti({ h, state, ref, effect, Btn, ErrorText, Loader }
 
 export { createWarm } from "./warm-game";
 export { createGlobe } from "./globe-game";
+export { createStars, createPairs } from "./air-games";

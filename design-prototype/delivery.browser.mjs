@@ -233,6 +233,141 @@ async function fixture(t, login) {
   return { origin: "http://127.0.0.1:" + server.address().port, transfers };
 }
 
+test("Окошки эфира сохраняют ответы и финальное видео, карта принимает голос, а сохранённые открытки доступны в профиле", async (t) => {
+  const { origin } = await fixture(t, true);
+  const browser = await chromium.launch({
+    ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" }),
+    args: ["--mute-audio", "--disable-background-networking"],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+  page.setDefaultTimeout(9000);
+  await page.addInitScript(() => {
+    window.audioStarts = [];
+    HTMLMediaElement.prototype.play = function () {
+      window.audioStarts.push(this.src);
+      return Promise.resolve();
+    };
+  });
+  const errors = [], votes = [], answers = [], gameRequests = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const city = profileCities.findIndex(({ name }) => name === "Москва");
+  assert.ok(city >= 0);
+  const member = { email: "fixture@mts.ru", first: "Мария", last: "Орлова", city, company: "МТС", verified: true };
+  const cards = [{ id: 42, kind: "cards", status: "pending", hasMedia: true, created: Date.now() }];
+  const sequence = [0, 1, 2, 3, 4];
+  const ending = origin + "/fixture.mp4";
+  let phase = 7, mapVote = null, starsWon = false;
+  await page.route("**/*", route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    switch (url.pathname) {
+      case "/local/state":
+        return route.fulfill({ json: { config: { ...defaults, ending }, phase, member,
+          mine: [...cards, ...answers], chat: [], stories: [], documents: [], stream: { cursor: 0, binding: "test" },
+          mapVote, starsWon, blocked: false, chatBlocked: false } });
+      case "/local/event": {
+        const event = request.postDataJSON();
+        if (event.name === "starsStart") { gameRequests.push(event.name); return route.fulfill({ json: { sequence } }); }
+        if (event.name === "starsWin") {
+          assert.deepEqual(JSON.parse(event.value), sequence);
+          gameRequests.push(event.name);
+          starsWon = true;
+          return route.fulfill({ json: { won: true } });
+        }
+        return route.fulfill({ json: { ok: true } });
+      }
+      case "/local/map-vote": {
+        const { city, fx } = request.postDataJSON();
+        votes.push({ city, fx });
+        mapVote = { city, region: 7, fx };
+        return route.fulfill({ json: { vote: mapVote } });
+      }
+      case "/local/map-results":
+        return route.fulfill({ json: { totals: [{ region: 7, fx: 0, count: 1 }] } });
+      case "/local/entry": {
+        const { text, kind, round } = request.postDataJSON();
+        assert.equal(kind, "answers");
+        answers.push({ id: 43, kind, round, text, status: "pending", created: Date.now() });
+        return route.fulfill({ json: { id: 43 } });
+      }
+      case "/local/media/42":
+        return route.fulfill({ status: 200, contentType: "image/png",
+          body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSWQAAAAASUVORK5CYII=", "base64") });
+      case "/fixture.mp4":
+        return route.fulfill({ status: 204 });
+      default:
+        return url.pathname.startsWith("/local/") ? route.abort() : route.continue();
+    }
+  });
+  async function visit(nextPhase) {
+    phase = nextPhase;
+    await page.goto(origin);
+    await page.getByRole("button", { name: "Мой профиль" }).waitFor();
+    await page.locator(".intro").waitFor({ state: "detached" });
+  }
+  async function openDoor(id) {
+    await page.getByRole("button", { name: new RegExp("^Окошко " + id + "\\.") }).first().click();
+    const door = page.locator("dialog.modal-" + id);
+    await door.waitFor();
+    return door;
+  }
+  await visit(7);
+  const map = await openDoor(7);
+  const tracks = map.locator(".regions7 > div > button");
+  assert.equal(await tracks.count(), 8);
+  await tracks.first().hover();
+  assert.deepEqual(await page.evaluate(() => window.audioStarts), []);
+  for (const track of await tracks.all()) await track.click();
+  const played = await page.evaluate(() => window.audioStarts);
+  assert.equal(played.length, 8);
+  assert.equal(new Set(played).size, 8);
+  await map.getByRole("button", { name: "Голосование и итоги" }).click();
+  await map.getByLabel("Какой звук добавить в трек?").selectOption("0");
+  await map.getByRole("button", { name: "Продолжить", exact: true }).click();
+  await map.getByRole("button", { name: "Подтвердить голос" }).click();
+  await map.getByText(/^Голос учтён/).waitFor();
+  assert.deepEqual(votes, [{ city, fx: 0 }]);
+
+  await visit(8);
+  const stars = await openDoor(8);
+  await stars.getByRole("button", { name: "Начать игру" }).click();
+  await stars.getByRole("heading", { name: "Теперь твой ход" }).waitFor();
+  for (const index of sequence) await stars.getByRole("button", { name: `Звезда ${index + 1}`, exact: true }).click();
+  await stars.getByRole("button", { name: "Открыть цифры" }).click();
+  await stars.getByRole("button", { name: "Сыграть ещё раз" }).waitFor();
+  assert.deepEqual(gameRequests, ["starsStart", "starsWin"]);
+  await stars.getByText("Ответ в эфире", { exact: true }).click();
+  await stars.getByPlaceholder("Твой ответ").fill("Тестовый ответ");
+  await stars.getByRole("button", { name: "Отправить ответ" }).click();
+  await stars.getByText("Тестовый ответ", { exact: true }).waitFor();
+  assert.deepEqual(answers.map(({ text, round }) => ({ text, round })), [{ text: "Тестовый ответ", round: 8 }]);
+
+  for (const [phase, selector] of [[9, ".confettiGame"], [10, ".warmGame"], [11, ".globeGame"]]) {
+    await visit(phase);
+    const door = await openDoor(phase);
+    await door.locator(selector).waitFor();
+    await door.getByRole("button", { name: "Начать игру" }).waitFor();
+    await door.getByText("Ответ в эфире", { exact: true }).waitFor();
+  }
+  await visit(12);
+  const final = await openDoor(12);
+  await final.locator(".pairGameTile").first().waitFor();
+  assert.equal(await final.locator(".pairGameTile").count(), 10);
+  assert.equal(await final.locator("video").count(), 0);
+  await final.getByRole("button", { name: "Финальное видео", exact: true }).click();
+  assert.equal(await final.locator("video").getAttribute("src"), ending);
+  await final.getByRole("button", { name: "Смотреть эфир" }).waitFor();
+
+  await visit(5);
+  await page.getByRole("button", { name: "Мой профиль" }).click();
+  const profile = page.locator("dialog.modal-profile");
+  await profile.getByRole("heading", { name: "Твои открытки" }).waitFor();
+  await profile.getByRole("button", { name: "Посмотреть открытку 1" }).click();
+  assert.equal(await profile.getByRole("img", { name: "Твоя открытка" }).getAttribute("src"), "/local/media/42");
+  assert.deepEqual(errors, []);
+});
+
 for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 844], ["email", 390, 844]]) {
   test(mode + " " + width + "px, холодный и повторный старт без API", async (t) => {
     const login = mode === "email";

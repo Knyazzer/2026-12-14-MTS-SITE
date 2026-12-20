@@ -9,11 +9,11 @@ import { binding, hasAdminRole, participantAuthor, readMemberSession, writeMembe
 import { check, string, list, token, digest, unpack, mediaOf } from "./common.mjs";
 import { isBrowserMeasurement, stage } from "./operations.mjs";
 import { randomInt } from "node:crypto";
-import { newStarSequence } from "../../star-game.mjs";
-import { newPairDeck, validPairSolution } from "../../pairs-game.mjs";
-import { newConfettiPlan, validConfettiSolution } from "../../confetti-rules.mjs";
-import { newWarmPlan, validWarmSolution } from "../../warm-rules.mjs";
-import { newGlobeOrder, validGlobeSolution } from "../../globe-rules.mjs";
+import { newStarSequence } from "../star-game.mjs";
+import { newPairDeck, validPairSolution } from "../pairs-game.mjs";
+import { newConfettiPlan, validConfettiSolution } from "../confetti-rules.mjs";
+import { newWarmPlan, validWarmSolution } from "../warm-rules.mjs";
+import { newGlobeOrder, validGlobeSolution } from "../globe-rules.mjs";
 import { cardGenerationPath, cardGenerationImagePath, cardGenerationInput, reserveCardGeneration,
   cardGenerationStatus, cardGenerationImage, cardPhotoLimit, cardPhotosRemaining, currentCardGeneration,
   cardGenerationForSave } from "./card-generation.mjs";
@@ -226,12 +226,11 @@ export async function participant(db, context) {
       writeMemberCookie(setCookie, memberSecret, Math.max(0, Math.ceil((session.expires - Date.now()) / 1000)));
     }
     const mapVote = member ? await get("SELECT city,region,fx FROM map_votes WHERE author=?", author) ?? null : null;
-    const starsWon = canParticipate && Boolean(await get("SELECT 1 FROM events WHERE author=? AND name='starsWin'", author));
-    const pairsWon = canParticipate && Boolean(await get("SELECT 1 FROM events WHERE author=? AND name='pairsWin'", author));
-    const confettiWon = canParticipate && Boolean(await get("SELECT 1 FROM events WHERE author=? AND name='confettiWin'", author));
-    const warmWon = canParticipate && Boolean(await get("SELECT 1 FROM events WHERE author=? AND name='warmWin'", author));
-    const globeWon = canParticipate && Boolean(await get("SELECT 1 FROM events WHERE author=? AND name='globeWin'", author));
-    return send({ config: visible, phase: phaseAt(config), chat, blocked, chatBlocked, mine, stories, documents, adventReset, mapVote, starsWon, pairsWon, confettiWon, warmWon, globeWon,
+    const wins = new Set((canParticipate ? await all(`SELECT DISTINCT name FROM events WHERE author=?
+      AND name IN ('starsWin','confettiWin','warmWin','globeWin','pairsWin')`, author) : []).map(row => row.name));
+    return send({ config: visible, phase: phaseAt(config), chat, blocked, chatBlocked, mine, stories, documents, adventReset, mapVote,
+      starsWon: wins.has("starsWin"), confettiWon: wins.has("confettiWin"), warmWon: wins.has("warmWin"),
+      globeWon: wins.has("globeWin"), pairsWon: wins.has("pairsWin"),
       member: viewer,
       stream: await context.stream(binding(id, member ? memberHash : "")) });
   }
@@ -306,7 +305,6 @@ export async function participant(db, context) {
   await rate((path === "/local/event" ? "events/" : "participant/") + author, 200, 60000);
   if (path === "/local/event") {
     if (b.name === "globeStart" || b.name === "globeWin") {
-      await db.lock("author/" + author);
       if (await get("SELECT 1 FROM events WHERE author=? AND name='globeWin'", author))
         return send({ won: true });
       check(config.preview || phaseAt(config) === 11, "Игра сейчас закрыта", 409);
@@ -323,7 +321,6 @@ export async function participant(db, context) {
       return send({ won: true });
     }
     if (b.name === "warmStart" || b.name === "warmWin") {
-      await db.lock("author/" + author);
       if (await get("SELECT 1 FROM events WHERE author=? AND name='warmWin'", author))
         return send({ won: true });
       check(config.preview || phaseAt(config) === 10, "Игра сейчас закрыта", 409);

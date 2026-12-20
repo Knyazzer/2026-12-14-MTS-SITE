@@ -1586,8 +1586,7 @@ dialog::-webkit-scrollbar {
   .songTitleField .line input:focus-visible,
   .storyForm .line :is(input, select, textarea):focus-visible,
   .roundForm .line input:focus-visible,
-  .loginForm .line :is(input, select):focus-visible,
-  .location7 .suggest input:focus-visible {
+  .loginForm .line :is(input, select):focus-visible {
     outline: none;
   }
 }
@@ -3129,10 +3128,6 @@ dialog {
   text-wrap: wrap;
 }
 @media (min-width: 761px) {
-  .mapAction {
-    grid-column: 1/-1;
-    grid-row: 2;
-  }
   .regions7 {
     grid-row: 1;
     grid-column: 2;
@@ -3154,9 +3149,6 @@ dialog {
   }
   .modal-7 .regions7 button {
     min-height: 46px;
-  }
-  .modal-7 .effects7 button {
-    min-height: 48px;
   }
 }
 
@@ -3189,42 +3181,14 @@ dialog {
 .soundscape {
   outline: none;
 }
-.location7 {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  gap: 18px;
-  align-items: start;
-}
-.location7 .choices {
-  position: absolute;
-  top: 100%;
-  width: 100%;
-  max-height: 238px;
-}
-.location7 .choices button {
-  min-height: 44px;
-}
-.homeRegion {
-  align-self: center;
-}
-.homeRegion strong,
-.back7,
 .voted7,
 .deck7,
 .disc7,
 .regions7 button,
-.regions7 small,
-.audition7,
-.effects7 button,
-.effects7 i {
+.regions7 small {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.homeRegion strong {
-  font: 500 18px Wide;
-  color: var(--blue);
-  margin-top: 5px;
 }
 .mapColumns {
   display: grid;
@@ -3276,18 +3240,6 @@ dialog {
   fill: white;
   font: 500 29px Wide, sans-serif;
   text-shadow: 3px 3px 6px #6161ae;
-}
-.tag7 {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  font-size: 12px;
-  font-weight: 500;
-  pointer-events: none;
-  background: #ffffffdb;
-  color: #38356f;
-  padding: 5px 9px;
-  border-radius: 20px;
 }
 .deck7 {
   background: #2b37b7;
@@ -3430,90 +3382,12 @@ dialog {
 .rating7 strong {
   margin-left: auto;
 }
-.back7 {
-  align-self: flex-start;
-  min-height: 36px;
-}
-.effects7 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-.effects7 > div {
-  display: flex;
-  align-items: center;
-  border: 1px solid #e0e1ef;
-  border-radius: 14px;
-}
-.effects7 button {
-  min-height: 54px;
-}
-.effects7 button + button {
-  flex: 1;
-  padding: 7px 10px 7px 0;
-  align-self: stretch;
-  text-align: left;
-  justify-content: space-between;
-  font-size: 14px;
-  line-height: 1.16;
-  font-weight: 500;
-}
-.effects7 i {
-  border-radius: 50%;
-  border: 1.5px solid #c7c9dc;
-  flex: none;
-  width: 18px;
-  height: 18px;
-  justify-content: center;
-}
-.effects7 .picked {
-  background: #fff1f4;
-  border-color: var(--red);
-}
-.effects7 .picked i {
-  background: var(--red);
-  border-color: transparent;
-  color: white;
-}
-.effects7 i svg {
-  width: 13px;
-}
-.audition7 {
-  flex: none;
-  justify-content: center;
-  width: 46px;
-  color: var(--blue);
-}
-.audition7 svg {
-  background: #eeefff;
-  padding: 8px 7px 8px 9px;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-}
-.audition7:hover svg {
-  background: var(--blue);
-  color: white;
-}
-.next7 {
-  position: sticky;
-  bottom: 0;
-  background: white;
-  box-shadow: 0 -8px 14px white;
-  padding: 6px 0;
-}
-.next7 button {
-  width: 100%;
-}
 .modal-mapEditor input {
   width: 100%;
   min-width: 0;
   font-size: 14px;
 }
 @media (max-width: 860px) {
-  .effects7 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .mapColumns {
     grid-template-columns: 1fr 1fr;
   }
@@ -3549,24 +3423,6 @@ dialog {
   .soundscape.stack {
     gap: 12px;
   }
-  .location7 {
-    gap: 12px;
-    grid-template-columns: 1fr 1fr;
-  }
-  .homeRegion strong {
-    font-size: 14px;
-    gap: 3px;
-  }
-  .homeRegion small {
-    font-size: 12px;
-  }
-  .homeRegion svg {
-    width: 16px;
-    height: 16px;
-  }
-  .location7 .choices {
-    width: calc(100vw - 36px);
-  }
   .modal-7 .snow {
     min-height: 146px;
     padding-bottom: 42px;
@@ -3595,29 +3451,14 @@ dialog {
   .deck7 small {
     font-size: 12px;
   }
-  .tag7 {
-    font-size: 11px;
-    top: 8px;
-    left: 8px;
-  }
   .soundscape > .center {
     font-size: 12px;
-  }
-  .back7 {
-    flex-shrink: 0;
   }
   .soundscape .spread > strong {
     font-size: 14px;
   }
 }
 @media (max-width: 540px) {
-  .effects7 {
-    grid-template-columns: 1fr;
-    gap: 6px;
-  }
-  .effects7 button {
-    min-height: 44px;
-  }
   .soundscape .switch7 div {
     width: 100%;
   }
@@ -3625,7 +3466,6 @@ dialog {
     flex: 1;
     padding: 8px;
   }
-  .homeRegion strong,
   .regions7 button {
     font-size: 13px;
   }
@@ -3638,13 +3478,6 @@ dialog {
     font-size: 12px;
     gap: 4px;
     padding: 4px 5px;
-  }
-  .homeRegion strong {
-    font-size: 12px;
-  }
-  .tag7 {
-    font-size: 10px;
-    padding: 3px 6px;
   }
   .modal-7 .snow.wide:not(.entry) img {
     bottom: 51px;

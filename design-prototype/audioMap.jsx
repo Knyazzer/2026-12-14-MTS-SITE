@@ -1,6 +1,7 @@
-import { linked } from "./editor/participant";
+import { accountLogin, linked } from "./editor/participant";
 import { keepPrepositions } from "./editor/shared.mjs";
-import { useState, useRef, useEffect } from "react";
+import { createElement, Fragment, lazy, Suspense, useState, useRef, useEffect } from "react";
+import { createMapVotes } from "./map-votes";
 import {
   Play,
   Square,
@@ -165,7 +166,15 @@ function Rating({ region, votes, totals }) {
   );
 }
 
-export function AudioMap({ demo, Btn, Wave }) {
+const mapVoteContext = { h: createElement, Fragment, useState, useRef, useEffect, accountLogin, CITIES,
+  regions, effects, mapCities, mapCityIds, mapRegionOf, validMapVote, Rating };
+const MapVotes = process.env.RADIO_MAP_VOTE_MODULE
+  ? lazy(() => import(process.env.RADIO_MAP_VOTE_MODULE)
+    .then(({ createMapVotes }) => ({ default: createMapVotes(mapVoteContext) }))
+    .catch(() => ({ default: () => <p role="alert">Не удалось загрузить голосование. Обнови страницу.</p> })))
+  : createMapVotes(mapVoteContext);
+
+export function AudioMap({ demo, Btn, Line, Suggest, Wave }) {
   const [paths, setPaths] = useState(null);
   const [attempt, retry] = useState(0);
   useEffect(() => {
@@ -177,14 +186,15 @@ export function AudioMap({ demo, Btn, Wave }) {
     return () => request.abort();
   }, [attempt]);
   const [region, select] = useState(() => mapRegionOf(CITIES[demo.s.user.city]) ?? 7);
-  const { active, play, silence } = usePlayback(demo);
-  const listening = active === track(region, false);
+  const [votesOpen, showVotes] = useState(false), [final, version] = useState(false);
+  const playback = usePlayback(demo), { active, play, silence } = playback;
+  const listening = active === track(region, final);
   const [title] = regions[region];
   const pin = labelPoints[region];
   const labelOnLeft = pin[0] > 890;
   function listen(i) {
     select(i);
-    return play(track(i, false));
+    return play(track(i, final));
   }
   return (
     <div className="soundscape stack">
@@ -260,6 +270,22 @@ export function AudioMap({ demo, Btn, Wave }) {
           </small>
         </div>
       </div>
+      {(demo.live || demo.after) && <div className="spread switch7">
+        <strong>Версия трека</strong>
+        <div>{["Исходная", "Финальная"].map((name, index) => <button key={name}
+          aria-pressed={final === Boolean(index)} onClick={() => {
+            const next = Boolean(index);
+            version(next);
+            if (listening) play(track(region, next));
+          }}>{name}</button>)}</div>
+      </div>}
+      <Btn soft aria-expanded={votesOpen} onClick={() => {
+        if (votesOpen && active.startsWith("fx")) silence();
+        showVotes(!votesOpen);
+      }}>Голосование и итоги</Btn>
+      {votesOpen && <Suspense fallback={<p role="status">Загружаем голосование…</p>}>
+        <MapVotes demo={demo} Btn={Btn} Line={Line} Suggest={Suggest} region={region} playback={playback} />
+      </Suspense>}
     </div>
   );
 }

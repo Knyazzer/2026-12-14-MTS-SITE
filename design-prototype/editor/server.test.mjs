@@ -14,7 +14,7 @@ import { profileCities } from "./profile-cities.mjs";
 import { foldUserSearch, listUsers } from "./runtime/user-search.mjs";
 import { moscowDay } from "./daily-report.mjs";
 import { storyProfanityError } from "../story-text.mjs";
-import { warmOrder } from "../warm-rules.mjs";
+import { warmOrder } from "./warm-rules.mjs";
 
 const staffEmail = "editor@mts.ru";
 const initialAdmins = new Set([staffEmail]);

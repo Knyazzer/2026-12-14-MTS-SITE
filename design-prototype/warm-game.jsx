@@ -1,4 +1,4 @@
-import { newWarmPlan, warmOrder, warmRoundCount } from "./warm-rules.mjs";
+import { newWarmPlan, warmOrder, warmRoundCount } from "./editor/warm-rules.mjs";
 
 export function createWarm({ h, state, ref, effect, Btn, ErrorText, Loader }) {
   return function WarmGame({ demo, linked, accountLogin, login, art, stylesheet }) {
