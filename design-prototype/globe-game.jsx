@@ -123,9 +123,9 @@ export function createGlobe({ h, Fragment, state, ref, effect, Btn, ErrorText, L
     const full = sample || ["preview", "saving", "saveError", "won", "reward"].includes(stage);
     const count = ["won", "reward"].includes(stage) ? globePieceCount : placed.length;
     const copy = {
-      ready: ["Как играть", "Собери город из 24 деталей внутри снежного шара"],
+      ready: ["Как играть", "Собери город из 6 деталей внутри снежного шара"],
       loading: ["Готовим пазл", "Подожди немного"],
-      preview: ["Запомни город", "Скоро картинка разделится на 24 детали"],
+      preview: ["Запомни город", "Скоро картинка разделится на 6 деталей"],
       play: sample ? ["Образец", "Посмотри, как расположены детали"] : selected === null
         ? ["Собери город", "Выбери деталь или перетащи её в шар"] : ["Найди место для детали", "Нажми на подходящее место в шаре"],
       saving: ["Город собран!", "Сохраняем результат…"],
@@ -171,7 +171,7 @@ export function createGlobe({ h, Fragment, state, ref, effect, Btn, ErrorText, L
       <div className={"globeBoard" + (result ? " globeReward" : "") + (stage === "play" && !sample ? " globePlaying" : "")}>
         {["ready", "loading"].includes(stage) ? <img className="globeIntro" src={art} alt="Снежный шар" />
           : <Fragment>
-            {stage === "play" && !sample && bank(order.slice(0, 12), "left")}
+            {stage === "play" && !sample && bank(order.slice(0, globePieceCount / 2), "left")}
             <div className="globePuzzle">
               <svg viewBox="0 0 600 600" aria-label={`Зимний город. Собрано деталей ${count} из ${globePieceCount}`}>
                 <defs>
@@ -199,7 +199,7 @@ export function createGlobe({ h, Fragment, state, ref, effect, Btn, ErrorText, L
                 <path d="M66 166 Q100 94 174 60" fill="none" stroke="#ffffff9c" strokeWidth="13" strokeLinecap="round" pointerEvents="none" />
               </svg>
             </div>
-            {stage === "play" && !sample && bank(order.slice(12), "right")}
+            {stage === "play" && !sample && bank(order.slice(globePieceCount / 2), "right")}
           </Fragment>}
         {result && <div className="starGameDigits">
           <p>Часть номера телефона</p>
