@@ -498,7 +498,14 @@ test("Окошки эфира открывают игры и показываю�
   cardAI = true;
   await visit(6);
   const editor = await openDoor(6);
-  await editor.getByRole("button", { name: "Использовать демофото" }).click();
+  assert.equal(await editor.getByRole("button", { name: "Использовать демофото" }).count(), 0);
+  const [photoPicker] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    editor.getByRole("button", { name: /^Загрузить фото/ }).press("Enter"),
+  ]);
+  await photoPicker.setFiles({ name: "portrait.jpg", mimeType: "image/jpeg",
+    buffer: readFileSync(new URL("./assets/img/quiz/chief-wizard.jpg", import.meta.url)) });
+  await editor.getByRole("button", { name: /Заменить фото/ }).waitFor();
   await editor.getByRole("checkbox").check();
   await editor.getByRole("button", { name: "Сделать открытку" }).click();
   await editor.getByRole("heading", { name: "Открытка готова!" }).waitFor();
@@ -520,6 +527,10 @@ test("Окошки эфира открывают игры и показываю�
   cardIntakePaused = false;
   await visit(6);
   await (await openDoor(6)).getByRole("button", { name: "Сделать открытку" }).waitFor();
+
+  member.admin = true;
+  await visit(6);
+  await (await openDoor(6)).getByRole("button", { name: "Использовать демофото" }).waitFor();
   assert.deepEqual(errors, []);
 });
 
