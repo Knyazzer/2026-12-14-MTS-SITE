@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { clippedEdgeRun } from "../../card-framing.mjs";
+import { clippedEdgeRun } from "../card-framing.mjs";
 
 const options = { limitInputPixels: 2048 ** 2 };
 const usableColorAlpha = 48;
