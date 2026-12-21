@@ -189,6 +189,14 @@ export async function editor(db, context) {
     const replay = await db.previous?.(sid, path, key, b);
     if (replay) return replay;
   }
+  if (!post && path === "/admin/api/users-export") {
+    const accounts = await all("SELECT email,profile FROM participant_accounts ORDER BY email");
+    const rows = accounts.map(({ email, profile }) => {
+      const { first, last, company } = JSON.parse(profile);
+      return [[first, last].filter(Boolean).join(" "), email, company ?? ""];
+    });
+    return send({ rows });
+  }
   if (!post && path === "/admin/api/users")
     return send(await listUsers(db, query, config.foreignCities, initialAdmins, admin.member.email));
   if (!post && path === "/admin/api/mail") {

@@ -159,6 +159,11 @@ test("Публичный сайт и кабинет с общей сессией
   assert.equal(users.headers["cache-control"], "no-store");
   assert.deepEqual(users.json(), { users: [{ email: staffEmail, name: "Мария Орлова", company: "МТС", city: "Москва",
     migrated: false, admin: true, canRevokeAdmin: false }], total: 1, page: 1, pages: 1 });
+  assert.equal((await request("/admin/api/users-export", { cookie: guestCookie })).status, 401);
+  const exportedUsers = await request("/admin/api/users-export?q=missing&page=2", { cookie: cookie.split(";")[0] });
+  assert.equal(exportedUsers.status, 200);
+  assert.equal(exportedUsers.headers["cache-control"], "no-store");
+  assert.deepEqual(exportedUsers.json(), { rows: [["Мария Орлова", staffEmail, "МТС"]] });
   const rulesUrl = "/documents/rules.pdf";
   const consentUrl = "/documents/consent.pdf";
   const pdf = (version) => Buffer.from(`%PDF-1.7\n% ${version}\n%%EOF\n`);
