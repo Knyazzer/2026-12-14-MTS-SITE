@@ -12,7 +12,7 @@ const routes = new Map([
   ["/local/account-quick", "account_quick"], ["/local/account-reset", "account_reset"],
   ["/local/account-login", "account_login"], ["/local/account-change", "account_change"],
   ["/local/account-logout", "account_logout"], ["/admin/api/statistics", "editor_statistics"],
-  ["/admin/api/daily-report", "daily_report"], ["/admin/api/users-export", "users_export"],
+  ["/admin/api/daily-report", "daily_report"], ["/admin/api/users-export", "users_export"], ["/admin/api/open-final", "open_final"],
   ["/admin/api/answer-key", "answer_key"], ["/admin/api/answer-draw", "answer_draw"],
   ["/admin/api/edit", "moderation"], ["/admin/api/message", "moderator_message"],
   ["/admin/api/user-reset-advent", "advent_reset"], ["/admin/api/user-reset-card-limit", "card_limit_reset"], ["/admin/api/user-role", "user_role"],

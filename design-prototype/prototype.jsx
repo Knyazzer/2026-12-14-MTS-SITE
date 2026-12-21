@@ -361,8 +361,9 @@ function App() {
   };
   const live = phase >= 8 && phase <= 12,
     after = phase === 13,
-    available = (n) => !phase || n <= phase || (n === 4 && Boolean(s.publishedStories?.length)),
-    closed = (n) => after || (n > 7 && n < phase && n < 12);
+    available = (n) => n === 12 && linked ? portal.config.final === true :
+      !phase || n <= phase || (n === 4 && Boolean(s.publishedStories?.length)),
+    closed = (n) => n === 12 && linked ? !portal.config.final : after || (n > 7 && n < phase && n < 12);
   const reset = () => {
     if (linked) {
       location.reload();
@@ -745,7 +746,7 @@ function Calendar() {
           (n < 8
             ? n + 15 + " декабря"
             : n === 12
-              ? "в финале эфира"
+              ? "по команде режиссёра в эфире"
               : "23 декабря в\u00a0" + (n < 10 ? "0" : "") + n + ":00 МСК"),
       );
       return;
@@ -1289,7 +1290,7 @@ function Modal({ id }) {
                 {id <= 7
                   ? id + 15 + " декабря"
                   : id === 12
-                    ? "в финале эфира"
+                    ? "по команде режиссёра в эфире"
                     : "23 декабря в\u00a0" + id + ":00 МСК"}
                 .
               </p>

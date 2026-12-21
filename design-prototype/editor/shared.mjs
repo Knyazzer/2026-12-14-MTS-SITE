@@ -118,5 +118,5 @@ export function phaseAt(config, now = Date.now()) {
   if (now < start) return -1;
   if (now < live) return Math.min(7, 1 + Math.floor((now - start) / 86400000));
   if (now >= live + 4 * 3600000) return 13;
-  return config.final ? 12 : 8 + Math.floor((now - live) / 3600000);
+  return 8 + Math.floor((now - live) / 3600000);
 }

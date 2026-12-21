@@ -1498,6 +1498,20 @@ function Settings({ data, mutate, busy, toast, onSessionExpired }) {
   return (
     <div className="stack settings">
       <h1>Настройки</h1>
+      <section className="paper stack">
+        <h2>Финальное окошко №12</h2>
+        <p>{data.config.final ? "Окошко открыто для участников" : "Окошко закрыто до открытия вручную."}</p>
+        <div className="actions">
+          <button className="primary" disabled={busy || data.config.final} onClick={async () => {
+            if (!window.confirm("Открыть окошко №12 для всех участников?")) return;
+            const result = await mutate("open-final", {}, "Окошко №12 открыто");
+            if (result) {
+              rev(result.version);
+              change(old => ({ ...old, final: true }));
+            }
+          }}>{data.config.final ? "Окошко №12 открыто" : "Открыть окошко №12"}</button>
+        </div>
+      </section>
       <CardGenerationSettings api={api} onSessionExpired={onSessionExpired} />
       <section className="paper stack">
         <h2>Документы акции</h2>
@@ -1542,7 +1556,6 @@ function Settings({ data, mutate, busy, toast, onSessionExpired }) {
           </div>
           <p>Окошки 1–7 открываются в полночь. Окошки 8–11 сменяют друг друга каждый час с начала эфира.</p>
           {input("header", "Подпись эфира в шапке")}
-          {checkbox("final", "Открыть финальное окошко №12 по команде режиссера в эфире")}
           {checkbox("preview", "Открыть все окошки сейчас для проверки")}
           <small>
             {phase === 0

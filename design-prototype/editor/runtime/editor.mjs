@@ -339,6 +339,16 @@ export async function editor(db, context) {
     check(row.file, "Файл не найден", 404);
     return send(row.file, row.mime);
   }
+  if (post && path === "/admin/api/open-final") {
+    const current = await get("SELECT rev,data FROM settings WHERE id=1" + db.forUpdate);
+    const latest = JSON.parse(current.data);
+    if (latest.final === true) return send({ ok: true, version: current.rev });
+    const changed = await run("UPDATE settings SET rev=rev+1,data=? WHERE id=1 AND rev=?",
+      JSON.stringify({ ...latest, final: true }), current.rev);
+    check(changed.changes, "Настройки уже изменились. Повторите открытие", 409);
+    await audit("open-final");
+    return send({ ok: true, version: current.rev + 1 });
+  }
   if (post && ["/admin/api/settings", "/admin/api/foreign-city"].includes(path)) {
     const current = await get("SELECT rev,data FROM settings WHERE id=1" + db.forUpdate);
     check(b.version === current.rev, "Настройки уже изменились. Откройте раздел заново", 409);
@@ -356,7 +366,7 @@ export async function editor(db, context) {
         "Такой город уже есть в списке", 409);
       next = { ...latest, foreignCities: [...foreignCities, [name, country]] };
     } else {
-      next = { ...configOf(b.config), foreignCities, cardIntakePaused: latest.cardIntakePaused === true,
+      next = { ...configOf(b.config), final: latest.final === true, foreignCities, cardIntakePaused: latest.cardIntakePaused === true,
         cardProcessing: cardProcessingSettings(latest.cardProcessing) };
     }
     const changed = await run("UPDATE settings SET rev=rev+1,data=? WHERE id=1 AND rev=?", JSON.stringify(next), current.rev);

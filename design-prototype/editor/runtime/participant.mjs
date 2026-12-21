@@ -380,9 +380,9 @@ export async function participant(db, context) {
       return send({ won: true });
     }
     if (b.name === "pairsStart" || b.name === "pairsWin") {
+      check(config.final === true, "Финальная игра пока закрыта", 409);
       if (await get("SELECT 1 FROM events WHERE author=? AND name='pairsWin'", author))
         return send({ won: true });
-      check(config.preview || phaseAt(config) >= 12, "Финальная игра пока закрыта", 409);
       if (b.name === "pairsStart") {
         const deck = newPairDeck(randomInt);
         await run("DELETE FROM events WHERE author=? AND name='pairsStart'", author);

@@ -265,13 +265,13 @@ test("Окошки эфира открывают игры и показываю�
   const pairDeck = [0, 1, 2, 3, 4, 0, 1, 2, 3, 4];
   const pairMatches = Array.from({ length: 5 }, (_, i) => [i, i + 5]);
   let phase = 7, mapVote = null, starsWon = false, globeWon = false, pairsWon = false, cardLimitReset = 0, cardAI = true;
-  let cardIntakePaused = false;
+  let cardIntakePaused = false, finalOpen = false;
   await page.route("**/*", route => {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
     switch (url.pathname) {
       case "/local/state":
-        return route.fulfill({ json: { config: { ...defaults, ending, cardIntakePaused }, phase, member,
+        return route.fulfill({ json: { config: { ...defaults, ending, cardIntakePaused, final: finalOpen }, phase, member,
           mine: [...cards, ...answers], chat: [], stories: [], documents: [], stream: { cursor: 0, binding: "test" },
           mapVote, starsWon, globeWon, pairsWon, cardLimitReset, blocked: false, chatBlocked: false } });
       case "/local/event": {
@@ -418,7 +418,10 @@ test("Окошки эфира открывают игры и показываю�
     }
   }
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await visit(12);
+  await visit(13);
+  assert.match(await page.getByRole("button", { name: /^Окошко 12\./ }).first().getAttribute("class"), /locked/);
+  finalOpen = true;
+  await visit(13);
   const final = await openDoor(12);
   await final.locator(".pairGameTile").first().waitFor();
   assert.equal(await final.locator(".pairGameTile").count(), 10);
@@ -441,7 +444,7 @@ test("Окошки эфира открывают игры и показываю�
   await final.getByRole("button", { name: "Сыграть ещё раз" }).waitFor();
   assert.deepEqual(gameRequests, ["starsStart", "starsWin", "globeStart", "globeWin", "pairsStart", "pairsWin"]);
   assert.equal(await final.locator(".pairGameTile").count(), 0);
-  await visit(12);
+  await visit(13);
   const completed = await openDoor(12);
   await completed.locator(".pairGameDigits").waitFor();
   await completed.getByRole("button", { name: "Сыграть ещё раз" }).click();
