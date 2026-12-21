@@ -21,7 +21,6 @@ import {
   Minimize2,
   Send,
   LockKeyhole,
-  Gift,
   Tv,
   ChevronRight,
   ChevronLeft,
@@ -634,7 +633,6 @@ function HomePage() {
     after,
     big,
     phase,
-    visit: visitLive,
   } = useDemo();
   const canAdmin = s.user.verified && s.user.admin;
   return (
@@ -693,18 +691,6 @@ function HomePage() {
               </div>
             </div>
             <RadioBar />
-            {live && (
-              <Btn onClick={() => visitLive(phase)}>
-                {phase === 12 ? "Открыть финал" : "Ответить в окошке №" + phase}
-                <ChevronRight />
-              </Btn>
-            )}
-            {live && (
-              <Btn soft onClick={() => go("traditions")}>
-                <Gift />
-                Поделиться традицией
-              </Btn>
-            )}
             {config.chat && <Chat />}
           </aside>
         </main>
