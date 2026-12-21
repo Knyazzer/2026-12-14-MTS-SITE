@@ -1033,13 +1033,23 @@ button.aired {
   margin: 4px 0 0;
   font-weight: 600;
 }
-.cardSettings .cardAccount {
+.cardSettings .cardAccount,
+.cardSettings .cardProcessing {
   padding: 16px 0 0;
   border-top: 1px solid var(--line);
 }
+.cardProcessing h3,
 .cardAccount h3,
 .cardAccount h4 {
   margin: 0;
+}
+.cardProcessingOption {
+  min-height: 44px;
+}
+.cardProcessingOption small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
 }
 .cardAccount .actions {
   justify-content: flex-start;

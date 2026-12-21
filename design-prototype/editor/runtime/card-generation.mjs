@@ -33,12 +33,16 @@ export function checkCardIntake(config) {
   }
 }
 
-export async function admitParticipantCard(db) {
-  // Read after acquiring the lock so an update to intake and a new card are ordered.
+export function cardProcessingSettings(options) {
+  return { outpaint: options?.outpaint !== false, autoCenter: options?.autoCenter === true };
+}
+
+export async function admitParticipantCard(db, adminTest = false) {
+  // Read after acquiring the lock so settings updates and new cards are ordered.
   await db.lock(cardIntakeLock, true);
   const { data } = await db.get("SELECT data FROM settings WHERE id=1");
   const config = JSON.parse(data);
-  checkCardIntake(config);
+  if (!adminTest) checkCardIntake(config);
   return config;
 }
 
@@ -297,7 +301,7 @@ async function leaseJobs(store, concurrency, now) {
       ORDER BY created,id LIMIT ? FOR UPDATE SKIP LOCKED
     )
     UPDATE card_generation_jobs j SET state='processing', lease_id=?, lease_until=?, started_at=COALESCE(j.started_at,?)
-    FROM next WHERE j.id=next.id RETURNING j.id,j.lease_id,j.source,j.provider_id,j.created,j.started_at,j.admin_test`,
+    FROM next WHERE j.id=next.id RETURNING j.id,j.lease_id,j.source,j.provider_id,j.created,j.started_at,j.admin_test,j.layout`,
     now, now, slots, randomUUID(), now + leaseLifetime, now);
     return { jobs, cleaned };
   });
@@ -345,6 +349,7 @@ export async function processCardGenerations({ store, render, metrics, concurren
       });
       const rendered = await render(source, {
         jobId: job.id, providerId: job.provider_id, record, recordTokens, report, signal, compose,
+        allowOutpaint: cardProcessingSettings(job.layout).outpaint,
       });
       const composed = rendered?.composed === true;
       result = composed ? rendered.image : rendered;

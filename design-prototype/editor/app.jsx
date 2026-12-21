@@ -994,6 +994,8 @@ function RegisteredUsers({ onSessionExpired, mutate, busy, embedded = false }) {
   const [resetError, setResetError] = state("");
   const [request, setRequest] = state({ page: 1, search: "" });
   const [result, setResult] = state(null);
+  const [exporting, setExporting] = state(false);
+  const [exportError, setExportError] = state("");
   const heading = ref(null);
   function load(page, search = request.search) {
     setResult(null);
@@ -1024,6 +1026,20 @@ function RegisteredUsers({ onSessionExpired, mutate, busy, embedded = false }) {
     setResult(null);
     setRequest((current) => ({ ...current }));
   }
+  async function exportUsers() {
+    setExporting(true);
+    setExportError("");
+    try {
+      const { rows } = await api("users-export");
+      download("Зарегистрированные пользователи-" + new Date().toISOString().slice(0, 10),
+        [["ФИО", "Почта", "Компания"], ...rows]);
+    } catch (error) {
+      if (error.status === 401) onSessionExpired();
+      else setExportError("Не удалось выгрузить пользователей. Попробуйте ещё раз.");
+    } finally {
+      setExporting(false);
+    }
+  }
   function closeReset(event) {
     if (busy) {
       event?.preventDefault();
@@ -1036,10 +1052,14 @@ function RegisteredUsers({ onSessionExpired, mutate, busy, embedded = false }) {
       <div className="between heading">
         {embedded ? <h2 id="users-title" className="registrationSrOnly" tabIndex={-1} ref={heading}>Зарегистрированные пользователи</h2>
           : <h1 id="users-title" tabIndex={-1} ref={heading}>{sections.users}</h1>}
+        <button className="primary" disabled={exporting} onClick={exportUsers}>
+          <Download aria-hidden="true" /> {exporting ? "Выгружаем…" : "Выгрузить всех в Excel (CSV)"}
+        </button>
         <button onClick={() => load(data?.page ?? request.page)} disabled={!result}>
           <RotateCw aria-hidden="true" /> Обновить
         </button>
       </div>
+      {exportError && <p role="alert">{exportError}</p>}
       <form className="usersSearch" role="search" onSubmit={(event) => {
         event.preventDefault();
         load(1, search.trim());
@@ -1478,6 +1498,20 @@ function Settings({ data, mutate, busy, toast, onSessionExpired }) {
   return (
     <div className="stack settings">
       <h1>Настройки</h1>
+      <section className="paper stack">
+        <h2>Финальное окошко №12</h2>
+        <p>{data.config.final ? "Окошко открыто для участников" : "Окошко закрыто до открытия вручную."}</p>
+        <div className="actions">
+          <button className="primary" disabled={busy || data.config.final} onClick={async () => {
+            if (!window.confirm("Открыть окошко №12 для всех участников?")) return;
+            const result = await mutate("open-final", {}, "Окошко №12 открыто");
+            if (result) {
+              rev(result.version);
+              change(old => ({ ...old, final: true }));
+            }
+          }}>{data.config.final ? "Окошко №12 открыто" : "Открыть окошко №12"}</button>
+        </div>
+      </section>
       <CardGenerationSettings api={api} onSessionExpired={onSessionExpired} />
       <section className="paper stack">
         <h2>Документы акции</h2>
@@ -1522,7 +1556,6 @@ function Settings({ data, mutate, busy, toast, onSessionExpired }) {
           </div>
           <p>Окошки 1–7 открываются в полночь. Окошки 8–11 сменяют друг друга каждый час с начала эфира.</p>
           {input("header", "Подпись эфира в шапке")}
-          {checkbox("final", "Открыть финальное окошко №12 по команде режиссера в эфире")}
           {checkbox("preview", "Открыть все окошки сейчас для проверки")}
           <small>
             {phase === 0

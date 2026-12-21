@@ -7,6 +7,10 @@ const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
 const resetTime = new Intl.DateTimeFormat("ru-RU", {
   day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Moscow",
 });
+const processingOptions = [
+  ["outpaint", "Дорисовывать обрезанные края", "Дополняет одежду, если на фото обрезано плечо или рукав."],
+  ["autoCenter", "Автокадрирование по центру", "Помещает весь портрет в центр рамки с сохранением пропорций."],
+];
 
 export function CardGenerationSettings({ api, onSessionExpired }) {
   const [settings, showSettings] = useState(null);
@@ -32,15 +36,15 @@ export function CardGenerationSettings({ api, onSessionExpired }) {
     return () => { active = false; clearInterval(timer); };
   }, [api, onSessionExpired, saving]);
 
-  async function setPaused(paused) {
+  async function saveSetting(action, changes) {
     setSaving(true);
     setSaveError("");
     try {
-      const state = await api("card-intake", { paused });
+      const state = await api(action, changes);
       showSettings((current) => ({ ...current, ...state }));
     } catch (error) {
       if (error.status === 401) onSessionExpired();
-      else setSaveError(error.message || "Не удалось изменить приём заявок. Попробуйте ещё раз.");
+      else setSaveError(error.message || "Не удалось сохранить настройку. Попробуйте ещё раз.");
     } finally { setSaving(false); }
   }
 
@@ -66,15 +70,29 @@ export function CardGenerationSettings({ api, onSessionExpired }) {
           {settings.adminEnabled && <a className="link" href={adminPreviewPath + "?door=6"}>Проверить генерацию в окошке №6</a>}
         </>
       ) : <p role="status">{unavailable ? "Не удалось получить состояние генерации." : "Проверяем состояние генерации…"}</p>}
+      <section className="stack cardProcessing" aria-labelledby="card-processing-title">
+        <h3 id="card-processing-title">Обработка фото</h3>
+        {processingOptions.map(([key, title, hint]) => (
+          <label key={key} className="check cardProcessingOption">
+            <input type="checkbox" checked={settings?.processing?.[key] === true} disabled={!settings?.processing || saving}
+              aria-labelledby={"card-processing-" + key} aria-describedby={"card-processing-hint-" + key}
+              onChange={(event) => saveSetting("card-processing", { [key]: event.target.checked })} />
+            <span>
+              <span id={"card-processing-" + key}>{title}</span>
+              <small id={"card-processing-hint-" + key}>{hint}</small>
+            </span>
+          </label>
+        ))}
+      </section>
+      {saving && <small role="status">Сохраняем настройку…</small>}
+      {saveError && <p role="alert">{saveError}</p>}
       <section className="stack cardAccount" aria-labelledby="card-account-title">
         <h3 id="card-account-title">ChatGPT для открыток</h3>
         <label className="check">
           <input type="checkbox" checked={settings?.paused === true} disabled={!settings || saving}
-            onChange={(event) => setPaused(event.target.checked)} />
+            onChange={(event) => saveSetting("card-intake", { paused: event.target.checked })} />
           Приостановить создание открыток для пользователей
         </label>
-        {saving && <small role="status">Сохраняем настройку…</small>}
-        {saveError && <p role="alert">{saveError}</p>}
         <CardAccount api={api} onSessionExpired={onSessionExpired} />
       </section>
     </section>

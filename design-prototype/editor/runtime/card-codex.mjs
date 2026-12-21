@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { cardFileLimit, generationError, packCardGeneration } from "./card-generation.mjs";
-import { cardReviewPreview } from "./card-image.mjs";
+import { cardReviewPreview, mergeCardOutpaint, prepareCardOutpaint } from "./card-image.mjs";
 import { check } from "./common.mjs";
 
 export const cardAccountPath = "/admin/api/card-account";
@@ -34,7 +34,7 @@ export function createCardCodexBridge(key) {
   });
   return {
     call,
-    async render(source, { jobId, providerId, record, recordTokens, report, signal, compose }) {
+    async render(source, { jobId, providerId, record, recordTokens, report, signal, compose, allowOutpaint = true }) {
       const deadline = AbortSignal.timeout(5 * 60 * 1000);
       const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
       const path = "/jobs/" + jobId;
@@ -46,7 +46,8 @@ export function createCardCodexBridge(key) {
           // The remote job has the same UUID across transport retries.
           const submitStarted = performance.now();
           const response = await call(path, { method: "POST", body, signal: stop,
-            headers: { "Content-Type": "application/octet-stream", ...(compose && { "X-MTS-Card-Review": "1" }) } }).catch(() => null);
+            headers: { "Content-Type": "application/octet-stream", ...(compose && { "X-MTS-Card-Review": "1" }),
+              ...(allowOutpaint && compose && !source.mask && { "X-MTS-Card-Outpaint": "1" }) } }).catch(() => null);
           const status = response?.status;
           report?.("bridge_submit", response?.ok ? "ok" : status === 429 ? "busy" : "failed",
             { attempt: attempt + 1, status, durationMs: Math.round(performance.now() - submitStarted) });
@@ -90,26 +91,43 @@ export function createCardCodexBridge(key) {
         }
       }
 
-      let candidate, usable;
-      async function submitReview({ attempt, review, trimRegion }) {
+      let candidate, usable, expansion;
+      async function submitReview({ attempt, review, trimRegion, outpaint, repairReason }) {
         if (review !== 1 || !compose || ![1, 2].includes(attempt)) throw generationError("quality_check_unavailable", "spent");
         if (candidate?.attempt !== attempt) {
           const edited = await download("/candidate/" + attempt);
-          const image = await compose(edited, trimRegion).catch(error => {
-            if (error.generationReason !== "mask_mismatch") throw error;
-            return null;
-          });
+          const repair = attempt === 2 && repairReason === "framing";
+          let image;
+          if (repair) {
+            const started = performance.now();
+            image = expansion && await mergeCardOutpaint(expansion, edited).catch(() => null);
+            if (image?.length > cardFileLimit) image = null;
+            report?.("outpaint", image ? "ok" : "fallback", { attempt, durationMs: Math.round(performance.now() - started) });
+            expansion = undefined;
+          } else {
+            image = await compose(edited, trimRegion).catch(error => {
+              if (error.generationReason !== "mask_mismatch") throw error;
+              return null;
+            });
+          }
           if (image) usable = { attempt, image };
-          const preview = await cardReviewPreview(image ?? edited).catch(() => {
+          if (attempt === 1 && allowOutpaint && outpaint === true && image) {
+            expansion = await prepareCardOutpaint(image).catch(() => null);
+            if (expansion?.preview.length > cardFileLimit) expansion = null;
+            if (expansion) report?.("outpaint", "requested", { attempt, edges: expansion.cuts.length });
+          }
+          const outpaintPreview = attempt === 1 ? expansion?.preview : null;
+          const preview = (repair && image) || outpaintPreview || await cardReviewPreview(image ?? edited).catch(() => {
             throw generationError("quality_check_unavailable", "spent");
           });
-          candidate = { attempt, maskMismatch: !image, preview };
+          candidate = { attempt, maskMismatch: !image, outpaint: Boolean(outpaintPreview), preview };
         }
         if (!candidate.preview) return;
         const started = performance.now();
         const response = await call(path + "/review/" + attempt, {
           method: "POST", body: candidate.preview, signal: stop, headers: {
             "Content-Type": "image/png", ...(candidate.maskMismatch && { "X-MTS-Mask-Mismatch": "1" }),
+            ...(candidate.outpaint && { "X-MTS-Card-Outpaint": "1" }),
           },
         }).catch(() => null);
         report?.("bridge_review_submit", response?.ok ? "ok" : "failed",
@@ -137,7 +155,8 @@ export function createCardCodexBridge(key) {
               if (job.state === "failed") throw generationError(job.reason, job.charge);
               if (job.review !== 1) return download("/image");
               if (!compose || ![1, 2].includes(job.attempt)) throw generationError("quality_check_unavailable", "spent");
-              const image = usable?.attempt === job.attempt ? usable.image : await compose(await download("/image"), job.trimRegion);
+              let image = usable?.attempt === job.attempt ? usable.image : await download("/image");
+              if (usable?.attempt !== job.attempt && job.composed !== true) image = await compose(image, job.trimRegion);
               if (qualityOutcomes.has(job.qualityOutcome)) {
                 report?.("quality_review", job.qualityOutcome, {
                   reason: job.qualityReason, attempt: job.attempt, attempts, durationMs: job.reviewMs, tokens: job.reviewTokens,

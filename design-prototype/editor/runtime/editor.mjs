@@ -13,7 +13,7 @@ import { operationId } from "./operations.mjs";
 import { uniSenderJobId } from "./unisender.mjs";
 import { listUsers } from "./user-search.mjs";
 import { registrationStatistics } from "./company-statistics.mjs";
-import { cardGenerationStats, cardIntakeLock, cardLimitResetAt, cardWindowOpen } from "./card-generation.mjs";
+import { cardGenerationStats, cardIntakeLock, cardLimitResetAt, cardProcessingSettings, cardWindowOpen } from "./card-generation.mjs";
 
 export async function editor(db, context) {
   const { get, all, run, insert } = db;
@@ -40,18 +40,34 @@ export async function editor(db, context) {
     const paused = config.cardIntakePaused === true;
     return send({ ...await cardGenerationStats(db, context.cardGenerationLimit),
       paused, enabled: db.pg && context.cardGenerationEnabled && cardWindowOpen(config) && !paused,
-      adminEnabled: db.pg && context.cardGenerationAdminEnabled });
+      adminEnabled: db.pg && context.cardGenerationAdminEnabled, processing: cardProcessingSettings(config.cardProcessing) });
   }
-  if (post && path === "/admin/api/card-intake") {
+  if (post && ["/admin/api/card-intake", "/admin/api/card-processing"].includes(path)) {
     await db.lock("admin-roles", true);
     check(await authenticate(), "Войдите на сайт с аккаунтом администратора", 401);
-    check(typeof b.paused === "boolean", "Укажите состояние приёма заявок");
+    const intake = path === "/admin/api/card-intake";
+    if (intake) check(typeof b.paused === "boolean", "Укажите состояние приёма заявок");
+    else {
+      const updates = Object.entries(b);
+      check(updates.length && updates.every(([name, value]) => ["outpaint", "autoCenter"].includes(name) &&
+        typeof value === "boolean"), "Проверьте настройки обработки фото");
+    }
     if (db.pg) check(key, "Нужен идентификатор команды");
     const replay = await db.previous?.(sid, path, key, b);
     if (replay) return replay;
     await db.lock(cardIntakeLock);
     const { data } = await get("SELECT data FROM settings WHERE id=1" + db.forUpdate);
     const current = JSON.parse(data);
+    if (!intake) {
+      const previous = cardProcessingSettings(current.cardProcessing);
+      const processing = { ...previous, ...b };
+      if (processing.outpaint !== previous.outpaint || processing.autoCenter !== previous.autoCenter) {
+        current.cardProcessing = processing;
+        await run("UPDATE settings SET data=? WHERE id=1", JSON.stringify(current));
+        await audit("card-processing");
+      }
+      return send({ processing });
+    }
     if ((current.cardIntakePaused === true) !== b.paused) {
       current.cardIntakePaused = b.paused;
       await run("UPDATE settings SET data=? WHERE id=1", JSON.stringify(current));
@@ -172,6 +188,14 @@ export async function editor(db, context) {
     if (db.pg) check(key, "Нужен идентификатор команды");
     const replay = await db.previous?.(sid, path, key, b);
     if (replay) return replay;
+  }
+  if (!post && path === "/admin/api/users-export") {
+    const accounts = await all("SELECT email,profile FROM participant_accounts ORDER BY email");
+    const rows = accounts.map(({ email, profile }) => {
+      const { first, last, company } = JSON.parse(profile);
+      return [[first, last].filter(Boolean).join(" "), email, company ?? ""];
+    });
+    return send({ rows });
   }
   if (!post && path === "/admin/api/users")
     return send(await listUsers(db, query, config.foreignCities, initialAdmins, admin.member.email));
@@ -315,6 +339,16 @@ export async function editor(db, context) {
     check(row.file, "Файл не найден", 404);
     return send(row.file, row.mime);
   }
+  if (post && path === "/admin/api/open-final") {
+    const current = await get("SELECT rev,data FROM settings WHERE id=1" + db.forUpdate);
+    const latest = JSON.parse(current.data);
+    if (latest.final === true) return send({ ok: true, version: current.rev });
+    const changed = await run("UPDATE settings SET rev=rev+1,data=? WHERE id=1 AND rev=?",
+      JSON.stringify({ ...latest, final: true }), current.rev);
+    check(changed.changes, "Настройки уже изменились. Повторите открытие", 409);
+    await audit("open-final");
+    return send({ ok: true, version: current.rev + 1 });
+  }
   if (post && ["/admin/api/settings", "/admin/api/foreign-city"].includes(path)) {
     const current = await get("SELECT rev,data FROM settings WHERE id=1" + db.forUpdate);
     check(b.version === current.rev, "Настройки уже изменились. Откройте раздел заново", 409);
@@ -332,7 +366,8 @@ export async function editor(db, context) {
         "Такой город уже есть в списке", 409);
       next = { ...latest, foreignCities: [...foreignCities, [name, country]] };
     } else {
-      next = { ...configOf(b.config), foreignCities, cardIntakePaused: latest.cardIntakePaused === true };
+      next = { ...configOf(b.config), final: latest.final === true, foreignCities, cardIntakePaused: latest.cardIntakePaused === true,
+        cardProcessing: cardProcessingSettings(latest.cardProcessing) };
     }
     const changed = await run("UPDATE settings SET rev=rev+1,data=? WHERE id=1 AND rev=?", JSON.stringify(next), current.rev);
     check(changed.changes, "Настройки уже изменились", 409);

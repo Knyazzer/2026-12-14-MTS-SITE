@@ -1,3 +1,4 @@
+import { rewardNumber } from "./game-rewards.mjs";
 import { globeColumns, globeRows, globePieceCount, newGlobeOrder } from "./editor/globe-rules.mjs";
 
 const size = 600, center = size / 2, radius = 294;
@@ -26,7 +27,7 @@ const paths = Array.from({ length: globePieceCount }, (_, id) => puzzlePath(id))
 export function createGlobe({ h, Fragment, state, ref, effect, Btn, ErrorText, Loader }) {
   return function GlobeGame({ demo, linked, accountLogin, login, art, stylesheet, city }) {
     const { s, portal, complete, closed, home } = demo;
-    const [stage, setStage] = state(s.globeWon ? "reward" : "ready");
+    const [stage, setStage] = state(s.globeWon ? "won" : "ready");
     const [order, setOrder] = state([]);
     const [placed, setPlaced] = state([]);
     const [selected, select] = state(null);
@@ -54,7 +55,7 @@ export function createGlobe({ h, Fragment, state, ref, effect, Btn, ErrorText, L
       return () => { active.current = false; };
     }, [stylesheet]);
     effect(() => {
-      if (s.globeWon && stage === "ready") setStage("reward");
+      if (s.globeWon && stage === "ready") setStage("won");
     }, [s.globeWon, stage]);
     effect(() => {
       if (stage !== "preview") return;
@@ -73,7 +74,7 @@ export function createGlobe({ h, Fragment, state, ref, effect, Btn, ErrorText, L
         if (!active.current) return;
         if (result.won) {
           complete(11, { globeWon: true });
-          setStage("reward");
+          setStage("won");
           return;
         }
         if (result.order?.length !== globePieceCount) throw Error("Не удалось начать игру");
@@ -85,7 +86,7 @@ export function createGlobe({ h, Fragment, state, ref, effect, Btn, ErrorText, L
         setMessage("");
         setStage("preview");
       } catch (e) {
-        if (active.current) { fail(e.message); setStage(s.globeWon ? "reward" : "ready"); }
+        if (active.current) { fail(e.message); setStage(s.globeWon ? "won" : "ready"); }
       } finally { busy.current = false; }
     }
 
@@ -204,16 +205,14 @@ export function createGlobe({ h, Fragment, state, ref, effect, Btn, ErrorText, L
           </Fragment>}
         {result && <div className="starGameDigits">
           <p>Часть номера телефона</p>
-          <div className="starGameNumber" aria-label="Плюс семь, открыты цифры 90673033">
-            <strong>+7</strong>{[9, 0, 6, 7, 3, 0, 3, 3].map((digit, index) => <b key={index}>{digit}</b>)}<span>••</span>
-          </div>
+          {rewardNumber(h, s)}
         </div>}
       </div>
       {message && <p className="muted" role="status">{message}</p>}
       <ErrorText text={error} />
       {stage === "ready" ? <Btn onClick={startGame}>Начать игру</Btn>
         : stage === "play" ? <div className="globeActions"><Btn soft onClick={() => { showSample(!sample); setMessage(""); }}>{sample ? "К пазлу" : "Образец"}</Btn><Btn onClick={startGame}>Начать заново</Btn></div>
-        : stage === "won" ? <Btn onClick={() => setStage("reward")}>Открыть цифры</Btn>
+        : stage === "won" ? <Btn onClick={() => setStage("reward")}>Посмотреть цифры</Btn>
         : result ? <Btn onClick={startGame}>Сыграть ещё раз</Btn>
         : stage === "saveError" ? <Btn onClick={saveWin}>Сохранить результат</Btn>
         : <Btn disabled>{stage === "preview" ? "Запомни картинку" : "Подожди…"}</Btn>}

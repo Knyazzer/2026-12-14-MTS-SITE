@@ -16,7 +16,7 @@ import { newWarmPlan, validWarmSolution } from "../warm-rules.mjs";
 import { globePieceCount, legacyGlobePieceCount, newGlobeOrder, validGlobeSolution } from "../globe-rules.mjs";
 import { cardGenerationPath, cardGenerationImagePath, cardGenerationInput, reserveCardGeneration,
   cardGenerationStatus, cardGenerationImage, cardLimitResetAt, cardEntriesRemaining, cardPhotosRemaining, currentCardGeneration,
-  cardGenerationForSave, admitParticipantCard, cardWindowOpen } from "./card-generation.mjs";
+  cardGenerationForSave, admitParticipantCard, cardProcessingSettings, cardWindowOpen } from "./card-generation.mjs";
 
 export async function participant(db, context) {
   const { get, all, run, insert, rate } = db;
@@ -128,7 +128,7 @@ export async function participant(db, context) {
         ...(cards ? { cards } : {}) });
     }
     await db.lock("author/" + author);
-    const currentConfig = adminTest ? config : await admitParticipantCard(db);
+    const currentConfig = await admitParticipantCard(db, adminTest);
     if (!adminTest) check(cardWindowOpen(currentConfig), "Создание открыток сейчас закрыто", 409);
     check(enabledFor(currentConfig), "Замена одежды пока недоступна", 503);
     await rate("card-generation/" + author, 6, 60000);
@@ -140,7 +140,8 @@ export async function participant(db, context) {
       Number.isInteger(tx) && tx >= 0 && tx < captions.length, "Выбери фон и текст открытки", 422);
     const { admission, ...job } = await reserveCardGeneration(db, {
       author, source, limit: context.cardGenerationLimit, adminTest: Boolean(adminTest), requestId: b.requestId,
-      layout: { bg, tx }, retry: b.retry === true, capacity: context.capacity,
+      layout: { bg, tx, ...cardProcessingSettings(currentConfig.cardProcessing) },
+      retry: b.retry === true, capacity: context.capacity,
     });
     if (job.queued) context.trackCard?.({ jobId: job.id, ...admission });
     return send(job, undefined, job.queued ? 202 : 200);
@@ -379,9 +380,9 @@ export async function participant(db, context) {
       return send({ won: true });
     }
     if (b.name === "pairsStart" || b.name === "pairsWin") {
+      check(config.final === true, "Финальная игра пока закрыта", 409);
       if (await get("SELECT 1 FROM events WHERE author=? AND name='pairsWin'", author))
         return send({ won: true });
-      check(config.preview || phaseAt(config) >= 12, "Финальная игра пока закрыта", 409);
       if (b.name === "pairsStart") {
         const deck = newPairDeck(randomInt);
         await run("DELETE FROM events WHERE author=? AND name='pairsStart'", author);

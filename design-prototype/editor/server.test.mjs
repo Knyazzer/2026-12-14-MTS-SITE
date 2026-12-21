@@ -159,6 +159,11 @@ test("Публичный сайт и кабинет с общей сессией
   assert.equal(users.headers["cache-control"], "no-store");
   assert.deepEqual(users.json(), { users: [{ email: staffEmail, name: "Мария Орлова", company: "МТС", city: "Москва",
     migrated: false, admin: true, canRevokeAdmin: false }], total: 1, page: 1, pages: 1 });
+  assert.equal((await request("/admin/api/users-export", { cookie: guestCookie })).status, 401);
+  const exportedUsers = await request("/admin/api/users-export?q=missing&page=2", { cookie: cookie.split(";")[0] });
+  assert.equal(exportedUsers.status, 200);
+  assert.equal(exportedUsers.headers["cache-control"], "no-store");
+  assert.deepEqual(exportedUsers.json(), { rows: [["Мария Орлова", staffEmail, "МТС"]] });
   const rulesUrl = "/documents/rules.pdf";
   const consentUrl = "/documents/consent.pdf";
   const pdf = (version) => Buffer.from(`%PDF-1.7\n% ${version}\n%%EOF\n`);
@@ -343,6 +348,10 @@ test("Подтвержденные ответы и неизменяемый пр
   assert.deepEqual(await send(starPlayer, "/local/event", { name: "starsStart" }), { won: true });
   assert.equal((await send(starPlayer, "/local/state", {})).starsWon, true);
   await send("guest", "/local/event", { name: "pairsStart" }, 401);
+  await send(starPlayer, "/local/event", { name: "pairsStart" }, 409);
+  await send(starPlayer, "/admin/api/open-final", {}, 401);
+  assert.deepEqual(await admin("open-final", {}), { ok: true, version: 1 });
+  assert.equal((await admin("open-final", {})).version, 1);
   const { deck } = await send(starPlayer, "/local/event", { name: "pairsStart" });
   assert.equal(deck.length, 10);
   const pairs = Array.from({ length: 5 }, (_, face) => deck.flatMap((id, index) => id === face ? [index] : []));
@@ -387,15 +396,16 @@ test("Подтвержденные ответы и неизменяемый пр
   await send(legacyPlayer, "/local/event", { name: "globeWin", placements }, 422);
   const legacyPlacements = Array.from({ length: 24 }, (_, i) => i);
   assert.deepEqual(await send(legacyPlayer, "/local/event", { name: "globeWin", placements: legacyPlacements }), { won: true });
-  const foreignCity = { name: " Алматы ", country: "Казахстан", version: 0 };
+  const foreignCity = { name: " Алматы ", country: "Казахстан", version: 1 };
   await send("ivan@mts.ru", "/admin/api/foreign-city", foreignCity, 401);
   assert.deepEqual(await admin("session"), { login: "anna@mts.ru" });
   await admin("foreign-city", foreignCity);
-  await admin("foreign-city", { ...foreignCity, name: "алматы", version: 1 }, 409);
+  await admin("foreign-city", { ...foreignCity, name: "алматы", version: 2 }, 409);
   await admin("foreign-city", { name: "Ереван", country: "Армения", version: 0 }, 409);
-  await admin("foreign-city", { name: "Ереван", country: "Армения", version: 1 });
-  await admin("settings", { config: defaults, version: 2 });
+  await admin("foreign-city", { name: "Ереван", country: "Армения", version: 2 });
+  await admin("settings", { config: defaults, version: 3 });
   const publicConfig = (await send("new-participant", "/local/state")).config;
+  assert.equal(publicConfig.final, true);
   assert.deepEqual(publicConfig.foreignCities, [["Алматы", "Казахстан"], ["Ереван", "Армения"]]);
   const foreignEmail = "new@mts.ru";
   await send("new-participant", "/local/account-register", {
@@ -588,12 +598,16 @@ test("Этапы по московскому времени", () => {
     ["15T21:00", 1],
     ["22T22:00", 7],
     ["23T05:00", 8],
+    ["23T05:59", 8],
+    ["23T06:00", 9],
+    ["23T07:00", 10],
+    ["23T08:00", 11],
     ["23T08:30", 11],
     ["23T09:00", 13],
   ]) {
     assert.equal(phaseAt(c, Date.parse("2026-12-" + date + ":00Z")), v);
   }
-  assert.equal(phaseAt({ ...c, final: true }, Date.parse("2026-12-23T08:45:00Z")), 12);
+  assert.equal(phaseAt({ ...c, final: true }, Date.parse("2026-12-23T08:45:00Z")), 11);
 });
 test("Сервер кабинета и восемь типов заявок", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "radio-test-"));

@@ -126,8 +126,8 @@
 .pairGameDigits b {
   display: inline-grid;
   place-items: center;
-  width: 6.4%;
-  aspect-ratio: .78;
+  width: 15%;
+  aspect-ratio: 1.56;
   border-radius: 8px;
   background: #4156d9;
   color: white;

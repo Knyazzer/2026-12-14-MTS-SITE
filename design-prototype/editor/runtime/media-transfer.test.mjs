@@ -7,7 +7,7 @@ import { defaults } from "../shared.mjs";
 import { editorServer } from "../server.mjs";
 import { digest } from "./common.mjs";
 import { diagnostics, instrumentation } from "./services.mjs";
-import { mergeCardClothing, removeCardBackdrop } from "./card-image.mjs";
+import { mergeCardClothing, mergeCardOutpaint, prepareCardOutpaint, removeCardBackdrop } from "./card-image.mjs";
 import { cardGenerationInput, cardGenerationPolicy, cardPhotosRemaining, cardWindowOpen } from "./card-generation.mjs";
 import { createCardCodexBridge } from "./card-codex.mjs";
 import { saveMedia } from "../../download.js";
@@ -201,6 +201,98 @@ test("Сбой передачи на проверку оставляет соб�
   });
   assert.deepEqual(result, { image: png, composed: true });
   assert.deepEqual(quality, [{ outcome: "fallback", reason: "quality_check_unavailable", attempt: 1, attempts: 1 }]);
+});
+
+test("Дорисовка срезов сохраняет каждый пиксель готового портрета и переживает повторное чтение", async (t) => {
+  const width = 134, height = 156;
+  const pixels = Buffer.alloc(width * height * 4);
+  const sweater = [131, 30, 52, 255], face = [183, 142, 108, 255];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const offset = (y * width + x) * 4;
+      if (x >= 13 && x <= 119 && y >= 65 && y <= 145) pixels.set(sweater, offset);
+      if (((x - 66) / 22) ** 2 + ((y - 38) / 32) ** 2 < 1) pixels.set(face, offset);
+    }
+  }
+  const original = await sharp(pixels, { raw: { width, height, channels: 4 } }).png().toBuffer();
+  const frame = await prepareCardOutpaint(original);
+  assert.equal(frame.cuts.length, 2);
+  const { data: edited, info } = await sharp(frame.preview).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.equal(info.width, frame.size);
+  for (const cut of frame.cuts) {
+    for (let y = cut.top; y < cut.bottom; y++) {
+      const count = 2 + Math.floor(12 * Math.sqrt(1 - ((2 * y - cut.top - cut.bottom) / (cut.bottom - cut.top)) ** 2));
+      for (let d = 1; d <= count; d++) {
+        edited.set(sweater, ((frame.y + y) * frame.size + frame.x + cut.x + d * cut.direction) * 4);
+      }
+    }
+  }
+  // The model's changes to the face in the second pass must never be copied.
+  edited.set([41, 12, 8, 255], ((frame.y + 38) * frame.size + frame.x + 66) * 4);
+  const candidate = await sharp(edited, { raw: info }).png().toBuffer();
+  const shifted = await sharp(candidate)
+    .extract({ left: 0, top: 0, width: frame.size - 24, height: frame.size })
+    .extend({ left: 24, top: 0, right: 0, bottom: 0, background: "#ffffff" }).png().toBuffer();
+  assert.equal(await mergeCardOutpaint(frame, shifted), null);
+  const headOnly = await sharp(original).extract({ left: 40, top: 0, width: 52, height: 61 }).png().toBuffer();
+  assert.equal(await prepareCardOutpaint(headOnly), null);
+
+  const jobId = "32654d18-267f-409b-b4bd-4eddf023284f";
+  let state = { id: jobId, state: "candidate", attempt: 1, review: 1, outpaint: true };
+  let published, enabled = true;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const tail = new URL(url).pathname.split("/jobs/" + jobId)[1];
+    if (!tail && options.method === "POST") {
+      assert.equal(options.headers["X-MTS-Card-Outpaint"], enabled ? "1" : undefined);
+    } else if (tail === "/review/1") {
+      assert.equal(options.headers["X-MTS-Card-Outpaint"], enabled ? "1" : undefined);
+      if (enabled) {
+        assert.deepEqual(options.body, frame.preview);
+        state = { ...state, attempt: 2, repairReason: "framing" };
+      } else {
+        state = { ...state, state: "ready", attempt: 1, qualityOutcome: "passed" };
+      }
+    } else if (tail === "/review/2") {
+      assert.equal(options.headers["X-MTS-Mask-Mismatch"], undefined);
+      assert.equal(options.headers["X-MTS-Card-Outpaint"], undefined);
+      published = options.body;
+      state = { ...state, state: "ready", composed: true, attempts: 2, qualityOutcome: "repaired" };
+    } else if (tail) {
+      const image = tail === "/candidate/1" ? original : tail === "/candidate/2" ? candidate : published;
+      return new Response(new Uint8Array(image), { headers: { "content-length": String(image.length) } });
+    }
+    return Response.json(state);
+  });
+  const bridge = createCardCodexBridge("a".repeat(64));
+  const result = await bridge.render({ photo: original }, { jobId, record() {}, compose: removeCardBackdrop });
+  assert.deepEqual(result, { image: published, composed: true });
+  const { data, info: dimensions } = await sharp(published).raw().toBuffer({ resolveWithObject: true });
+  assert.deepEqual([dimensions.width, dimensions.height], [frame.outputWidth, height]);
+  let newPixels = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < dimensions.width; x++) {
+      const offset = (y * dimensions.width + x) * 4;
+      const oldX = x - frame.leftPad;
+      const old = (y * width + oldX) * 4;
+      if (oldX >= 0 && oldX < width && pixels[old + 3]) {
+        assert.deepEqual(data.subarray(offset, offset + 4), pixels.subarray(old, old + 4));
+      } else if (data[offset + 3]) {
+        assert.ok(y >= 65 && y <= 145 && (oldX < 13 || oldX > 119));
+        newPixels++;
+      }
+    }
+  }
+  assert.ok(newPixels > 1000);
+  const resumed = await bridge.render(null, {
+    jobId, providerId: jobId, compose: async () => assert.fail("Готовый портрет не нужно собирать повторно"),
+  });
+  assert.deepEqual(resumed, result);
+  enabled = false;
+  state = { id: jobId, state: "candidate", attempt: 1, review: 1, outpaint: true };
+  const withoutOutpaint = await bridge.render({ photo: original }, {
+    jobId, record() {}, compose: removeCardBackdrop, allowOutpaint: false,
+  });
+  assert.deepEqual(withoutOutpaint, { image: await removeCardBackdrop(original), composed: true });
 });
 
 test("Метрики открыток отделяют очередь админов от участников и показывают состояние моста", async (t) => {

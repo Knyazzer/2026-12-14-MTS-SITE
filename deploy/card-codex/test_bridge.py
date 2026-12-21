@@ -250,6 +250,34 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn("trimRegion", final)
         self.assertEqual(self.bridge.job(job, image=True), PNG)
 
+    def test_outpaint_uses_one_padded_image_and_publishes_only_the_worker_composite(self):
+        _, login = self.start_login("cards@example.org")
+        self.approve(login)
+        self.until(lambda: self.bridge.account(OWNER)["active"], bool)
+        body = len(PNG).to_bytes(4) + PNG
+        assembled = PNG + b"assembled by worker"
+        for mismatch in (False, True):
+            with self.subTest(mismatch=mismatch), patch.object(self.bridge, "codex_turn", wraps=self.bridge.codex_turn) as turns:
+                job = str(uuid.uuid4())
+                self.assertTrue(self.bridge.submit(job, body, review=True, outpaint=True)["outpaint"])
+                self.candidate(job, 1)
+                self.bridge.submit_review(job, 1, PNG, outpaint=True)
+                self.bridge.submit_review(job, 1, PNG, outpaint=True)
+                self.candidate(job, 2)
+                self.bridge.submit_review(job, 2, assembled, mask_mismatch=mismatch)
+                final = self.until(lambda: self.bridge.job(job), lambda value: value["state"] == "ready")
+                self.assertEqual((final["attempts"], final["repairReason"], final["tokens"]), (2, "framing", 104))
+                self.assertEqual(final.get("composed", False), not mismatch)
+                self.assertEqual(final["attempt"], 1 if mismatch else 2)
+                self.assertEqual(final["qualityReason"], "framing_mismatch" if mismatch else None)
+                self.assertEqual(self.bridge.job(job, image=True), PNG if mismatch else assembled)
+                first, repair = turns.call_args_list
+                self.assertIn("Do not zoom in, crop or extend", first.args[2])
+                self.assertIn("Paint the missing piece of that garment", repair.args[2])
+                self.assertEqual([path.name for path in repair.args[3]], ["review.png"])
+                self.assertNotIn("reviewTokens", final)
+                self.assertEqual({p.name for p in (self.bridge.jobs / job).iterdir()}, {"job.json", "result.png"})
+
     def test_initial_mask_mismatch_skips_the_model_review(self):
         job, final = self.check_review([None, None], mismatch=(1,))
         self.assertEqual((final["state"], final["attempt"], final["tokens"]), ("ready", 2, 104))
