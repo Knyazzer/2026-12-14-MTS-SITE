@@ -264,7 +264,7 @@ test("Окошки эфира открывают игры и показываю�
   const ending = origin + "/fixture.mp4";
   const pairDeck = [0, 1, 2, 3, 4, 0, 1, 2, 3, 4];
   const pairMatches = Array.from({ length: 5 }, (_, i) => [i, i + 5]);
-  let phase = 7, mapVote = null, starsWon = false, globeWon = false, pairsWon = false, cardLimitReset = 0, cardAI = true;
+  let phase = 7, mapVote = null, starsWon = false, confettiWon = false, globeWon = false, pairsWon = false, cardLimitReset = 0, cardAI = true;
   let cardIntakePaused = false, finalOpen = false;
   await page.route("**/*", route => {
     const request = route.request(), url = new URL(request.url());
@@ -273,7 +273,7 @@ test("Окошки эфира открывают игры и показываю�
       case "/local/state":
         return route.fulfill({ json: { config: { ...defaults, ending, cardIntakePaused, final: finalOpen }, phase, member,
           mine: [...cards, ...answers], chat: [], stories: [], documents: [], stream: { cursor: 0, binding: "test" },
-          mapVote, starsWon, globeWon, pairsWon, cardLimitReset, blocked: false, chatBlocked: false } });
+          mapVote, starsWon, confettiWon, globeWon, pairsWon, cardLimitReset, blocked: false, chatBlocked: false } });
       case "/local/event": {
         const event = request.postDataJSON();
         if (event.name === "starsStart") { gameRequests.push(event.name); return route.fulfill({ json: { sequence } }); }
@@ -385,7 +385,7 @@ test("Окошки эфира открывают игры и показываю�
   await stars.getByRole("button", { name: "Начать игру" }).click();
   await stars.getByRole("heading", { name: "Теперь твой ход" }).waitFor();
   for (const index of sequence) await stars.getByRole("button", { name: `Звезда ${index + 1}`, exact: true }).click();
-  await stars.getByRole("button", { name: "Открыть цифры" }).click();
+  await stars.getByRole("button", { name: "Посмотреть цифры" }).click();
   await stars.getByRole("button", { name: "Сыграть ещё раз" }).waitFor();
   assert.deepEqual(gameRequests, ["starsStart", "starsWin"]);
   assert.equal(await stars.getByText("Ответ в эфире", { exact: true }).count(), 0);
@@ -411,12 +411,27 @@ test("Окошки эфира открывают игры и показываю�
         await door.getByRole("button", { name: `Деталь ${id + 1}`, exact: true }).click();
         await door.getByRole("button", { name: `Ряд ${Math.floor(id / 5) + 1}, место ${id % 5 + 1}`, exact: true }).press("Enter");
       }
-      await door.getByRole("button", { name: "Открыть цифры" }).click();
+      await door.getByRole("button", { name: "Посмотреть цифры" }).click();
       await door.getByRole("button", { name: "Сыграть ещё раз" }).waitFor();
       assert.deepEqual(gameRequests, ["starsStart", "starsWin", "globeStart", "globeWin"]);
       assert.deepEqual(answers, []);
     }
   }
+  // A participant who completed only window 9 sees only its two digits.
+  starsWon = false;
+  globeWon = false;
+  confettiWon = true;
+  await visit(11);
+  const confettiResult = await openDoor(9);
+  await confettiResult.getByRole("button", { name: "Посмотреть цифры" }).click();
+  assert.equal(await confettiResult.locator(".starGameNumber").innerText().then(x => x.replace(/\s/g, "")), "+7••67••••••");
+  starsWon = true;
+  await visit(11);
+  const twoResults = await openDoor(9);
+  await twoResults.getByRole("button", { name: "Посмотреть цифры" }).click();
+  assert.equal(await twoResults.locator(".starGameNumber").innerText().then(x => x.replace(/\s/g, "")), "+79067••••••");
+  confettiWon = false;
+  globeWon = true;
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await visit(13);
   assert.match(await page.getByRole("button", { name: /^Окошко 12\./ }).first().getAttribute("class"), /locked/);
@@ -434,18 +449,20 @@ test("Окошки эфира открывают игры и показываю�
     await final.locator(".pairGameTile").nth(b).click();
     if (a < pairMatches.length - 1) await final.locator(".pairGameTile.found").nth((a + 1) * 2 - 1).waitFor();
   }
+  await final.getByRole("button", { name: "Посмотреть цифры" }).click();
   await final.locator(".pairGameDigits").waitFor();
   await final.locator(".pairGameDigits").evaluate(el => {
     const board = el.closest(".pairGameBoard").getBoundingClientRect();
     const digits = el.getBoundingClientRect();
     if (digits.bottom > board.bottom || digits.top < board.top) throw Error(`Номер обрезан: ${digits.bottom} > ${board.bottom}`);
   });
-  assert.equal(await final.locator(".pairGameDigits").innerText().then(s => s.replace(/\s/g, "")), "+79067303353");
+  assert.equal(await final.locator(".pairGameDigits").innerText().then(s => s.replace(/\s/g, "")), "+790••••3353");
   await final.getByRole("button", { name: "Сыграть ещё раз" }).waitFor();
   assert.deepEqual(gameRequests, ["starsStart", "starsWin", "globeStart", "globeWin", "pairsStart", "pairsWin"]);
   assert.equal(await final.locator(".pairGameTile").count(), 0);
   await visit(13);
   const completed = await openDoor(12);
+  await completed.getByRole("button", { name: "Посмотреть цифры" }).click();
   await completed.locator(".pairGameDigits").waitFor();
   await completed.getByRole("button", { name: "Сыграть ещё раз" }).click();
   await completed.locator(".pairGameTile").first().waitFor();

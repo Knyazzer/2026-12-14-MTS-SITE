@@ -1,9 +1,10 @@
+import { rewardNumber } from "./game-rewards.mjs";
 import { newWarmPlan, warmOrder, warmRoundCount } from "./editor/warm-rules.mjs";
 
 export function createWarm({ h, state, ref, effect, Btn, ErrorText, Loader, Check }) {
   return function WarmGame({ demo, linked, accountLogin, login, art, stylesheet }) {
     const { s, portal, complete, closed, home } = demo;
-    const [stage, setStage] = state(s.warmWon ? "reward" : "ready");
+    const [stage, setStage] = state(s.warmWon ? "won" : "ready");
     const [round, setRound] = state(s.warmWon ? warmRoundCount - 1 : 0);
     const [plan, setPlan] = state([]);
     const [order, setOrder] = state([0, 1, 2]);
@@ -36,7 +37,7 @@ export function createWarm({ h, state, ref, effect, Btn, ErrorText, Loader, Chec
     effect(() => {
       if (s.warmWon && stage === "ready") {
         setRound(warmRoundCount - 1);
-        setStage("reward");
+        setStage("won");
       }
     }, [s.warmWon, stage]);
 
@@ -76,7 +77,7 @@ export function createWarm({ h, state, ref, effect, Btn, ErrorText, Loader, Chec
         if (result.won) {
           complete(10, { warmWon: true });
           setRound(warmRoundCount - 1);
-          setStage("reward");
+          setStage("won");
           return;
         }
         if (!Array.isArray(result.plan) || result.plan.length !== warmRoundCount) throw Error("Не удалось начать игру");
@@ -84,7 +85,7 @@ export function createWarm({ h, state, ref, effect, Btn, ErrorText, Loader, Chec
         answers.current = [];
         playRound(0);
       } catch (e) {
-        if (active.current) { fail(e.message); setStage(s.warmWon ? "reward" : "ready"); }
+        if (active.current) { fail(e.message); setStage(s.warmWon ? "won" : "ready"); }
       } finally { busy.current = false; }
     }
 
@@ -165,16 +166,14 @@ export function createWarm({ h, state, ref, effect, Btn, ErrorText, Loader, Chec
         })}
         {result && <div className="starGameDigits">
           <p>Часть номера телефона</p>
-          <div className="starGameNumber" aria-label="Плюс семь, открыты цифры девять, ноль, шесть, семь, три и ноль">
-            <strong>+7</strong>{[9, 0, 6, 7, 3, 0].map((digit, index) => <b key={index}>{digit}</b>)}<span>••</span><span>••</span>
-          </div>
+          {rewardNumber(h, s)}
         </div>}
       </div>
       <ErrorText text={error} />
       {stage === "ready" ? <Btn onClick={startGame}>Начать игру</Btn>
         : stage === "wrong" ? <Btn onClick={() => playRound(round)}>Повторить раунд</Btn>
-        : stage === "correct" ? <Btn onClick={() => round + 1 === warmRoundCount ? saveWin() : playRound(round + 1)}>{round + 1 === warmRoundCount ? "Открыть цифры" : "Следующий раунд"}</Btn>
-        : stage === "won" ? <Btn onClick={() => setStage("reward")}>Открыть цифры</Btn>
+        : stage === "correct" ? <Btn onClick={() => round + 1 === warmRoundCount ? saveWin() : playRound(round + 1)}>{round + 1 === warmRoundCount ? "Завершить игру" : "Следующий раунд"}</Btn>
+        : stage === "won" ? <Btn onClick={() => setStage("reward")}>Посмотреть цифры</Btn>
         : result ? <Btn onClick={startGame}>Сыграть ещё раз</Btn>
         : stage === "saveError" ? <Btn onClick={saveWin}>Сохранить результат</Btn>
         : <Btn disabled>{stage === "choose" ? "Выбери варежку" : stage === "reveal" ? "Прячем снежинку" : stage === "shuffle" ? "Перемешиваем варежки" : "Подожди…"}</Btn>}

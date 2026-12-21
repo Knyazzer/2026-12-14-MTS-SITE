@@ -1,3 +1,4 @@
+import { rewardNumber, allPhoneGroupsEarned } from "./game-rewards.mjs";
 import { newStarSequence, sequenceLength } from "./editor/star-game.mjs";
 import { newPairDeck, pairCount } from "./editor/pairs-game.mjs";
 
@@ -31,7 +32,7 @@ export function createStars({ h, state, ref, effect, Btn, ErrorText, Loader, Ref
   return function StarGame({ demo, linked, accountLogin, assets, login }) {
     const { s, portal, complete, home, closed } = demo;
     const starAsset = (name) => assets["img/stars/" + name];
-    const [stage, setStage] = state(s.starsWon ? "reward" : "ready"),
+    const [stage, setStage] = state(s.starsWon ? "won" : "ready"),
       [sequence, setSequence] = state([]),
       [flash, setFlash] = state(-1),
       [shown, setShown] = state(0),
@@ -52,7 +53,7 @@ export function createStars({ h, state, ref, effect, Btn, ErrorText, Loader, Ref
       return () => { active.current = false; };
     }, []);
     effect(() => {
-      if (s.starsWon && stage === "ready") setStage("reward");
+      if (s.starsWon && stage === "ready") setStage("won");
     }, [s.starsWon, stage]);
     effect(() => {
       if (stage !== "showing") return;
@@ -76,7 +77,7 @@ export function createStars({ h, state, ref, effect, Btn, ErrorText, Loader, Ref
         if (!active.current) return;
         if (result.won) {
           complete(8, { starsWon: true });
-          setStage("reward");
+          setStage("won");
           return;
         }
         if (result.sequence?.length !== sequenceLength) throw Error("Не удалось начать игру. Попробуй ещё раз");
@@ -170,16 +171,14 @@ export function createStars({ h, state, ref, effect, Btn, ErrorText, Loader, Ref
           {stage === "reward" && (
             <div className="starGameDigits">
               <p>Часть номера телефона</p>
-              <div className="starGameNumber" aria-label="Плюс семь, открыты девять и ноль">
-                <strong>+7</strong><b>9</b><b>0</b><span>•</span><span>•••</span><span>••</span><span>••</span>
-              </div>
+              {rewardNumber(h, s)}
             </div>
           )}
         </div>
         <ErrorText text={error} />
         {stage === "ready" || stage === "failed" ? (
           <Btn disabled={busy} onClick={startGame}>{stage === "failed" && <RefreshCw />}{busy ? "Подожди…" : stage === "ready" ? "Начать игру" : "Попробовать снова"}</Btn>
-        ) : stage === "won" ? <Btn onClick={() => setStage("reward")}>Открыть цифры</Btn>
+        ) : stage === "won" ? <Btn onClick={() => setStage("reward")}>Посмотреть цифры</Btn>
           : stage === "reward" ? <div className="row"><Btn onClick={startGame}>Сыграть ещё раз</Btn><Btn soft onClick={home}>К календарю</Btn></div>
           : stage === "saveError" ? <Btn onClick={() => saveWin(input.current)}>Сохранить результат</Btn>
           : stage === "playing" ? <Btn soft disabled={busy} onClick={startGame}><RefreshCw />Показать ещё раз</Btn>
@@ -198,7 +197,7 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
   return function PairGame({ demo, linked, accountLogin, assets, login }) {
     const { s, portal, complete } = demo;
     const pairAsset = (image) => assets["img/pairs/" + image + ".webp"];
-    const [stage, setStage] = state(s.pairsWon ? "reward" : "ready"),
+    const [stage, setStage] = state(s.pairsWon ? "won" : "ready"),
       [deck, setDeck] = state([]),
       [selected, setSelected] = state([]),
       [matches, setMatches] = state([]),
@@ -220,7 +219,7 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
     effect(() => {
       if (s.pairsWon && ["ready", "saveError"].includes(stage)) {
         setError("");
-        setStage("reward");
+        setStage("won");
       }
     }, [s.pairsWon, stage]);
     effect(() => {
@@ -255,7 +254,7 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
         if (!active.current) return;
         if (result.won) {
           complete(12, { pairsWon: true });
-          setStage("reward");
+          setStage("won");
           return;
         }
         if (result.deck?.length !== pairCount * 2) throw Error("Не удалось начать игру. Попробуй ещё раз");
@@ -280,7 +279,7 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
         }
         if (!active.current) return;
         complete(12, { pairsWon: true });
-        setStage("reward");
+        setStage("won");
       } catch (e) {
         if (active.current) { setError(e.message); setStage("saveError"); }
       } finally { busy.current = false; }
@@ -299,7 +298,8 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
       loadActivityStyles(assets["games.css"]).then(() => setStyled(true)).catch(e => setError(e.message));
     }}>Попробовать снова</Btn></div> : <Loader text="Загружаем игру…" />;
     const reward = stage === "reward";
-    const progress = reward ? pairCount : matches.length;
+    const victory = reward || stage === "won";
+    const progress = victory ? pairCount : matches.length;
     const copy = {
       ready: ["Как играть", "Открывай по две карточки, чтобы найти 5 пар"],
       loading: ["Перемешиваем карточки", "Подожди немного"],
@@ -307,7 +307,8 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
       miss: ["Разные картинки", "Запомни их места и попробуй ещё раз"],
       saving: ["Все пары найдены!", "Сохраняем результат…"],
       saveError: ["Не удалось сохранить результат", "Попробуй ещё раз"],
-      reward: ["Номер собран!", "Все 5 пар на месте"],
+      won: ["Все 5 пар найдены!", "Посмотри свои заветные цифры"],
+      reward: [allPhoneGroupsEarned(s) ? "Номер собран!" : "Две цифры открыты!", "Все 5 пар на месте"],
       play: selected.length === 1 ? [pairFaces[deck[selected[0]]]?.[0], "Теперь найди такую же картинку"] :
         [message === "Продолжай открывать карточки" || message === "Осталась последняя пара" ? "Есть пара!" : "Найди все пары", message || "Открой первую карточку"],
     };
@@ -327,7 +328,7 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
           </div>
         </div>
         <div className="pairGameBoard">
-          {!reward && <div className="pairGameGrid" role="group" aria-label="Карточки">
+          {!victory && <div className="pairGameGrid" role="group" aria-label="Карточки">
             {range(pairCount * 2).map(n => {
               const index = n - 1, found = matched.includes(index), open = found || selected.includes(index);
               const face = pairFaces[deck[index]], miss = stage === "miss" && selected.includes(index);
@@ -346,18 +347,16 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
               );
             })}
           </div>}
-          {reward && <div className="pairGameResult" role="status">
+          {victory && <div className="pairGameResult" role="status">
             <img className="pairGameGoat" src={pairAsset("goat")} alt="Козлёнок в новогодней шапке" />
             <div className="pairGamePrize">
-              <p>Номер телефона</p>
-              <div className="pairGameDigits" aria-label="+7 906 730 33 53">
-                <strong>+7</strong>{[9, 0, 6, 7, 3, 0, 3, 3, 5, 3].map((digit, index) => <b key={index}>{digit}</b>)}
-              </div>
+              {reward ? <div><p>Номер телефона</p>{rewardNumber(h, s, "pairGameDigits")}</div> : <p>Цифры сохранены</p>}
             </div>
           </div>}
         </div>
         <ErrorText text={error} />
         {stage === "ready" ? <Btn onClick={() => startGame()}>Начать игру</Btn>
+          : stage === "won" ? <Btn onClick={() => setStage("reward")}>Посмотреть цифры</Btn>
           : reward ? <Btn onClick={() => startGame()}>Сыграть ещё раз</Btn>
           : stage === "saveError" ? <Btn onClick={() => saveResult(matches)}>Сохранить результат</Btn>
           : ["loading", "saving"].includes(stage) ? <Btn disabled>Подожди…</Btn>

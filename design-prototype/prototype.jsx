@@ -729,7 +729,7 @@ function Calendar() {
     swiped = ref(false),
     tm = ref();
   effect(() => () => clearTimeout(tm.current), []);
-  const previewOnly = (n) => s.user.verified && s.user.admin && (!available(n) || closed(n));
+  const previewOnly = (n) => s.user.verified && s.user.admin && (!available(n) || (closed(n) && !(n >= 8 && s.done.includes(n))));
   function open(n) {
     if (active) return;
     if (previewOnly(n)) {

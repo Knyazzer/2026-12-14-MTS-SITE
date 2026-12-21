@@ -1,3 +1,4 @@
+import { rewardNumber } from "./game-rewards.mjs";
 import { confettiDuration, confettiGoal, confettiMissLimit, missedConfetti, newConfettiPlan } from "./editor/confetti-rules.mjs";
 
 const palettes = [
@@ -89,7 +90,7 @@ function positions(plan, caught, elapsed, height) {
 export function createConfetti({ h, state, ref, effect, Btn, ErrorText, Loader }) {
   return function ConfettiGame({ demo, linked, accountLogin, login, art, stylesheet }) {
     const { s, portal, complete, home, closed } = demo;
-    const [stage, setStage] = state(s.confettiWon ? "reward" : "ready");
+    const [stage, setStage] = state(s.confettiWon ? "won" : "ready");
     const [count, setCount] = state(s.confettiWon ? confettiGoal : 0);
     const [seconds, setSeconds] = state(confettiDuration / 1000);
     const [misses, setMisses] = state(0);
@@ -118,7 +119,7 @@ export function createConfetti({ h, state, ref, effect, Btn, ErrorText, Loader }
       return () => { active.current = false; clearTimeout(timer.current); };
     }, [stylesheet]);
     effect(() => {
-      if (s.confettiWon && stage === "ready") { setCount(confettiGoal); setStage("reward"); }
+      if (s.confettiWon && stage === "ready") { setCount(confettiGoal); setStage("won"); }
     }, [s.confettiWon, stage]);
     effect(() => {
       if (stage !== "burst") return;
@@ -230,7 +231,7 @@ export function createConfetti({ h, state, ref, effect, Btn, ErrorText, Loader }
         if (result.won) {
           complete(9, { confettiWon: true });
           setCount(confettiGoal);
-          setStage("reward");
+          setStage("won");
           return;
         }
         if (!Array.isArray(result.plan)) throw Error("Не удалось начать игру");
@@ -359,16 +360,14 @@ export function createConfetti({ h, state, ref, effect, Btn, ErrorText, Loader }
         {notice && stage === "play" && <span className="confettiNotice" role="status">{notice}</span>}
         {stage === "reward" && <div className="starGameDigits">
           <p>Часть номера телефона</p>
-          <div className="starGameNumber" aria-label="Плюс семь, открыты цифры девять, ноль, шесть и семь">
-            <strong>+7</strong><b>9</b><b>0</b><b>6</b><b>7</b><span>••</span><span>••</span><span>••</span>
-          </div>
+          {rewardNumber(h, s)}
         </div>}
       </div>
       <ErrorText text={error} />
       {["ready", "timeout", "missed"].includes(stage) ? <Btn onClick={startGame}>{stage === "ready" ? "Начать игру" : "Попробовать снова"}</Btn>
         : stage === "play" ? <Btn soft onClick={() => setStage("paused")}>Ⅱ Пауза</Btn>
         : stage === "paused" ? <Btn onClick={() => setStage("play")}>Продолжить</Btn>
-        : stage === "won" ? <Btn onClick={() => setStage("reward")}>Открыть цифры</Btn>
+        : stage === "won" ? <Btn onClick={() => setStage("reward")}>Посмотреть цифры</Btn>
         : stage === "reward" ? <Btn onClick={startGame}>Сыграть ещё раз</Btn>
         : stage === "saveError" ? <Btn onClick={saveWin}>Сохранить результат</Btn>
         : <Btn disabled>{stage === "burst" ? "Приготовься" : "Подожди…"}</Btn>}
