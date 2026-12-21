@@ -69,7 +69,7 @@ import {
   usePortal, cardUrl, event as trackEvent,
 } from "./editor/participant";
 import { AccountGate, PasswordChangeForm, readAccountLink } from "./editor/account";
-import { adminPreviewPath, chatModerator, documentUrl, keepPrepositions, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
+import { adminPreviewPath, cardIntakePausedMessage, chatModerator, documentUrl, keepPrepositions, regions as trackRegions, siteDocuments } from "./editor/shared.mjs";
 import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./audioMap";
 import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
@@ -394,7 +394,7 @@ function App() {
       if (ai) {
         const { generateCardPhoto } = await cardFlow();
         const result = await generateCardPhoto({
-          url: objectUrl || photo, bg, tx, signal, interactionId: generation.id, resume: ai.resume,
+          url: objectUrl || photo, bg, tx, signal, interactionId: generation.id, resume: ai.resume, photoOnly: ai.photoOnly,
           update: (job) => { if (token === session.current && !signal.aborted) patch({ job }); },
         });
         job = result.job;
@@ -2686,7 +2686,7 @@ const CardExamples = process.env.RADIO_CARD_PHOTO_MODULE
   : createCardExamples(cardExampleContext);
 
 function Cards() {
-  const { s, patch, create, jobError, home, setJobError, after, notify } = useDemo(),
+  const { s, portal, patch, create, jobError, home, setJobError, after, notify } = useDemo(),
     [photo, usePhoto] = state(""),
     [bg, background] = state(0),
     [tx, title] = state(0),
@@ -2703,10 +2703,14 @@ function Cards() {
   const connected = cardPhotoModule && (accountLogin || adminPreview);
   const testing = access?.enabled && access.adminTest;
   const staff = adminPreview || s.user?.admin || access?.adminTest;
+  const intakePaused = portal.config.cardIntakePaused === true;
+  const paused = !staff && (intakePaused || access?.paused);
+  const pauseNotice = paused && <p className="box" role="status">{cardIntakePausedMessage}</p>;
   const total = s.cards.length + s.hiddenCards.length;
   const savedRemaining = (linked && accountLogin ? s.cardLimitRemaining : undefined) ?? Math.max(0, 5 - total);
   const remaining = Math.min(savedRemaining, access?.remaining ?? 5);
   const checking = connected && !access && !accessError;
+  const unavailable = connected && access && !access.enabled;
   const result = s.cardPreview || (total > count ? s.cards[0] : null);
   effect(() => {
     if (!connected) return;
@@ -2730,7 +2734,7 @@ function Cards() {
       if (!controller.signal.aborted) setAccessError(failure.message);
     });
     return () => controller.abort();
-  }, [connected, s.user?.email, s.cardLimitReset, accessRevision]);
+  }, [connected, s.user?.email, s.cardLimitReset, accessRevision, intakePaused]);
   effect(() => () => { loadVersion.current++; }, []);
   effect(() => () => {
     if (photo.startsWith("blob:")) URL.revokeObjectURL(photo);
@@ -2767,10 +2771,11 @@ function Cards() {
         error(failure instanceof DOMException ? "Не удалось открыть снимок. Попробуй другое фото." : failure.message);
     }
   }
-  function make(backup = false) {
+  function make() {
+    if (paused || (connected && !access?.enabled)) return;
     if (!photo) return error("Добавь фотографию");
     if (!yes) return error("Подтверди использование фото в макете");
-    create(selectedFile.current || photo, bg, tx, !backup && jobError, !backup && access?.enabled ? {} : null);
+    create(selectedFile.current || photo, bg, tx, jobError, connected ? { photoOnly: access.photoOnly } : null);
     document.querySelector("dialog").scrollTop = 0;
   }
   function closeResult() {
@@ -2787,6 +2792,7 @@ function Cards() {
       <div className="stack center">
         <Loader text={s.job} />
         <p>{access?.enabled ? "Можно вернуться к заданию из этого окошка." : "Можешь закрыть окошко. Оставь вкладку открытой."}</p>
+        {pauseNotice}
         <Btn onClick={home}>К календарю</Btn>
       </div>
     );
@@ -2796,6 +2802,7 @@ function Cards() {
         <h3>Открытка готова!</h3>
         <img src={result} className="postcard" alt="Готовая открытка" />
         {s.cardTiming && <p>{s.cardTiming}</p>}
+        {pauseNotice}
         <Btn disabled={downloading} onClick={async () => {
           setDownloading(true);
           try { await saveMedia(result, "Открытка.jpg"); }
@@ -2807,7 +2814,7 @@ function Cards() {
         </Btn>
         <Gallery embedded actionFile={result} onHidden={closeResult} />
         <Btn soft onClick={closeResult}>
-          {staff || remaining > 0 ? "Сделать ещё" : "Мои открытки"}
+          {staff || (!paused && remaining > 0) ? "Сделать ещё" : "Мои открытки"}
         </Btn>
       </div>
     );
@@ -2815,22 +2822,22 @@ function Cards() {
     <div className="stack">
       {testing && <small>Тестовая генерация</small>}
       {total > 0 && <Gallery embedded allowHidden />}
-      {!staff && !checking && (remaining <= 0 || after) ? (
+      {paused ? pauseNotice : !staff && !checking && (remaining <= 0 || after) ? (
         <p>
           {after ? "Создание открыток завершено." : "Лимит пяти фото исчерпан."}
         </p>
+      ) : unavailable ? (
+        <div className="stack">
+          <p role="status">Обработка фото временно недоступна. Попробуй немного позже.</p>
+          <Btn soft onClick={() => reloadAccess((n) => n + 1)}>Проверить ещё раз</Btn>
+        </div>
       ) : (
         <>
           {fail && (
             <div className="box stack">
               <ErrorText text={s.jobMessage} />
               {photo ? (
-                <div className="row">
-                  <Btn onClick={() => make()}>Повторить</Btn>
-                  {!access?.enabled && <Btn soft onClick={() => make(true)}>
-                    Без ИИ
-                  </Btn>}
-                </div>
+                <Btn onClick={make}>Повторить</Btn>
               ) : (
                 <Btn onClick={() => patch({ job: null })}>Выбрать новое фото</Btn>
               )}
@@ -2906,7 +2913,7 @@ function Cards() {
           {checking && <small role="status">Проверяем доступность обработки…</small>}
           {accessError && <div className="stack"><ErrorText text={accessError} />
             <Btn soft onClick={() => reloadAccess((n) => n + 1)}>Проверить ещё раз</Btn></div>}
-          <Btn disabled={!photo || !yes || checking || Boolean(accessError)} onClick={() => make()}>
+          <Btn disabled={!photo || !yes || checking || Boolean(accessError)} onClick={make}>
             Сделать открытку
           </Btn>
           {!testing && <small>Осталось {remaining} из 5</small>}

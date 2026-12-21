@@ -19,7 +19,7 @@ import { createMailSender } from "./runtime/mail.mjs";
 import { applyMailDelivery, mailWebhookPath, readMailDelivery } from "./runtime/mail-webhook.mjs";
 import { saveMailRequest } from "./runtime/mail-history.mjs";
 import { operationFor, operationId, stage } from "./runtime/operations.mjs";
-import { cardCodexUsage, cardGenerationPath, cardGenerationImagePath, cardRequestLimit } from "./runtime/card-generation.mjs";
+import { cardCodexUsage, cardGenerationPath, cardGenerationImagePath, cardRequestLimit, cardWindowOpen, checkCardIntake } from "./runtime/card-generation.mjs";
 import { cardAccountPath } from "./runtime/card-codex.mjs";
 import { adminPreviewPath, phaseAt, queues, siteDocuments, documentUrl, maxDocumentBytes } from "./shared.mjs";
 import { publicDelivery, withAdminPreview } from "./delivery.mjs";
@@ -73,7 +73,7 @@ function previewSocket(server, publicOrigin, authorizeAdmin) {
 
 export function editorServer(folder, { publicOrigin, sendParticipantMail,
   accounts = Boolean(sendParticipantMail), store, metrics, initialAdmins = new Set(), mailWebhookKey,
-  cardGenerationLimit = 0, cardGenerationEnabled = false, cardGenerationAdminEnabled = false, cardAccount, cardCapacity,
+  cardGenerationLimit = 0, cardGenerationEnabled = false, cardGenerationAdminEnabled = false, cardPhotoOnly = false, cardAccount, cardCapacity,
   deleteCardImage } = {}) {
   if (publicOrigin) {
     const url = new URL(publicOrigin);
@@ -81,9 +81,19 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
   }
   const deliver = publicOrigin && publicDelivery(accounts);
   const database = store ?? sqliteStore(folder, publicOrigin);
+  const adminSession = (get, headers, config) =>
+    readAdminSession(get, readCookie(headers, "radioMember"), config, initialAdmins);
   const authorizeAdmin = (headers) => database.transaction(true, async ({ get }) => {
     const config = JSON.parse((await get("SELECT data FROM settings WHERE id=1")).data);
-    return readAdminSession(get, readCookie(headers, "radioMember"), config, initialAdmins);
+    return adminSession(get, headers, config);
+  });
+  const checkCardUpload = (headers) => database.transaction(true, async ({ get }) => {
+    const config = JSON.parse((await get("SELECT data FROM settings WHERE id=1")).data);
+    if (cardGenerationEnabled && cardWindowOpen(config) && config.cardIntakePaused !== true) return;
+    if ((cardGenerationEnabled || cardGenerationAdminEnabled) && await adminSession(get, headers, config)) return;
+    checkCardIntake(config);
+    check(cardWindowOpen(config), "Создание открыток сейчас закрыто", 409);
+    check(cardGenerationEnabled, "Замена одежды пока недоступна", 503);
   });
   const localSite = () => readFileSync(join(root, "../../RadioMTS-design.html"), "utf8")
     .replace("<head>", '<head><meta name="radio-local" content="1">')
@@ -226,8 +236,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
         );
       const release = admit(req);
       try {
-        if (cardGenerationSubmit && !cardGenerationEnabled)
-          check(cardGenerationAdminEnabled && await authorizeAdmin(req.headers), "Замена одежды пока недоступна", 503);
+        if (cardGenerationSubmit) await checkCardUpload(req.headers);
         if (!post && adminPreview) {
           check(await authorizeAdmin(req.headers), "Войдите на сайт с аккаунтом администратора", 401);
           return send(deliver?.adminPreview ?? withAdminPreview(localSite()), "text/html; charset=utf-8");
@@ -283,7 +292,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
           const config = JSON.parse(settings.data);
           const context = {
             settings, config, b, post, root, uploadDocument, publicOrigin, accounts, sendParticipantMail, metrics, initialAdmins,
-            cardGenerationLimit, cardGenerationEnabled, cardGenerationAdminEnabled, capacity, deleteCardImage,
+            cardGenerationLimit, cardGenerationEnabled, cardGenerationAdminEnabled, cardPhotoOnly, capacity, deleteCardImage,
             path: post ? path : resource, query,
             key: req.headers["idempotency-key"], requestId, trace, queuedMail,
             trackCard: (details) => { queuedCard = details; },

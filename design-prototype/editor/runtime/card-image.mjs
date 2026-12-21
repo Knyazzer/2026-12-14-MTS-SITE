@@ -127,3 +127,61 @@ export async function cardReviewPreview(image) {
   return input.resize(Math.max(32, Math.round(width * scale)), Math.max(32, Math.round(height * scale)), { fit: "fill" })
     .flatten({ background: "#c5bff3" }).png().toBuffer();
 }
+
+export async function removeCardBackdrop(image) {
+  const { data, info: { width, height } } = await sharp(image, options)
+    .ensureAlpha().toColourspace("srgb").raw().toBuffer({ resolveWithObject: true });
+  const size = width * height;
+  const outside = new Uint8Array(size);
+  const queue = new Uint32Array(size);
+  let end = 0, transparentEdge = 0;
+  const enqueueWhite = (i) => {
+    const p = i * 4;
+    if (outside[i] || Math.min(data[p], data[p + 1], data[p + 2]) < 250) return;
+    outside[i] = 1;
+    queue[end++] = i;
+  };
+  const checkEdge = (i) => {
+    if (data[i * 4 + 3] < 8) transparentEdge++;
+    enqueueWhite(i);
+  };
+  for (let x = 0; x < width; x++) {
+    checkEdge(x);
+    checkEdge(size - width + x);
+  }
+  for (let y = 1; y < height - 1; y++) {
+    checkEdge(y * width);
+    checkEdge(y * width + width - 1);
+  }
+  const invalidBackdrop = () => Object.assign(Error("Не удалось отделить фон обработанного фото"), { code: "CARD_BACKDROP_INVALID" });
+  if (transparentEdge < Math.max(4, (width + height) / 8)) {
+    // Key only the near-white region connected to the outside of the generated portrait.
+    // An enclosed white patch can be clothing or an accessory.
+    for (let head = 0; head < end; head++) {
+      const i = queue[head], x = i % width;
+      if (x > 0) enqueueWhite(i - 1);
+      if (x + 1 < width) enqueueWhite(i + 1);
+      if (i >= width) enqueueWhite(i - width);
+      if (i + width < size) enqueueWhite(i + width);
+    }
+    if (end < width + height) throw invalidBackdrop();
+    for (let i = 0; i < size; i++) {
+      const p = i * 4, x = i % width;
+      if (outside[i]) {
+        data[p + 3] = 0;
+        continue;
+      }
+      if (!(x > 0 && outside[i - 1] || x + 1 < width && outside[i + 1] ||
+          outside[i - width] || outside[i + width])) continue;
+      const min = Math.min(data[p], data[p + 1], data[p + 2]);
+      const max = Math.max(data[p], data[p + 1], data[p + 2]);
+      if (min <= 210 || max - min > 18) continue;
+      // Remove white contamination from the existing antialiased boundary.
+      const alpha = (250 - min) / 40;
+      for (let c = 0; c < 3; c++) data[p + c] = Math.max(0, Math.round(255 + (data[p + c] - 255) / alpha));
+      data[p + 3] = Math.round(data[p + 3] * alpha);
+    }
+  }
+  if ((subjectBounds(data, width, height)?.opaque ?? 0) < size * 0.01) throw invalidBackdrop();
+  return sharp(data, { raw: { width, height, channels: 4 } }).png().toBuffer();
+}

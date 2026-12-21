@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
+import { cardIntakePausedMessage, phaseAt } from "../shared.mjs";
 import { check } from "./common.mjs";
 import { stage } from "./operations.mjs";
-import { mergeCardClothing } from "./card-image.mjs";
+import { mergeCardClothing, removeCardBackdrop } from "./card-image.mjs";
 
 const operation = "card_generation";
 const admissionLock = "card-generation/admission";
+export const cardIntakeLock = "card-generation/intake";
 export const defaultCardConcurrency = 4;
 const queueCapacity = 100;
 const mediaCapacity = 256;
@@ -25,10 +27,39 @@ const reasons = new Set(["expired", "provider_timeout", "provider_rejected", "pr
   "quality_rejected", "quality_check_unavailable"]);
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-export function generationLimit(value) {
+export function checkCardIntake(config) {
+  if (config.cardIntakePaused === true) {
+    throw Object.assign(Error(cardIntakePausedMessage), { http: 409, publicCode: "CARD_INTAKE_PAUSED" });
+  }
+}
+
+export async function admitParticipantCard(db) {
+  // Read after acquiring the lock so an update to intake and a new card are ordered.
+  await db.lock(cardIntakeLock, true);
+  const { data } = await db.get("SELECT data FROM settings WHERE id=1");
+  const config = JSON.parse(data);
+  checkCardIntake(config);
+  return config;
+}
+
+export function cardWindowOpen(config, now = Date.now()) {
+  const phase = phaseAt(config, now);
+  return config.preview || (phase >= 6 && phase < 13);
+}
+
+function generationLimit(value) {
   const limit = Number(value ?? 0);
   if (!Number.isSafeInteger(limit) || limit < 0 || limit > 100000) throw Error("Проверьте MTS_CARD_GENERATION_LIMIT");
   return limit;
+}
+
+export function cardGenerationPolicy(env, accounts) {
+  const codex = env.MTS_CARD_PROVIDER === "codex";
+  const limit = generationLimit(env.MTS_CARD_GENERATION_LIMIT);
+  return {
+    limit: codex && limit === 0 ? null : limit,
+    enabled: accounts && (codex || (limit > 0 && env.MTS_CARD_GENERATION_ENABLED === "1")),
+  };
 }
 
 function png(data, limit = cardFileLimit) {
@@ -40,29 +71,33 @@ function png(data, limit = cardFileLimit) {
   return width >= 32 && height >= 32 && width <= 2048 && height <= 2048 ? { width, height } : null;
 }
 
-export function packCardGeneration(photo, mask) {
+export function packCardGeneration(photo, mask = null) {
   const size = png(photo);
-  const maskSize = png(mask);
-  check(size && maskSize && size.width === maskSize.width && size.height === maskSize.height &&
-    photo.length + mask.length <= cardFileLimit, "Нужны фото и маска одного размера, вместе до 3 МБ", 422);
+  check(size, "Нужно фото в PNG до 3 МБ", 422);
+  if (mask !== null) {
+    const maskSize = png(mask);
+    check(maskSize && size.width === maskSize.width && size.height === maskSize.height &&
+      photo.length + mask.length <= cardFileLimit, "Нужны фото и маска одного размера, вместе до 3 МБ", 422);
+  }
   const header = Buffer.alloc(4);
   header.writeUInt32BE(photo.length);
-  return Buffer.concat([header, photo, mask]);
+  return Buffer.concat(mask === null ? [header, photo] : [header, photo, mask]);
 }
 
-export function cardGenerationInput(body) {
+export function cardGenerationInput(body, photoOnly = false) {
   const decode = (value) => {
     check(typeof value === "string" && value.length <= cardRequestLimit &&
       /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value), "Нужны обработанное фото и маска в PNG", 422);
     return Buffer.from(value.slice(22), "base64");
   };
   check(body?.consent === true, "Подтверди согласие на обработку фото", 422);
-  return packCardGeneration(decode(body.photo), decode(body.mask));
+  const mask = body.mask === undefined && photoOnly ? null : decode(body.mask);
+  return packCardGeneration(decode(body.photo), mask);
 }
 
 function unpackCardGeneration(source) {
   const end = source.readUInt32BE(0) + 4;
-  return { photo: source.subarray(4, end), mask: source.subarray(end) };
+  return { photo: source.subarray(4, end), mask: end < source.length ? source.subarray(end) : null };
 }
 
 async function counts(db) {
@@ -82,7 +117,7 @@ async function counts(db) {
 
 export async function cardGenerationStats(db, limit) {
   const { waiting, running, reserved, spent, uncertain, ready, failed } = await counts(db);
-  return { limit, remaining: Math.max(0, limit - spent - uncertain - reserved),
+  return { limit, remaining: limit === null ? null : Math.max(0, limit - spent - uncertain - reserved),
     reserved, waiting, running, spent, uncertain, ready, failed };
 }
 
@@ -163,7 +198,7 @@ export async function currentCardGeneration(db, author, adminTest, now = Date.no
 export async function reserveCardGeneration(db, {
   author, source, limit, adminTest = false, requestId, layout = {}, retry = false, capacity, now = Date.now(),
 }) {
-  check(db.pg && (adminTest || limit > 0), "Замена одежды пока недоступна", 503);
+  check(db.pg && (adminTest || limit === null || limit > 0), "Замена одежды пока недоступна", 503);
   if (adminTest) check(typeof requestId === "string" && uuid.test(requestId), "Нужен идентификатор теста", 422);
   const reset = adminTest ? 0 : await cardLimitResetAt(db, author);
   now = Math.max(now, reset + 1);
@@ -182,7 +217,8 @@ export async function reserveCardGeneration(db, {
   if (!adminTest) requireCapacity(await cardPhotosRemaining(db, author, reset) > 0, "Твои 5 генераций уже использованы", 429, "CARD_PHOTO_LIMIT");
   const { waiting, running, reserved, spent, uncertain, stored } = await counts(db);
   Object.assign(admission, { waiting, running, stored });
-  if (!adminTest) requireCapacity(limit > spent + uncertain + reserved, "Лимит генераций закончился", 429, "CARD_CAMPAIGN_LIMIT");
+  if (!adminTest && limit !== null)
+    requireCapacity(limit > spent + uncertain + reserved, "Лимит генераций закончился", 429, "CARD_CAMPAIGN_LIMIT");
   requireCapacity(waiting < queueCapacity && waiting + running + stored < mediaCapacity,
     "В очереди пока нет места. Попробуй чуть позже.", 429, "CARD_QUEUE_FULL");
   if (capacity) {
@@ -296,8 +332,9 @@ export async function processCardGenerations({ store, render, metrics, concurren
       const compose = source && (async (edited, trimRegion) => {
         if (!png(edited)) throw generationError("invalid_result", "spent");
         const mergeStarted = performance.now();
-        const image = await mergeCardClothing(source, edited, trimRegion).catch((error) => {
-          const reason = error?.code === "CARD_MASK_MISMATCH" ? "mask_mismatch" : "invalid_result";
+        const output = source.mask ? mergeCardClothing(source, edited, trimRegion) : removeCardBackdrop(edited);
+        const image = await output.catch((error) => {
+          const reason = ["CARD_MASK_MISMATCH", "CARD_BACKDROP_INVALID"].includes(error?.code) ? "mask_mismatch" : "invalid_result";
           report("merge", "failed", { reason, missingPercent: error?.missingPercent,
             durationMs: Math.round(performance.now() - mergeStarted) });
           throw generationError(reason, "spent");

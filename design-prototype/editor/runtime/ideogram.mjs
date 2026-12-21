@@ -37,6 +37,7 @@ export function createIdeogramRenderer(key, request = fetch) {
     const call = (path, params) => request(api + path, { ...params, headers, redirect: "error",
       signal: AbortSignal.any([stop, AbortSignal.timeout(20000)]) });
     if (!providerId) {
+      if (!source?.mask) throw generationError("provider_rejected");
       const body = new FormData();
       body.set("image", new Blob([source.photo], { type: "image/png" }), "photo.png");
       body.set("mask", new Blob([source.mask], { type: "image/png" }), "mask.png");

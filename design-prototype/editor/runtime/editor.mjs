@@ -13,7 +13,7 @@ import { operationId } from "./operations.mjs";
 import { uniSenderJobId } from "./unisender.mjs";
 import { listUsers } from "./user-search.mjs";
 import { registrationStatistics } from "./company-statistics.mjs";
-import { cardGenerationStats, cardLimitResetAt } from "./card-generation.mjs";
+import { cardGenerationStats, cardIntakeLock, cardLimitResetAt, cardWindowOpen } from "./card-generation.mjs";
 
 export async function editor(db, context) {
   const { get, all, run, insert } = db;
@@ -37,8 +37,27 @@ export async function editor(db, context) {
     return send(await dailyReport(db, query.get("date") ?? ""));
   }
   if (!post && path === "/admin/api/card-generation") {
+    const paused = config.cardIntakePaused === true;
     return send({ ...await cardGenerationStats(db, context.cardGenerationLimit),
-      enabled: db.pg && context.cardGenerationEnabled, adminEnabled: db.pg && context.cardGenerationAdminEnabled });
+      paused, enabled: db.pg && context.cardGenerationEnabled && cardWindowOpen(config) && !paused,
+      adminEnabled: db.pg && context.cardGenerationAdminEnabled });
+  }
+  if (post && path === "/admin/api/card-intake") {
+    await db.lock("admin-roles", true);
+    check(await authenticate(), "Войдите на сайт с аккаунтом администратора", 401);
+    check(typeof b.paused === "boolean", "Укажите состояние приёма заявок");
+    if (db.pg) check(key, "Нужен идентификатор команды");
+    const replay = await db.previous?.(sid, path, key, b);
+    if (replay) return replay;
+    await db.lock(cardIntakeLock);
+    const { data } = await get("SELECT data FROM settings WHERE id=1" + db.forUpdate);
+    const current = JSON.parse(data);
+    if ((current.cardIntakePaused === true) !== b.paused) {
+      current.cardIntakePaused = b.paused;
+      await run("UPDATE settings SET data=? WHERE id=1", JSON.stringify(current));
+      await audit(b.paused ? "card-intake-pause" : "card-intake-resume");
+    }
+    return send({ paused: b.paused, enabled: db.pg && context.cardGenerationEnabled && cardWindowOpen(current) && !b.paused });
   }
   if (post && path === "/admin/api/user-reset-card-limit") {
     await db.lock("admin-roles");
@@ -297,8 +316,10 @@ export async function editor(db, context) {
     return send(row.file, row.mime);
   }
   if (post && ["/admin/api/settings", "/admin/api/foreign-city"].includes(path)) {
-    check(b.version === settings.rev, "Настройки уже изменились. Откройте раздел заново", 409);
-    const foreignCities = config.foreignCities ?? [];
+    const current = await get("SELECT rev,data FROM settings WHERE id=1" + db.forUpdate);
+    check(b.version === current.rev, "Настройки уже изменились. Откройте раздел заново", 409);
+    const latest = JSON.parse(current.data);
+    const foreignCities = latest.foreignCities ?? [];
     let next;
     if (path === "/admin/api/foreign-city") {
       const name = string(b.name, 80, 1).replace(/\s+/gu, " ");
@@ -309,11 +330,11 @@ export async function editor(db, context) {
       check(!foreignCities.some(([city, place]) => matches(city, place)) &&
         !profileCities.some((city) => city.region?.district === "" && matches(city.name, city.region.fullname)),
         "Такой город уже есть в списке", 409);
-      next = { ...config, foreignCities: [...foreignCities, [name, country]] };
+      next = { ...latest, foreignCities: [...foreignCities, [name, country]] };
     } else {
-      next = { ...configOf(b.config), foreignCities };
+      next = { ...configOf(b.config), foreignCities, cardIntakePaused: latest.cardIntakePaused === true };
     }
-    const changed = await run("UPDATE settings SET rev=rev+1,data=? WHERE id=1 AND rev=?", JSON.stringify(next), settings.rev);
+    const changed = await run("UPDATE settings SET rev=rev+1,data=? WHERE id=1 AND rev=?", JSON.stringify(next), current.rev);
     check(changed.changes, "Настройки уже изменились", 409);
     await audit(path === "/admin/api/foreign-city" ? "foreign-city" : "settings");
     return send({ ok: true });

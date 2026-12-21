@@ -11,11 +11,17 @@ const resetTime = new Intl.DateTimeFormat("ru-RU", {
 export function CardGenerationSettings({ api, onSessionExpired }) {
   const [settings, showSettings] = useState(null);
   const [unavailable, setUnavailable] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   useEffect(() => {
+    if (saving) return;
     let active = true;
     const refresh = () => api("card-generation").then((value) => {
-      if (active) showSettings(value);
+      if (active) {
+        showSettings(value);
+        setUnavailable(false);
+      }
     }).catch((error) => {
       if (!active) return;
       if (error.status === 401) onSessionExpired();
@@ -24,7 +30,19 @@ export function CardGenerationSettings({ api, onSessionExpired }) {
     refresh();
     const timer = setInterval(() => { if (!document.hidden) refresh(); }, 30000);
     return () => { active = false; clearInterval(timer); };
-  }, [api, onSessionExpired]);
+  }, [api, onSessionExpired, saving]);
+
+  async function setPaused(paused) {
+    setSaving(true);
+    setSaveError("");
+    try {
+      const state = await api("card-intake", { paused });
+      showSettings((current) => ({ ...current, ...state }));
+    } catch (error) {
+      if (error.status === 401) onSessionExpired();
+      else setSaveError(error.message || "Не удалось изменить приём заявок. Попробуйте ещё раз.");
+    } finally { setSaving(false); }
+  }
 
   return (
     <section className="paper stack cardSettings" aria-labelledby="card-settings-title">
@@ -34,7 +52,7 @@ export function CardGenerationSettings({ api, onSessionExpired }) {
           <dl className="cardSettingsDetails">
             <div>
               <dt>Приём заявок от участников</dt>
-              <dd>{settings.enabled ? "Включён" : "Выключен"}</dd>
+              <dd aria-live="polite">{settings.paused ? "Приостановлен" : settings.enabled ? "Включён" : "Выключен"}</dd>
             </div>
             <div>
               <dt>Лимит кампании</dt>
@@ -48,7 +66,17 @@ export function CardGenerationSettings({ api, onSessionExpired }) {
           {settings.adminEnabled && <a className="link" href={adminPreviewPath + "?door=6"}>Проверить генерацию в окошке №6</a>}
         </>
       ) : <p role="status">{unavailable ? "Не удалось получить состояние генерации." : "Проверяем состояние генерации…"}</p>}
-      <CardAccount api={api} onSessionExpired={onSessionExpired} />
+      <section className="stack cardAccount" aria-labelledby="card-account-title">
+        <h3 id="card-account-title">ChatGPT для открыток</h3>
+        <label className="check">
+          <input type="checkbox" checked={settings?.paused === true} disabled={!settings || saving}
+            onChange={(event) => setPaused(event.target.checked)} />
+          Приостановить создание открыток для пользователей
+        </label>
+        {saving && <small role="status">Сохраняем настройку…</small>}
+        {saveError && <p role="alert">{saveError}</p>}
+        <CardAccount api={api} onSessionExpired={onSessionExpired} />
+      </section>
     </section>
   );
 }
@@ -150,8 +178,7 @@ function CardAccount({ api, onSessionExpired }) {
   const active = account?.active;
 
   return (
-    <section className="stack cardAccount" aria-labelledby="card-account-title">
-      <h3 id="card-account-title">ChatGPT для открыток</h3>
+    <>
       {account && (
         <p role="status">{active ? <>Подключён <strong>{active.email}</strong>{active.planType && " · " + active.planType}</>
           : "Аккаунт пока не подключён."}</p>
@@ -189,6 +216,6 @@ function CardAccount({ api, onSessionExpired }) {
               {busy ? "Подключаем…" : active ? "Сменить аккаунт" : "Подключить ChatGPT"}
             </button>}
       </div>
-    </section>
+    </>
   );
 }
