@@ -1,5 +1,5 @@
 import { backgrounds, captions } from "./content.js";
-import { clippedEdgeRun } from "./card-framing.mjs";
+import { clippedEdgeRun } from "./editor/card-framing.mjs";
 
 // Coordinates in the Figma PDF. The decorative layer is exported at the same scale.
 const page = { width: 1088.1445, height: 1450.8594 };
