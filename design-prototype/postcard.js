@@ -1,4 +1,5 @@
 import { backgrounds, captions } from "./content.js";
+import { clippedEdgeRun } from "./card-framing.mjs";
 
 // Coordinates in the Figma PDF. The decorative layer is exported at the same scale.
 const page = { width: 1088.1445, height: 1450.8594 };
@@ -35,23 +36,7 @@ export function portraitBounds({ data, width, height }) {
 
   // The cut may sit inside a transparent margin added by the model.
   const depth = Math.min(3, Math.floor(Math.min(solidWidth, solidHeight) / 2));
-  const clipped = (start, length, stride, inward) => {
-    const minimumRun = Math.max(4, Math.ceil(length * 0.16));
-    let innerRun = 0, edgeRun = 0, longestEdgeRun = 0;
-    for (let i = 0; i <= length; i++) {
-      const pixel = start + i * stride;
-      if (i < length && data[(pixel + inward) * 4 + 3] >= 128) {
-        innerRun++;
-        edgeRun = data[pixel * 4 + 3] >= 128 ? edgeRun + 1 : 0;
-        longestEdgeRun = Math.max(longestEdgeRun, edgeRun);
-      } else {
-        // A rounded edge widens quickly a few pixels inside the silhouette.
-        if (longestEdgeRun >= minimumRun && longestEdgeRun >= innerRun * 0.75) return true;
-        innerRun = edgeRun = longestEdgeRun = 0;
-      }
-    }
-    return false;
-  };
+  const clipped = (start, length, stride, inward) => Boolean(clippedEdgeRun(data, start, length, stride, inward));
   return {
     ...bounds,
     clippedLeft: clipped(solidTop * width + solidLeft, solidHeight, width, depth),
@@ -82,14 +67,7 @@ export function placeCardPhoto(crop, cutout) {
   const wide = cutout && !cropped && crop.width / crop.height >= 0.75;
   const maxWidth = cropped ? inner : wide ? group.width : inner - 24;
   const maxHeight = cropped ? inner : wide ? group.height : cutout ? 895 : inner - 24;
-  const fitScale = Math.min(maxWidth / crop.width, maxHeight / crop.height);
-  const widthScale = inner / crop.width;
-  const headroom = crop.clippedTop ? 0 : inner * 0.015;
-  // On a bust already cut at the bottom, move both side cuts to the frame.
-  // Limit the zoom so at least the upper 60% of the portrait stays visible.
-  const fillSides = crop.clippedLeft && crop.clippedRight && crop.clippedBottom && widthScale > fitScale &&
-    inner - headroom >= crop.height * widthScale * 0.6;
-  const scale = fillSides ? widthScale : fitScale;
+  const scale = Math.min(maxWidth / crop.width, maxHeight / crop.height);
   const width = crop.width * scale, height = crop.height * scale;
   const center = cutout ? group.center : scene.x + scene.size / 2;
   const bottom = wide ? group.bottom : cutout ? frameBottom
@@ -97,7 +75,7 @@ export function placeCardPhoto(crop, cutout) {
   const x = crop.clippedLeft && !crop.clippedRight ? frameLeft
     : crop.clippedRight && !crop.clippedLeft ? frameRight - width
     : cropped ? frameLeft + (inner - width) / 2 : center - width / 2;
-  const y = fillSides ? frameTop + headroom : crop.clippedTop ? frameTop : bottom - height;
+  const y = crop.clippedTop ? frameTop : bottom - height;
   return { x, y, width, height, wide };
 }
 

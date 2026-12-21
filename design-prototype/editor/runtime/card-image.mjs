@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { clippedEdgeRun } from "../../card-framing.mjs";
 
 const options = { limitInputPixels: 2048 ** 2 };
 const usableColorAlpha = 48;
@@ -17,7 +18,7 @@ function nearbyClothing(pixel, mask, photo, edited, width, height) {
   return -1;
 }
 
-function subjectBounds(pixels, width, height) {
+function subjectBounds(pixels, width, height, margin = 2) {
   let left = width, top = height, right = -1, bottom = -1, opaque = 0;
   for (let i = 0; i < width * height; i++) {
     if (pixels[i * 4 + 3] < 128) continue;
@@ -28,8 +29,8 @@ function subjectBounds(pixels, width, height) {
   }
   if (!opaque) return null;
   // Keep the antialiased edge outside the solid silhouette.
-  left = Math.max(0, left - 2); top = Math.max(0, top - 2);
-  right = Math.min(width - 1, right + 2); bottom = Math.min(height - 1, bottom + 2);
+  left = Math.max(0, left - margin); top = Math.max(0, top - margin);
+  right = Math.min(width - 1, right + margin); bottom = Math.min(height - 1, bottom + margin);
   return { left, top, width: right - left + 1, height: bottom - top + 1, opaque };
 }
 
@@ -126,6 +127,109 @@ export async function cardReviewPreview(image) {
   const scale = Math.min(1, 640 / Math.max(width, height));
   return input.resize(Math.max(32, Math.round(width * scale)), Math.max(32, Math.round(height * scale)), { fit: "fill" })
     .flatten({ background: "#c5bff3" }).png().toBuffer();
+}
+
+export async function prepareCardOutpaint(image) {
+  const { data, info: { width, height } } = await sharp(image, options)
+    .ensureAlpha().toColourspace("srgb").raw().toBuffer({ resolveWithObject: true });
+  const subject = subjectBounds(data, width, height, 0);
+  if (!subject || Math.min(subject.width, subject.height) < 32) return null;
+  const { left, top } = subject;
+  const right = left + subject.width - 1;
+  const depth = Math.max(3, Math.round(subject.width * 0.008));
+  const cuts = [];
+  for (const [x, direction] of [[left, -1], [right, 1]]) {
+    const run = clippedEdgeRun(data, top * width + x, subject.height, width, -direction * depth);
+    // Restrict the repair to substantial cuts below the upper part of the portrait.
+    if (run && run.start >= subject.height * 0.36) {
+      cuts.push({ x, direction, top: top + run.start, bottom: top + run.end });
+    }
+  }
+  if (!cuts.length) return null;
+  const padding = Math.ceil(Math.min(subject.width * 0.24, subject.height * 0.21));
+  const inset = Math.ceil(subject.height * 0.035);
+  const leftPad = cuts.some(cut => cut.direction < 0) ? Math.max(0, padding - left) : 0;
+  const rightPad = cuts.some(cut => cut.direction > 0) ? Math.max(0, padding - (width - 1 - right)) : 0;
+  const outputWidth = width + leftPad + rightPad;
+  const size = Math.max(outputWidth, height) + 2 * inset;
+  if (size > 2048) return null;
+  const x = Math.floor((size - outputWidth) / 2) + leftPad;
+  const y = Math.floor((size - height) / 2);
+  const padded = await sharp(image, options).flatten({ background: "#ffffff" })
+    .extend({ left: x, right: size - width - x, top: y, bottom: size - height - y, background: "#ffffff" })
+    .png().toBuffer();
+  const previewSize = Math.min(size, 1024);
+  const preview = await sharp(padded, options).resize(previewSize, previewSize).png().toBuffer();
+  return { image, preview, cuts, subject, x, y, size, padding, outputWidth, leftPad, width, height };
+}
+
+function outpaintRows(original, generated, frame, cut) {
+  const { width, size, padding, x, y } = frame;
+  const rows = new Uint16Array(cut.bottom - cut.top);
+  let joined = 0;
+  for (let row = cut.top; row < cut.bottom; row++) {
+    const seam = ((row + y) * size + x + cut.x) * 4;
+    const old = (row * width + cut.x) * 4;
+    if (generated[seam + 3] < 128) continue;
+    let difference = 0;
+    for (let c = 0; c < 3; c++) difference += Math.abs(original[old + c] - generated[seam + c]);
+    if (difference > 180) continue;
+    let count = 0;
+    while (count < padding && generated[seam + (count + 1) * cut.direction * 4 + 3] >= 24) count++;
+    // Reaching the far edge would introduce another straight cut.
+    if (count === padding) return null;
+    rows[row - cut.top] = count;
+    if (count >= 2) joined++;
+  }
+  return joined >= rows.length * 0.7 ? rows : null;
+}
+
+export async function mergeCardOutpaint(frame, edited) {
+  const { width, height, outputWidth, leftPad, size, x, y, subject } = frame;
+  const { width: editWidth, height: editHeight } = await sharp(edited, options).metadata();
+  if (editWidth !== editHeight) return null;
+  const cutout = await removeCardBackdrop(edited);
+  const [original, generated] = await Promise.all([
+    sharp(frame.image, options).ensureAlpha().toColourspace("srgb").raw().toBuffer(),
+    sharp(cutout, options).resize(size, size).ensureAlpha().toColourspace("srgb").raw().toBuffer(),
+  ]);
+  let intersection = 0, union = 0;
+  for (let row = subject.top; row < subject.top + subject.height; row++) {
+    for (let column = subject.left; column < subject.left + subject.width; column++) {
+      const old = original[(row * width + column) * 4 + 3] >= 128;
+      const next = generated[((row + y) * size + column + x) * 4 + 3] >= 128;
+      if (old && next) intersection++;
+      if (old || next) union++;
+    }
+  }
+  if (intersection < union * 0.9) return null;
+  const patches = frame.cuts.map(cut => ({ cut, rows: outpaintRows(original, generated, frame, cut) }))
+    .filter(patch => patch.rows);
+  if (!patches.length) return null;
+  const result = Buffer.alloc(outputWidth * height * 4);
+  for (let row = 0; row < height; row++) {
+    original.copy(result, (row * outputWidth + leftPad) * 4, row * width * 4, (row + 1) * width * 4);
+  }
+  // Use only pieces connected to the old edge. Keep every visible pixel of the first portrait.
+  const blend = Math.max(3, Math.round(subject.height * 0.008));
+  let added = 0;
+  for (const { cut, rows } of patches) {
+    for (let i = 0; i < rows.length; i++) {
+      const row = cut.top + i;
+      const seam = (row * outputWidth + leftPad + cut.x) * 4;
+      const generatedSeam = ((row + y) * size + x + cut.x) * 4;
+      for (let d = 1; d <= rows[i]; d++) {
+        const offset = d * cut.direction * 4;
+        const to = seam + offset, from = generatedSeam + offset;
+        if (result[to + 3]) continue;
+        const weight = Math.min(1, d / blend);
+        for (let c = 0; c < 3; c++) result[to + c] = Math.round(result[seam + c] * (1 - weight) + generated[from + c] * weight);
+        result[to + 3] = Math.round(generated[from + 3] * Math.min(1, (i + 1) / blend, (rows.length - i) / blend));
+        added++;
+      }
+    }
+  }
+  return added ? sharp(result, { raw: { width: outputWidth, height, channels: 4 } }).png().toBuffer() : null;
 }
 
 export async function removeCardBackdrop(image) {

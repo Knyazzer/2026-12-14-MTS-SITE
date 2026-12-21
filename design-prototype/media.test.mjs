@@ -23,7 +23,7 @@ function portraitSample(width, height, occupied) {
   return { data, width, height };
 }
 
-test("Боковые срезы по краям свитера доходят до рамки даже с прозрачными полями", () => {
+test("Боковые срезы по краям свитера распознаются без увеличения портрета", () => {
   const bust = portraitSample(126, 160, (x, y) =>
     ((x - 65) / 23) ** 2 + ((y - 38) / 30) ** 2 < 1 ||
     (x >= 22 && x <= 108 && y >= 64 && y <= 146));
@@ -32,12 +32,14 @@ test("Боковые срезы по краям свитера доходят д
     clippedLeft: true, clippedRight: true, clippedTop: false, clippedBottom: true });
   const frame = { x: 61.98, y: 211.025, size: 967.545 };
   const placement = placeCardPhoto(crop, true);
-  assert.ok(Math.abs(placement.x - frame.x) < 0.001);
-  assert.ok(Math.abs(placement.width - frame.size) < 0.001);
+  assert.ok(placement.x > frame.x);
+  assert.ok(placement.x + placement.width < frame.x + frame.size);
   assert.ok(Math.abs(placement.width / placement.height - crop.width / crop.height) < 0.001);
-  assert.ok(placement.y > frame.y);
-  assert.ok(placement.y + placement.height > frame.y + frame.size);
-  assert.ok((frame.y + frame.size - placement.y) / placement.height >= 0.6);
+  assert.ok(Math.abs(placement.y - frame.y) < 0.001);
+  assert.ok(Math.abs(placement.y + placement.height - frame.y - frame.size) < 0.001);
+  const expanded = placeCardPhoto({ ...crop, width: 106, clippedLeft: false, clippedRight: false }, true);
+  assert.equal(expanded.height, placement.height);
+  assert.equal(expanded.y, placement.y);
 });
 
 test("Узкий портрет и кадр с целым низом остаются внутри рамки", () => {
