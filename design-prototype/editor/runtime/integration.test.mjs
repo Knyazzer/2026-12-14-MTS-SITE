@@ -280,7 +280,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await admin.send("/local/account-login", { email: "second@mts.ru", password: "012345" })).member.admin, true);
   const cardAuthor = createHash("sha256").update("participant/first@mts.ru").digest("hex");
   const initialCardSettings = await admin.send("/admin/api/state");
-  const scheduled = { ...initialCardSettings.config, start: day(-4), date: day(2), preview: false };
+  const scheduled = { ...initialCardSettings.config, start: day(-4), date: day(3), preview: false };
   await admin.send("/admin/api/settings", { config: scheduled, version: initialCardSettings.version });
   assert.equal((await a.state()).phase, 5);
   assert.equal((await a.send("/local/card-generation")).enabled, false);
