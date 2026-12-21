@@ -60,7 +60,7 @@ function visibleBounds(photo) {
   return { ...bounds, x: bounds.x * dx, y: bounds.y * dy, width: bounds.width * dx, height: bounds.height * dy };
 }
 
-export function placeCardPhoto(crop, cutout) {
+export function placeCardPhoto(crop, cutout, autoCenter = false) {
   const { x: frameLeft, y: frameTop, size: inner } = photoFrame;
   const frameRight = frameLeft + inner, frameBottom = frameTop + inner;
   const cropped = crop.clippedLeft || crop.clippedRight || crop.clippedTop || crop.clippedBottom;
@@ -69,6 +69,9 @@ export function placeCardPhoto(crop, cutout) {
   const maxHeight = cropped ? inner : wide ? group.height : cutout ? 895 : inner - 24;
   const scale = Math.min(maxWidth / crop.width, maxHeight / crop.height);
   const width = crop.width * scale, height = crop.height * scale;
+  if (autoCenter) {
+    return { x: frameLeft + (inner - width) / 2, y: frameTop + (inner - height) / 2, width, height, wide };
+  }
   const center = cutout ? group.center : scene.x + scene.size / 2;
   const bottom = wide ? group.bottom : cutout ? frameBottom
     : scene.y + (scene.size + height) / 2;
@@ -79,10 +82,10 @@ export function placeCardPhoto(crop, cutout) {
   return { x, y, width, height, wide };
 }
 
-function drawPhoto(ctx, photo, cutout, shadow) {
+function drawPhoto(ctx, photo, cutout, shadow, autoCenter) {
   const crop = cutout ? visibleBounds(photo)
     : { x: 0, y: 0, width: photo.naturalWidth, height: photo.naturalHeight };
-  const { x, y, width, height, wide } = placeCardPhoto(crop, cutout);
+  const { x, y, width, height, wide } = placeCardPhoto(crop, cutout, autoCenter);
 
   ctx.save();
   ctx.beginPath();
@@ -91,8 +94,8 @@ function drawPhoto(ctx, photo, cutout, shadow) {
   if (wide) {
     const shadowScale = width / group.width;
     ctx.globalCompositeOperation = "darken";
-    ctx.drawImage(shadow, group.center + (groundShadow.x - group.center) * shadowScale,
-      group.bottom + (groundShadow.y - group.bottom) * shadowScale,
+    ctx.drawImage(shadow, x + width / 2 + (groundShadow.x - group.center) * shadowScale,
+      y + height + (groundShadow.y - group.bottom) * shadowScale,
       groundShadow.width * shadowScale, groundShadow.height * shadowScale);
     ctx.globalCompositeOperation = "source-over";
   }
@@ -123,7 +126,7 @@ export async function renderPhotoCard(options, assets, loadImage) {
   ctx.fillRect(0, 0, page.width, page.height);
   ctx.drawImage(scenery, scene.x, scene.y, scene.size, scene.size);
   ctx.drawImage(frame, 0, 0, page.width, page.height);
-  drawPhoto(ctx, photo, options.cutout, shadow);
+  drawPhoto(ctx, photo, options.cutout, shadow, options.autoCenter === true);
 
   const words = slogan.split(" "), first = firstLineWords[index];
   ctx.fillStyle = "#fff";

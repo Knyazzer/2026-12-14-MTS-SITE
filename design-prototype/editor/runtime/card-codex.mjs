@@ -34,7 +34,7 @@ export function createCardCodexBridge(key) {
   });
   return {
     call,
-    async render(source, { jobId, providerId, record, recordTokens, report, signal, compose }) {
+    async render(source, { jobId, providerId, record, recordTokens, report, signal, compose, allowOutpaint = true }) {
       const deadline = AbortSignal.timeout(5 * 60 * 1000);
       const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
       const path = "/jobs/" + jobId;
@@ -47,7 +47,7 @@ export function createCardCodexBridge(key) {
           const submitStarted = performance.now();
           const response = await call(path, { method: "POST", body, signal: stop,
             headers: { "Content-Type": "application/octet-stream", ...(compose && { "X-MTS-Card-Review": "1" }),
-              ...(compose && !source.mask && { "X-MTS-Card-Outpaint": "1" }) } }).catch(() => null);
+              ...(allowOutpaint && compose && !source.mask && { "X-MTS-Card-Outpaint": "1" }) } }).catch(() => null);
           const status = response?.status;
           report?.("bridge_submit", response?.ok ? "ok" : status === 429 ? "busy" : "failed",
             { attempt: attempt + 1, status, durationMs: Math.round(performance.now() - submitStarted) });
@@ -111,7 +111,7 @@ export function createCardCodexBridge(key) {
             });
           }
           if (image) usable = { attempt, image };
-          if (attempt === 1 && outpaint === true && image) {
+          if (attempt === 1 && allowOutpaint && outpaint === true && image) {
             expansion = await prepareCardOutpaint(image).catch(() => null);
             if (expansion?.preview.length > cardFileLimit) expansion = null;
             if (expansion) report?.("outpaint", "requested", { attempt, edges: expansion.cuts.length });

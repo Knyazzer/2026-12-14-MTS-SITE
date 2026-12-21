@@ -239,15 +239,19 @@ test("Дорисовка срезов сохраняет каждый пиксе
 
   const jobId = "32654d18-267f-409b-b4bd-4eddf023284f";
   let state = { id: jobId, state: "candidate", attempt: 1, review: 1, outpaint: true };
-  let published;
+  let published, enabled = true;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const tail = new URL(url).pathname.split("/jobs/" + jobId)[1];
     if (!tail && options.method === "POST") {
-      assert.equal(options.headers["X-MTS-Card-Outpaint"], "1");
+      assert.equal(options.headers["X-MTS-Card-Outpaint"], enabled ? "1" : undefined);
     } else if (tail === "/review/1") {
-      assert.equal(options.headers["X-MTS-Card-Outpaint"], "1");
-      assert.deepEqual(options.body, frame.preview);
-      state = { ...state, attempt: 2, repairReason: "framing" };
+      assert.equal(options.headers["X-MTS-Card-Outpaint"], enabled ? "1" : undefined);
+      if (enabled) {
+        assert.deepEqual(options.body, frame.preview);
+        state = { ...state, attempt: 2, repairReason: "framing" };
+      } else {
+        state = { ...state, state: "ready", attempt: 1, qualityOutcome: "passed" };
+      }
     } else if (tail === "/review/2") {
       assert.equal(options.headers["X-MTS-Mask-Mismatch"], undefined);
       assert.equal(options.headers["X-MTS-Card-Outpaint"], undefined);
@@ -283,6 +287,12 @@ test("Дорисовка срезов сохраняет каждый пиксе
     jobId, providerId: jobId, compose: async () => assert.fail("Готовый портрет не нужно собирать повторно"),
   });
   assert.deepEqual(resumed, result);
+  enabled = false;
+  state = { id: jobId, state: "candidate", attempt: 1, review: 1, outpaint: true };
+  const withoutOutpaint = await bridge.render({ photo: original }, {
+    jobId, record() {}, compose: removeCardBackdrop, allowOutpaint: false,
+  });
+  assert.deepEqual(withoutOutpaint, { image: await removeCardBackdrop(original), composed: true });
 });
 
 test("Метрики открыток отделяют очередь админов от участников и показывают состояние моста", async (t) => {

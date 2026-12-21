@@ -64,6 +64,22 @@ test("Группа с круглыми контурами сохраняет с�
   assert.equal(placeCardPhoto(crop, true).wide, true);
 });
 
+test("Автокадрирование центрирует портрет целиком при том же масштабе", () => {
+  const frame = { x: 61.98, y: 211.025, size: 967.545 };
+  for (const [crop, cutout] of [
+    [{ width: 70, height: 100 }, true],
+    [{ width: 100, height: 70 }, true],
+    [{ width: 70, height: 100, clippedLeft: true }, true],
+    [{ width: 120, height: 80 }, false],
+  ]) {
+    const previous = placeCardPhoto(crop, cutout);
+    const centered = placeCardPhoto(crop, cutout, true);
+    assert.deepEqual([centered.width, centered.height, centered.wide], [previous.width, previous.height, previous.wide]);
+    assert.ok(Math.abs(centered.x + centered.width / 2 - frame.x - frame.size / 2) < 0.001);
+    assert.ok(Math.abs(centered.y + centered.height / 2 - frame.y - frame.size / 2) < 0.001);
+  }
+});
+
 test("Маска свитера защищает нижнюю одежду двух людей на разных уровнях", () => {
   const width = 8, height = 8;
   const clothes = new Uint8ClampedArray(width * height), protectedAreas = new Float32Array(clothes.length);

@@ -143,6 +143,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.deepEqual(await originalAdmin.send("/admin/api/card-generation"), {
     limit: null, remaining: null, reserved: 0, waiting: 0, running: 0, spent: 0, uncertain: 0, ready: 0, failed: 0,
     paused: false, enabled: Boolean(cardWindowOpen((await originalAdmin.state()).config)), adminEnabled: true,
+    processing: { outpaint: true, autoCenter: false },
   });
   await guest.send("/admin/api/card-generation", undefined, 401);
   await guest.send("/admin/api/card-account", { action: "connect" }, 401);
@@ -169,7 +170,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
     const body = { ...(originalOnly ? originalRequest : photoRequest), requestId: randomUUID() };
     const queued = await originalAdmin.send("/local/card-generation", body, 202);
     assert.equal(queued.position, 1);
-    assert.deepEqual(queued.layout, { bg: 1, tx: 2 });
+    assert.deepEqual(queued.layout, { bg: 1, tx: 2, outpaint: true, autoCenter: false });
     if (i === 0) {
       assert.equal((await originalAdmin.send("/local/card-generation", body, 200)).id, queued.id);
       await deps.forget("card-generation/" + legacyAuthor);
@@ -291,6 +292,14 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await a.send("/local/card-generation")).enabled, true);
   assert.equal((await admin.send("/admin/api/card-generation")).enabled, true);
   const participantJob = await a.send("/local/card-generation", photoRequest, 202);
+  assert.deepEqual(participantJob.layout, { bg: 1, tx: 2, outpaint: true, autoCenter: false });
+  const processingPath = "/admin/api/card-processing";
+  await a.send(processingPath, { outpaint: false }, 401);
+  await admin.send(processingPath, { autoCenter: "true" }, 422);
+  assert.deepEqual(await admin.send(processingPath, { outpaint: false }), { processing: { outpaint: false, autoCenter: false } });
+  assert.deepEqual(await admin.send(processingPath, { autoCenter: true }), { processing: { outpaint: false, autoCenter: true } });
+  assert.deepEqual(await admin.send(processingPath, { outpaint: true }), { processing: { outpaint: true, autoCenter: true } });
+  await admin.send(processingPath, { outpaint: false });
   const intakePath = "/admin/api/card-intake";
   const pauseKey = randomUUID();
   const pauseSettingsVersion = (await admin.send("/admin/api/state")).version;
@@ -306,15 +315,27 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const { config: savedConfig, version: duringPauseVersion } = await admin.send("/admin/api/state");
   assert.equal(duringPauseVersion, pauseSettingsVersion);
   delete savedConfig.cardIntakePaused;
+  delete savedConfig.cardProcessing;
   await admin.send("/admin/api/settings", { config: savedConfig, version: pauseSettingsVersion });
   assert.equal((await a.state()).config.cardIntakePaused, true);
+  assert.deepEqual((await admin.send("/admin/api/card-generation")).processing, { outpaint: false, autoCenter: true });
   const adminJob = await admin.send("/local/card-generation", { ...photoRequest, requestId: randomUUID() }, 202);
   assert.equal(adminJob.adminTest, true);
+  assert.deepEqual(adminJob.layout, { bg: 1, tx: 2, outpaint: false, autoCenter: true });
+  await Promise.all([admin.send(processingPath, { outpaint: true }), originalAdmin.send(processingPath, { autoCenter: false })]);
+  assert.deepEqual((await admin.send("/admin/api/card-generation")).processing, { outpaint: true, autoCenter: false });
+  assert.deepEqual((await admin.send("/local/card-generation?job=" + adminJob.id)).layout, adminJob.layout);
   const resetPath = "/admin/api/user-reset-card-limit";
   const resetCards = { email: "first@mts.ru", confirmed: true };
   await a.send(resetPath, resetCards, 401);
   await admin.send(resetPath, resetCards, 409);
-  assert.equal(await processCardGenerations({ store, concurrency: 2, render: async () => edited }), 2);
+  const renderedSettings = new Map();
+  assert.equal(await processCardGenerations({ store, concurrency: 2, render: async (_, { jobId, allowOutpaint }) => {
+    renderedSettings.set(jobId, allowOutpaint);
+    return edited;
+  } }), 2);
+  assert.equal(renderedSettings.get(participantJob.id), true);
+  assert.equal(renderedSettings.get(adminJob.id), false);
   assert.equal((await a.send("/local/card-generation")).remaining, 4);
   const resetKey = randomUUID();
   await admin.send(resetPath, resetCards, 200, resetKey);

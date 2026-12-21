@@ -58,3 +58,14 @@ jobs:
           test -n "$user" && test "${user%%:*}" != root && test "${user%%:*}" != 0
           health=$(docker image inspect --format '{{json .Config.Healthcheck.Test}}' mts-site:ci)
           test "$health" != null && test "$health" != '["NONE"]' && test "$health" != '[]'
+      - name: Test the runtime image with isolated databases
+        shell: bash
+        env:
+          MTS_IMAGE: mts-site:ci
+        run: |
+          set -euo pipefail
+          MTS_TEST_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
+          export MTS_TEST_PASSWORD
+          printf '::add-mask::%s\n' "$MTS_TEST_PASSWORD"
+          trap 'docker compose -p mts-ci-runtime -f deploy/runtime/test.yaml down' EXIT
+          docker compose -p mts-ci-runtime -f deploy/runtime/test.yaml run --rm check

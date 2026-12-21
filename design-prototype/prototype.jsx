@@ -410,8 +410,9 @@ function App() {
           return;
         }
       }
+      const autoCenter = (job ? job.layout?.autoCenter : portal.config.cardProcessing?.autoCenter) === true;
       let file = job?.cardId ? cardUrl(job.cardId)
-        : await picture(6, { photo: generatedUrl || objectUrl || photo, bg, tx, cutout: Boolean(generatedUrl) });
+        : await picture(6, { photo: generatedUrl || objectUrl || photo, bg, tx, cutout: Boolean(generatedUrl), autoCenter });
       generation.finish();
       if (token !== session.current || signal.aborted) return;
       if ((linked || job?.adminTest) && !job?.cardId) {
