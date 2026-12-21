@@ -1,12 +1,65 @@
-import { backgrounds, captions } from "./content";
+import { backgrounds, captions } from "./content.js";
 
 // Coordinates in the Figma PDF. The decorative layer is exported at the same scale.
 const page = { width: 1088.1445, height: 1450.8594 };
 const scene = { x: 54.98, y: 204.025, size: 981.545, border: 7 };
+const photoFrame = { x: scene.x + scene.border, y: scene.y + scene.border, size: scene.size - 2 * scene.border };
 const group = { width: 712, height: 797, center: 564, bottom: 1134.5 };
 const groundShadow = { x: 176.17, y: 1039.23, width: 762.48, height: 115.84 };
 const caption = { x: 46.1045, firstBaseline: 1295.137, lineHeight: 76, font: "500 69px Wide" };
 const firstLineWords = [1, 3, 1];
+
+export function portraitBounds({ data, width, height }) {
+  let left = width, top = height, right = -1, bottom = -1;
+  let solidLeft = width, solidTop = height, solidRight = -1, solidBottom = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const alpha = data[(y * width + x) * 4 + 3];
+      if (alpha < 24) continue;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+      if (alpha >= 128) {
+        solidLeft = Math.min(solidLeft, x);
+        solidRight = Math.max(solidRight, x);
+        solidTop = Math.min(solidTop, y);
+        solidBottom = Math.max(solidBottom, y);
+      }
+    }
+  }
+  if (right < 0) return null;
+  const bounds = { x: left, y: top, width: right - left + 1, height: bottom - top + 1 };
+  const solidWidth = solidRight - solidLeft + 1, solidHeight = solidBottom - solidTop + 1;
+  if (solidWidth < 3 || solidHeight < 3) return bounds;
+
+  // The cut may sit inside a transparent margin added by the model.
+  const depth = Math.min(3, Math.floor(Math.min(solidWidth, solidHeight) / 2));
+  const clipped = (start, length, stride, inward) => {
+    const minimumRun = Math.max(4, Math.ceil(length * 0.16));
+    let innerRun = 0, edgeRun = 0, longestEdgeRun = 0;
+    for (let i = 0; i <= length; i++) {
+      const pixel = start + i * stride;
+      if (i < length && data[(pixel + inward) * 4 + 3] >= 128) {
+        innerRun++;
+        edgeRun = data[pixel * 4 + 3] >= 128 ? edgeRun + 1 : 0;
+        longestEdgeRun = Math.max(longestEdgeRun, edgeRun);
+      } else {
+        // A rounded edge widens quickly a few pixels inside the silhouette.
+        if (longestEdgeRun >= minimumRun && longestEdgeRun >= innerRun * 0.75) return true;
+        innerRun = edgeRun = longestEdgeRun = 0;
+      }
+    }
+    return false;
+  };
+  return {
+    ...bounds,
+    clippedLeft: clipped(solidTop * width + solidLeft, solidHeight, width, depth),
+    clippedRight: clipped(solidTop * width + solidRight, solidHeight, width, -depth),
+    clippedTop: clipped(solidTop * width + solidLeft, solidWidth, 1, depth * width),
+    clippedBottom: clipped(solidBottom * width + solidLeft, solidWidth, 1, -depth * width),
+  };
+}
 
 function visibleBounds(photo) {
   const width = photo.naturalWidth, height = photo.naturalHeight;
@@ -16,51 +69,27 @@ function visibleBounds(photo) {
   sample.height = Math.max(1, Math.round(height * scale));
   const ctx = sample.getContext("2d", { willReadFrequently: true });
   ctx.drawImage(photo, 0, 0, sample.width, sample.height);
-  const { data } = ctx.getImageData(0, 0, sample.width, sample.height);
-  const { width: sw, height: sh } = sample;
-  // A substantial solid run along the input edge indicates a cropped subject.
-  const clipped = (length, index) => {
-    let run = 0;
-    for (let i = 0; i < length; i++) {
-      run = data[index(i) * 4 + 3] >= 128 ? run + 1 : 0;
-      if (run >= Math.max(3, length * 0.06)) return true;
-    }
-    return false;
-  };
-  let left = sample.width, top = sample.height, right = -1, bottom = -1;
-  for (let y = 0; y < sample.height; y++) {
-    for (let x = 0; x < sample.width; x++) {
-      if (data[(y * sample.width + x) * 4 + 3] < 24) continue;
-      left = Math.min(left, x);
-      right = Math.max(right, x);
-      top = Math.min(top, y);
-      bottom = Math.max(bottom, y);
-    }
-  }
-  if (right < 0) return { x: 0, y: 0, width, height };
+  const bounds = portraitBounds(ctx.getImageData(0, 0, sample.width, sample.height));
+  if (!bounds) return { x: 0, y: 0, width, height };
   const dx = width / sample.width, dy = height / sample.height;
-  return {
-    x: left * dx, y: top * dy,
-    width: (right - left + 1) * dx, height: (bottom - top + 1) * dy,
-    clippedLeft: clipped(sh, i => i * sw),
-    clippedRight: clipped(sh, i => i * sw + sw - 1),
-    clippedTop: clipped(sw, i => i),
-    clippedBottom: clipped(sw, i => (sh - 1) * sw + i),
-  };
+  return { ...bounds, x: bounds.x * dx, y: bounds.y * dy, width: bounds.width * dx, height: bounds.height * dy };
 }
 
-function drawPhoto(ctx, photo, cutout, shadow) {
-  const crop = cutout ? visibleBounds(photo)
-    : { x: 0, y: 0, width: photo.naturalWidth, height: photo.naturalHeight };
-  const inner = scene.size - 2 * scene.border;
-  const frameLeft = scene.x + scene.border, frameTop = scene.y + scene.border;
+export function placeCardPhoto(crop, cutout) {
+  const { x: frameLeft, y: frameTop, size: inner } = photoFrame;
   const frameRight = frameLeft + inner, frameBottom = frameTop + inner;
   const cropped = crop.clippedLeft || crop.clippedRight || crop.clippedTop || crop.clippedBottom;
   const wide = cutout && !cropped && crop.width / crop.height >= 0.75;
   const maxWidth = cropped ? inner : wide ? group.width : inner - 24;
   const maxHeight = cropped ? inner : wide ? group.height : cutout ? 895 : inner - 24;
-  // Align a cropped edge without cutting away a different part of the subject.
-  const scale = Math.min(maxWidth / crop.width, maxHeight / crop.height);
+  const fitScale = Math.min(maxWidth / crop.width, maxHeight / crop.height);
+  const widthScale = inner / crop.width;
+  const headroom = crop.clippedTop ? 0 : inner * 0.015;
+  // On a bust already cut at the bottom, move both side cuts to the frame.
+  // Limit the zoom so at least the upper 60% of the portrait stays visible.
+  const fillSides = crop.clippedLeft && crop.clippedRight && crop.clippedBottom && widthScale > fitScale &&
+    inner - headroom >= crop.height * widthScale * 0.6;
+  const scale = fillSides ? widthScale : fitScale;
   const width = crop.width * scale, height = crop.height * scale;
   const center = cutout ? group.center : scene.x + scene.size / 2;
   const bottom = wide ? group.bottom : cutout ? frameBottom
@@ -68,17 +97,24 @@ function drawPhoto(ctx, photo, cutout, shadow) {
   const x = crop.clippedLeft && !crop.clippedRight ? frameLeft
     : crop.clippedRight && !crop.clippedLeft ? frameRight - width
     : cropped ? frameLeft + (inner - width) / 2 : center - width / 2;
-  const y = crop.clippedTop ? frameTop : bottom - height;
+  const y = fillSides ? frameTop + headroom : crop.clippedTop ? frameTop : bottom - height;
+  return { x, y, width, height, wide };
+}
+
+function drawPhoto(ctx, photo, cutout, shadow) {
+  const crop = cutout ? visibleBounds(photo)
+    : { x: 0, y: 0, width: photo.naturalWidth, height: photo.naturalHeight };
+  const { x, y, width, height, wide } = placeCardPhoto(crop, cutout);
 
   ctx.save();
   ctx.beginPath();
-  ctx.rect(scene.x + scene.border, scene.y + scene.border, inner, inner);
+  ctx.rect(photoFrame.x, photoFrame.y, photoFrame.size, photoFrame.size);
   ctx.clip();
   if (wide) {
     const shadowScale = width / group.width;
     ctx.globalCompositeOperation = "darken";
-    ctx.drawImage(shadow, center + (groundShadow.x - group.center) * shadowScale,
-      bottom + (groundShadow.y - group.bottom) * shadowScale,
+    ctx.drawImage(shadow, group.center + (groundShadow.x - group.center) * shadowScale,
+      group.bottom + (groundShadow.y - group.bottom) * shadowScale,
       groundShadow.width * shadowScale, groundShadow.height * shadowScale);
     ctx.globalCompositeOperation = "source-over";
   }

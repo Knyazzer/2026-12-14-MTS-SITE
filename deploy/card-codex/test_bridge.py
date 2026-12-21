@@ -250,6 +250,18 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn("trimRegion", final)
         self.assertEqual(self.bridge.job(job, image=True), PNG)
 
+    def test_full_photo_can_extend_clipped_sweater_using_the_existing_repair_attempt(self):
+        body = len(PNG).to_bytes(4) + PNG
+        verdict = {"defect": "clothing", "region": [0, 420, 220, 780]}
+        with patch.object(self.bridge, "codex_turn", wraps=self.bridge.codex_turn) as turns:
+            _, final = self.check_review([verdict, None], payload=body)
+        self.assertEqual((final["state"], final["attempts"], final["repairReason"]), ("ready", 2, "clothing"))
+        first, review, repair = turns.call_args_list
+        self.assertIn("Extend only the existing shoulder or sleeve fabric", first.args[2])
+        self.assertTrue(review.kwargs["review"])
+        self.assertIn("finish the clipped sweater", repair.args[2])
+        self.assertEqual(len(repair.args[3]), 2)
+
     def test_initial_mask_mismatch_skips_the_model_review(self):
         job, final = self.check_review([None, None], mismatch=(1,))
         self.assertEqual((final["state"], final["attempt"], final["tokens"]), ("ready", 2, 104))

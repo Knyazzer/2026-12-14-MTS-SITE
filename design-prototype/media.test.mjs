@@ -11,6 +11,56 @@ import { cityPoint, mapRegionOf } from "./map-geography.mjs";
 import {
   applyPortraitAlpha, clearPortraitBackdrop, portraitMatte, portraitSupport, reconcilePortraitBackdrop, protectLowerGarments,
 } from "./card-matte.js";
+import { placeCardPhoto, portraitBounds } from "./postcard.js";
+
+function portraitSample(width, height, occupied) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (occupied(x, y)) data[(y * width + x) * 4 + 3] = 255;
+    }
+  }
+  return { data, width, height };
+}
+
+test("Боковые срезы по краям свитера доходят до рамки даже с прозрачными полями", () => {
+  const bust = portraitSample(126, 160, (x, y) =>
+    ((x - 65) / 23) ** 2 + ((y - 38) / 30) ** 2 < 1 ||
+    (x >= 22 && x <= 108 && y >= 64 && y <= 146));
+  const crop = portraitBounds(bust);
+  assert.deepEqual(crop, { x: 22, y: 9, width: 87, height: 138,
+    clippedLeft: true, clippedRight: true, clippedTop: false, clippedBottom: true });
+  const frame = { x: 61.98, y: 211.025, size: 967.545 };
+  const placement = placeCardPhoto(crop, true);
+  assert.ok(Math.abs(placement.x - frame.x) < 0.001);
+  assert.ok(Math.abs(placement.width - frame.size) < 0.001);
+  assert.ok(Math.abs(placement.width / placement.height - crop.width / crop.height) < 0.001);
+  assert.ok(placement.y > frame.y);
+  assert.ok(placement.y + placement.height > frame.y + frame.size);
+  assert.ok((frame.y + frame.size - placement.y) / placement.height >= 0.6);
+});
+
+test("Узкий портрет и кадр с целым низом остаются внутри рамки", () => {
+  const frame = { x: 61.98, y: 211.025, size: 967.545 };
+  for (const photo of [{ width: 38, height: 126, clippedBottom: true },
+    { width: 87, height: 138, clippedBottom: false }]) {
+    const placement = placeCardPhoto({ ...photo, clippedLeft: true, clippedRight: true }, true);
+    assert.ok(placement.x > frame.x);
+    assert.ok(placement.y >= frame.y - 0.001);
+    assert.ok(placement.y + placement.height <= frame.y + frame.size + 0.001);
+  }
+  const singleCut = placeCardPhoto({ width: 87, height: 138, clippedRight: true }, true);
+  assert.ok(singleCut.x > frame.x);
+  assert.ok(Math.abs(singleCut.x + singleCut.width - frame.x - frame.size) < 0.001);
+});
+
+test("Группа с круглыми контурами сохраняет свободные поля в рамке", () => {
+  const group = portraitSample(120, 88, (x, y) =>
+    [35, 85].some(center => ((x - center) / 19) ** 2 + ((y - 44) / 37) ** 2 < 1));
+  const crop = portraitBounds(group);
+  assert.equal(crop.clippedLeft || crop.clippedRight || crop.clippedTop || crop.clippedBottom, false);
+  assert.equal(placeCardPhoto(crop, true).wide, true);
+});
 
 test("Маска свитера защищает нижнюю одежду двух людей на разных уровнях", () => {
   const width = 8, height = 8;
