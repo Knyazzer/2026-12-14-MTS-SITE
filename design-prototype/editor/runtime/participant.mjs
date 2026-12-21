@@ -16,7 +16,7 @@ import { newWarmPlan, validWarmSolution } from "../warm-rules.mjs";
 import { globePieceCount, legacyGlobePieceCount, newGlobeOrder, validGlobeSolution } from "../globe-rules.mjs";
 import { cardGenerationPath, cardGenerationImagePath, cardGenerationInput, reserveCardGeneration,
   cardGenerationStatus, cardGenerationImage, cardLimitResetAt, cardEntriesRemaining, cardPhotosRemaining, currentCardGeneration,
-  cardGenerationForSave, admitParticipantCard } from "./card-generation.mjs";
+  cardGenerationForSave, admitParticipantCard, cardWindowOpen } from "./card-generation.mjs";
 
 export async function participant(db, context) {
   const { get, all, run, insert, rate } = db;
@@ -113,9 +113,8 @@ export async function participant(db, context) {
     check(path === cardGenerationPath, "Метод не поддерживается", 405);
     if (post && db.pg) await db.lock("admin-roles", true);
     const adminTest = db.pg && await hasAdminRole(get, member.email, initialAdmins);
-    const phase = phaseAt(config);
-    const open = config.preview || (phase >= 6 && phase < 13);
-    const enabled = db.pg && (adminTest && context.cardGenerationAdminEnabled || open && context.cardGenerationEnabled);
+    const enabledFor = (settings) => db.pg &&
+      (adminTest && context.cardGenerationAdminEnabled || cardWindowOpen(settings) && context.cardGenerationEnabled);
     if (!post) {
       const paused = !adminTest && config.cardIntakePaused === true;
       const current = db.pg ? await currentCardGeneration(db, author, Boolean(adminTest)) : null;
@@ -125,12 +124,13 @@ export async function participant(db, context) {
       const cards = adminTest && (await all(`SELECT id,data FROM entries
         WHERE author=? AND kind='cards' AND mime='image/jpeg' AND file IS NOT NULL ORDER BY id DESC`, author))
         .map(row => { const { created, hidden } = JSON.parse(row.data); return { id: row.id, created, hidden: Boolean(hidden) }; });
-      return send({ enabled: Boolean(enabled) && !paused, photoOnly: context.cardPhotoOnly, paused, adminTest: Boolean(adminTest), remaining, current,
+      return send({ enabled: Boolean(enabledFor(config)) && !paused, photoOnly: context.cardPhotoOnly, paused, adminTest: Boolean(adminTest), remaining, current,
         ...(cards ? { cards } : {}) });
     }
     await db.lock("author/" + author);
-    if (!adminTest) await admitParticipantCard(db);
-    check(enabled, open || adminTest ? "Замена одежды пока недоступна" : "Создание открыток сейчас закрыто", open || adminTest ? 503 : 409);
+    const currentConfig = adminTest ? config : await admitParticipantCard(db);
+    if (!adminTest) check(cardWindowOpen(currentConfig), "Создание открыток сейчас закрыто", 409);
+    check(enabledFor(currentConfig), "Замена одежды пока недоступна", 503);
     await rate("card-generation/" + author, 6, 60000);
     const source = cardGenerationInput(b, context.cardPhotoOnly);
     check(!await get("SELECT 1 FROM blocks WHERE author=?", author), "Отправка материалов недоступна", 403);
@@ -452,7 +452,10 @@ export async function participant(db, context) {
   const generation = kind === "cards" && b.generationJob
     ? await cardGenerationForSave(db, author, b.generationJob, Boolean(adminCard)) : null;
   if (generation?.card_entry) return send({ id: Number(generation.card_entry) });
-  if (kind === "cards" && !cardAdmin && !generation) await admitParticipantCard(db);
+  if (kind === "cards" && !cardAdmin && !generation) {
+    await admitParticipantCard(db);
+    check(!(db.pg && accounts), "Сначала отправь фото на обработку в окошке открыток", 409);
+  }
   const email = profile;
   check(member || b.email, "Выберите рабочую почту");
   const currentProfile = member && await withProfileCity(member);

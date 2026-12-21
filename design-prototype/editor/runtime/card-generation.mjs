@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { cardIntakePausedMessage } from "../shared.mjs";
+import { cardIntakePausedMessage, phaseAt } from "../shared.mjs";
 import { check } from "./common.mjs";
 import { stage } from "./operations.mjs";
 import { mergeCardClothing, removeCardBackdrop } from "./card-image.mjs";
@@ -37,13 +37,29 @@ export async function admitParticipantCard(db) {
   // Read after acquiring the lock so an update to intake and a new card are ordered.
   await db.lock(cardIntakeLock, true);
   const { data } = await db.get("SELECT data FROM settings WHERE id=1");
-  checkCardIntake(JSON.parse(data));
+  const config = JSON.parse(data);
+  checkCardIntake(config);
+  return config;
 }
 
-export function generationLimit(value) {
+export function cardWindowOpen(config, now = Date.now()) {
+  const phase = phaseAt(config, now);
+  return config.preview || (phase >= 6 && phase < 13);
+}
+
+function generationLimit(value) {
   const limit = Number(value ?? 0);
   if (!Number.isSafeInteger(limit) || limit < 0 || limit > 100000) throw Error("Проверьте MTS_CARD_GENERATION_LIMIT");
   return limit;
+}
+
+export function cardGenerationPolicy(env, accounts) {
+  const codex = env.MTS_CARD_PROVIDER === "codex";
+  const limit = generationLimit(env.MTS_CARD_GENERATION_LIMIT);
+  return {
+    limit: codex && limit === 0 ? null : limit,
+    enabled: accounts && (codex || (limit > 0 && env.MTS_CARD_GENERATION_ENABLED === "1")),
+  };
 }
 
 function png(data, limit = cardFileLimit) {
@@ -101,7 +117,7 @@ async function counts(db) {
 
 export async function cardGenerationStats(db, limit) {
   const { waiting, running, reserved, spent, uncertain, ready, failed } = await counts(db);
-  return { limit, remaining: Math.max(0, limit - spent - uncertain - reserved),
+  return { limit, remaining: limit === null ? null : Math.max(0, limit - spent - uncertain - reserved),
     reserved, waiting, running, spent, uncertain, ready, failed };
 }
 
@@ -182,7 +198,7 @@ export async function currentCardGeneration(db, author, adminTest, now = Date.no
 export async function reserveCardGeneration(db, {
   author, source, limit, adminTest = false, requestId, layout = {}, retry = false, capacity, now = Date.now(),
 }) {
-  check(db.pg && (adminTest || limit > 0), "Замена одежды пока недоступна", 503);
+  check(db.pg && (adminTest || limit === null || limit > 0), "Замена одежды пока недоступна", 503);
   if (adminTest) check(typeof requestId === "string" && uuid.test(requestId), "Нужен идентификатор теста", 422);
   const reset = adminTest ? 0 : await cardLimitResetAt(db, author);
   now = Math.max(now, reset + 1);
@@ -201,7 +217,8 @@ export async function reserveCardGeneration(db, {
   if (!adminTest) requireCapacity(await cardPhotosRemaining(db, author, reset) > 0, "Твои 5 генераций уже использованы", 429, "CARD_PHOTO_LIMIT");
   const { waiting, running, reserved, spent, uncertain, stored } = await counts(db);
   Object.assign(admission, { waiting, running, stored });
-  if (!adminTest) requireCapacity(limit > spent + uncertain + reserved, "Лимит генераций закончился", 429, "CARD_CAMPAIGN_LIMIT");
+  if (!adminTest && limit !== null)
+    requireCapacity(limit > spent + uncertain + reserved, "Лимит генераций закончился", 429, "CARD_CAMPAIGN_LIMIT");
   requireCapacity(waiting < queueCapacity && waiting + running + stored < mediaCapacity,
     "В очереди пока нет места. Попробуй чуть позже.", 429, "CARD_QUEUE_FULL");
   if (capacity) {

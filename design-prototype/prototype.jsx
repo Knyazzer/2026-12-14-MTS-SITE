@@ -2710,6 +2710,7 @@ function Cards() {
   const savedRemaining = (linked && accountLogin ? s.cardLimitRemaining : undefined) ?? Math.max(0, 5 - total);
   const remaining = Math.min(savedRemaining, access?.remaining ?? 5);
   const checking = connected && !access && !accessError;
+  const unavailable = connected && access && !access.enabled;
   const result = s.cardPreview || (total > count ? s.cards[0] : null);
   effect(() => {
     if (!connected) return;
@@ -2770,11 +2771,11 @@ function Cards() {
         error(failure instanceof DOMException ? "Не удалось открыть снимок. Попробуй другое фото." : failure.message);
     }
   }
-  function make(backup = false) {
+  function make() {
+    if (paused || (connected && !access?.enabled)) return;
     if (!photo) return error("Добавь фотографию");
     if (!yes) return error("Подтверди использование фото в макете");
-    create(selectedFile.current || photo, bg, tx, !backup && jobError,
-      !backup && access?.enabled ? { photoOnly: access.photoOnly } : null);
+    create(selectedFile.current || photo, bg, tx, jobError, connected ? { photoOnly: access.photoOnly } : null);
     document.querySelector("dialog").scrollTop = 0;
   }
   function closeResult() {
@@ -2825,18 +2826,18 @@ function Cards() {
         <p>
           {after ? "Создание открыток завершено." : "Лимит пяти фото исчерпан."}
         </p>
+      ) : unavailable ? (
+        <div className="stack">
+          <p role="status">Обработка фото временно недоступна. Попробуй немного позже.</p>
+          <Btn soft onClick={() => reloadAccess((n) => n + 1)}>Проверить ещё раз</Btn>
+        </div>
       ) : (
         <>
           {fail && (
             <div className="box stack">
               <ErrorText text={s.jobMessage} />
               {photo ? (
-                <div className="row">
-                  <Btn onClick={() => make()}>Повторить</Btn>
-                  {!access?.enabled && <Btn soft onClick={() => make(true)}>
-                    Без ИИ
-                  </Btn>}
-                </div>
+                <Btn onClick={make}>Повторить</Btn>
               ) : (
                 <Btn onClick={() => patch({ job: null })}>Выбрать новое фото</Btn>
               )}
@@ -2912,7 +2913,7 @@ function Cards() {
           {checking && <small role="status">Проверяем доступность обработки…</small>}
           {accessError && <div className="stack"><ErrorText text={accessError} />
             <Btn soft onClick={() => reloadAccess((n) => n + 1)}>Проверить ещё раз</Btn></div>}
-          <Btn disabled={!photo || !yes || checking || Boolean(accessError)} onClick={() => make()}>
+          <Btn disabled={!photo || !yes || checking || Boolean(accessError)} onClick={make}>
             Сделать открытку
           </Btn>
           {!testing && <small>Осталось {remaining} из 5</small>}

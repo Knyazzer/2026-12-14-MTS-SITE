@@ -255,6 +255,9 @@ test("Окошки эфира открывают игры и показываю�
   assert.ok(city >= 0);
   const member = { email: "fixture@mts.ru", first: "Мария", last: "Орлова", city, company: "МТС", verified: true };
   const cards = [{ id: 42, kind: "cards", status: "pending", hasMedia: true, created: Date.now() }];
+  const generated = [];
+  const cardJob = "39172730-5f6b-47b6-abeb-03442620fcda";
+  const fixtureCardImage = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSWQAAAAASUVORK5CYII=", "base64");
   const sequence = [0, 1, 2, 3, 4];
   const warmPlan = Array.from({ length: 3 }, () => ({ target: 0, swaps: [[0, 1], [0, 1], [0, 1], [0, 1]] }));
   const globeOrder = Array.from({ length: 20 }, (_, i) => i);
@@ -313,8 +316,9 @@ test("Окошки эфира открывают игры и показываю�
       case "/local/map-results":
         return route.fulfill({ json: { totals: [{ region: 7, fx: 0, count: 1 }] } });
       case "/local/entry": {
-        const { text, kind, round } = request.postDataJSON();
+        const { text, kind, round, generationJob } = request.postDataJSON();
         if (kind === "cards") {
+          assert.equal(generationJob, cardJob);
           cards.unshift({ id: 48, kind, status: "pending", hasMedia: true, created: Date.now() });
           return route.fulfill({ json: { id: 48 } });
         }
@@ -324,10 +328,19 @@ test("Окошки эфира открывают игры и показываю�
       }
       case "/local/media/42":
       case "/local/media/48":
-        return route.fulfill({ status: 200, contentType: "image/png",
-          body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSWQAAAAASUVORK5CYII=", "base64") });
+      case "/local/card-generation/image":
+        return route.fulfill({ status: 200, contentType: "image/png", body: fixtureCardImage });
       case "/local/card-generation":
-        return route.fulfill({ json: { enabled: cardAI && !cardIntakePaused, paused: cardIntakePaused, remaining: 5, current: null } });
+        if (request.method() === "POST") {
+          const { consent, mask, photo } = request.postDataJSON();
+          assert.equal(consent, true);
+          assert.equal(mask, undefined);
+          assert.match(photo, /^data:image\/png;base64,/);
+          generated.push(cardJob);
+          return route.fulfill({ json: { id: cardJob, state: "ready", waitMs: 0, generationMs: 1000 } });
+        }
+        return route.fulfill({ json: { enabled: cardAI && !cardIntakePaused, photoOnly: true,
+          paused: cardIntakePaused, remaining: 5, current: null } });
       case "/local/card-hide": {
         const { id, hidden } = request.postDataJSON();
         const card = cards.find(item => item.id === id);
@@ -477,11 +490,19 @@ test("Окошки эфира открывают игры и показываю�
 
   cardAI = false;
   await visit(6);
+  const unavailableDoor = await openDoor(6);
+  await unavailableDoor.getByText("Обработка фото временно недоступна. Попробуй немного позже.", { exact: true }).waitFor();
+  assert.equal(await unavailableDoor.getByRole("button", { name: "Сделать открытку" }).count(), 0);
+  assert.equal(generated.length, 0);
+
+  cardAI = true;
+  await visit(6);
   const editor = await openDoor(6);
   await editor.getByRole("button", { name: "Использовать демофото" }).click();
   await editor.getByRole("checkbox").check();
   await editor.getByRole("button", { name: "Сделать открытку" }).click();
   await editor.getByRole("heading", { name: "Открытка готова!" }).waitFor();
+  assert.deepEqual(generated, [cardJob]);
   await editor.getByRole("button", { name: "Скрыть открытку", exact: true }).click();
   await editor.getByRole("button", { name: /Загрузить фото/ }).waitFor();
   assert.equal(await editor.getByRole("checkbox").isChecked(), false);

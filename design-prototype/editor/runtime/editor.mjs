@@ -13,7 +13,7 @@ import { operationId } from "./operations.mjs";
 import { uniSenderJobId } from "./unisender.mjs";
 import { listUsers } from "./user-search.mjs";
 import { registrationStatistics } from "./company-statistics.mjs";
-import { cardGenerationStats, cardIntakeLock, cardLimitResetAt } from "./card-generation.mjs";
+import { cardGenerationStats, cardIntakeLock, cardLimitResetAt, cardWindowOpen } from "./card-generation.mjs";
 
 export async function editor(db, context) {
   const { get, all, run, insert } = db;
@@ -39,7 +39,8 @@ export async function editor(db, context) {
   if (!post && path === "/admin/api/card-generation") {
     const paused = config.cardIntakePaused === true;
     return send({ ...await cardGenerationStats(db, context.cardGenerationLimit),
-      paused, enabled: db.pg && context.cardGenerationEnabled && !paused, adminEnabled: db.pg && context.cardGenerationAdminEnabled });
+      paused, enabled: db.pg && context.cardGenerationEnabled && cardWindowOpen(config) && !paused,
+      adminEnabled: db.pg && context.cardGenerationAdminEnabled });
   }
   if (post && path === "/admin/api/card-intake") {
     await db.lock("admin-roles", true);
@@ -56,7 +57,7 @@ export async function editor(db, context) {
       await run("UPDATE settings SET data=? WHERE id=1", JSON.stringify(current));
       await audit(b.paused ? "card-intake-pause" : "card-intake-resume");
     }
-    return send({ paused: b.paused, enabled: db.pg && context.cardGenerationEnabled && !b.paused });
+    return send({ paused: b.paused, enabled: db.pg && context.cardGenerationEnabled && cardWindowOpen(current) && !b.paused });
   }
   if (post && path === "/admin/api/user-reset-card-limit") {
     await db.lock("admin-roles");

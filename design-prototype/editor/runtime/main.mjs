@@ -7,7 +7,7 @@ import { createMailSender, startWorker, maintain } from "./mail.mjs";
 import { startDeliveryReports } from "./mail-delivery-report.mjs";
 import { connect, diagnostics } from "./services.mjs";
 import { configuredAdmins } from "./auth.mjs";
-import { defaultCardConcurrency, generationLimit, pruneCardGenerations, reportCardCleanup, startCardGenerationWorker } from "./card-generation.mjs";
+import { defaultCardConcurrency, cardGenerationPolicy, pruneCardGenerations, reportCardCleanup, startCardGenerationWorker } from "./card-generation.mjs";
 import { createIdeogramRenderer } from "./ideogram.mjs";
 import { cardAccountServer, codexConcurrency, createCardAccountClient, createCardCapacityClient,
   createCardCodexBridge, createCardImageDeleteClient } from "./card-codex.mjs";
@@ -29,7 +29,7 @@ async function start() {
     throw Error("Укажите MTS_ADMIN_EMAILS для единого входа администраторов");
   const key = env.MTS_MAIL_KEY;
   if (accounts && ["api", "worker"].includes(role) && !/^[0-9a-f]{64}$/i.test(key ?? "")) throw Error("Проверьте ключ очереди");
-  const cardGenerationLimit = generationLimit(env.MTS_CARD_GENERATION_LIMIT);
+  const cardPolicy = cardGenerationPolicy(env, accounts);
   const codexProvider = env.MTS_CARD_PROVIDER === "codex";
   const cardBridge = role === "card-worker" && codexProvider ? createCardCodexBridge(env.MTS_CARD_CODEX_BRIDGE_KEY) : null;
   const cardConcurrency = cardBridge ? codexConcurrency(env.MTS_CARD_CODEX_CONCURRENCY) : defaultCardConcurrency;
@@ -44,7 +44,7 @@ async function start() {
       cardAccount,
       cardCapacity: codexProvider ? createCardCapacityClient(env.MTS_CARD_CODEX_CONTROL_KEY) : null,
       deleteCardImage: codexProvider ? createCardImageDeleteClient(env.MTS_CARD_CODEX_CONTROL_KEY) : null,
-      cardGenerationLimit, cardGenerationEnabled: accounts && cardGenerationLimit > 0 && env.MTS_CARD_GENERATION_ENABLED === "1",
+      cardGenerationLimit: cardPolicy.limit, cardGenerationEnabled: cardPolicy.enabled,
       cardGenerationAdminEnabled: accounts && codexProvider,
       cardPhotoOnly: codexProvider,
     });

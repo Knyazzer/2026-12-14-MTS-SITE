@@ -8,7 +8,7 @@ import { editorServer } from "../server.mjs";
 import { digest } from "./common.mjs";
 import { diagnostics, instrumentation } from "./services.mjs";
 import { mergeCardClothing, removeCardBackdrop } from "./card-image.mjs";
-import { cardGenerationInput, cardPhotosRemaining } from "./card-generation.mjs";
+import { cardGenerationInput, cardGenerationPolicy, cardPhotosRemaining, cardWindowOpen } from "./card-generation.mjs";
 import { createCardCodexBridge } from "./card-codex.mjs";
 import { saveMedia } from "../../download.js";
 
@@ -31,6 +31,18 @@ test("Сброс личного лимита не удаляет платные 
     assert.equal(await cardPhotosRemaining(db, "first"), 4);
     assert.equal(sqlite.prepare("SELECT count(*) AS n FROM card_generation_jobs WHERE NOT admin_test AND charge<>'none'").get().n, 7);
   } finally { sqlite.close(); }
+});
+
+test("Codex открывается по расписанию шестого окошка даже с прежними нулевыми настройками", () => {
+  const env = { MTS_CARD_PROVIDER: "codex", MTS_CARD_GENERATION_ENABLED: "0", MTS_CARD_GENERATION_LIMIT: "0" };
+  assert.deepEqual(cardGenerationPolicy(env, true), { enabled: true, limit: null });
+  assert.deepEqual(cardGenerationPolicy({ ...env, MTS_CARD_GENERATION_LIMIT: "50" }, true), { enabled: true, limit: 50 });
+  assert.equal(cardGenerationPolicy(env, false).enabled, false);
+  assert.equal(cardGenerationPolicy({ ...env, MTS_CARD_PROVIDER: "ideogram" }, true).enabled, false);
+  const config = { start: "2026-12-01", date: "2026-12-08", time: "12:00" };
+  assert.equal(cardWindowOpen(config, Date.parse("2026-12-05T23:59:59+03:00")), false);
+  assert.equal(cardWindowOpen(config, Date.parse("2026-12-06T00:00:00+03:00")), true);
+  assert.equal(cardWindowOpen(config, Date.parse("2026-12-08T16:00:00+03:00")), false);
 });
 
 test("Склейка использует цвет новой одежды на полупрозрачном крае и закрывает мелкий разрыв", async () => {

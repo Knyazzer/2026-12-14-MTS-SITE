@@ -24,7 +24,7 @@ import { applyMailDelivery } from "./mail-webhook.mjs";
 import { parseDeliveryReport } from "./mail-delivery-report.mjs";
 import { participantMail } from "../participant-code-mail.mjs";
 import { moscowDay } from "../daily-report.mjs";
-import { packCardGeneration, processCardGenerations, reserveCardGeneration } from "./card-generation.mjs";
+import { cardGenerationPolicy, cardWindowOpen, packCardGeneration, processCardGenerations, reserveCardGeneration } from "./card-generation.mjs";
 
 const origin = "https://mts.test";
 const host = "mts.test";
@@ -128,8 +128,12 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
     return { enabled: true, active: null, pending: action === "connect" ? { state: "starting" } : null };
   };
   const removedImages = [];
+  const policy = cardGenerationPolicy({
+    MTS_CARD_PROVIDER: "codex", MTS_CARD_GENERATION_ENABLED: "0", MTS_CARD_GENERATION_LIMIT: "0",
+  }, true);
   const api = editorServer(null, { publicOrigin: origin, accounts: true, store, initialAdmins,
     mailWebhookKey, metrics: deps.metrics, cardAccount, cardGenerationAdminEnabled: true, cardPhotoOnly: true,
+    cardGenerationLimit: policy.limit, cardGenerationEnabled: policy.enabled,
     deleteCardImage: async (jobId) => { removedImages.push(jobId); } });
   const port = await listen(api);
   cleanups.push(() => api.close());
@@ -137,8 +141,8 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const originalAdmin = client(port, { radioMember: legacySession });
   assert.deepEqual(await originalAdmin.send("/admin/api/session"), { login: legacy.email });
   assert.deepEqual(await originalAdmin.send("/admin/api/card-generation"), {
-    limit: 0, remaining: 0, reserved: 0, waiting: 0, running: 0, spent: 0, uncertain: 0, ready: 0, failed: 0,
-    paused: false, enabled: false, adminEnabled: true,
+    limit: null, remaining: null, reserved: 0, waiting: 0, running: 0, spent: 0, uncertain: 0, ready: 0, failed: 0,
+    paused: false, enabled: Boolean(cardWindowOpen((await originalAdmin.state()).config)), adminEnabled: true,
   });
   await guest.send("/admin/api/card-generation", undefined, 401);
   await guest.send("/admin/api/card-account", { action: "connect" }, 401);
@@ -155,7 +159,7 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const originalRequest = { photo: photoRequest.photo, consent: true, bg: 1, tx: 2 };
   const onWhite = await sharp({ create: { width: 48, height: 48, channels: 3, background: "#ffffff" } })
     .composite([{ input: edited, left: 8, top: 8 }]).png().toBuffer();
-  await guest.send("/local/card-generation", photoRequest, 503);
+  await guest.send("/local/card-generation", undefined, 401);
   assert.equal((await originalAdmin.send("/local/card-generation")).adminTest, true);
   assert.equal((await originalAdmin.send("/local/card-generation")).photoOnly, true);
   const jpg = await sharp(edited).jpeg().toBuffer();
@@ -274,9 +278,19 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   await admin.state();
   assert.equal((await admin.send("/local/account-login", { email: "second@mts.ru", password: "012345" })).member.admin, true);
   const cardAuthor = createHash("sha256").update("participant/first@mts.ru").digest("hex");
-  const participantJob = await store.transaction(false, (db) => reserveCardGeneration(db, {
-    author: cardAuthor, source: packCardGeneration(photo, mask), limit: 10, layout: { bg: 1, tx: 2 },
-  }));
+  const initialCardSettings = await admin.send("/admin/api/state");
+  const scheduled = { ...initialCardSettings.config, start: day(-4), date: day(2), preview: false };
+  await admin.send("/admin/api/settings", { config: scheduled, version: initialCardSettings.version });
+  assert.equal((await a.state()).phase, 5);
+  assert.equal((await a.send("/local/card-generation")).enabled, false);
+  await a.send("/local/card-generation", photoRequest, 409);
+  await admin.send("/admin/api/settings", {
+    config: { ...scheduled, start: day(-5) }, version: initialCardSettings.version + 1,
+  });
+  assert.equal((await a.state()).phase, 6);
+  assert.equal((await a.send("/local/card-generation")).enabled, true);
+  assert.equal((await admin.send("/admin/api/card-generation")).enabled, true);
+  const participantJob = await a.send("/local/card-generation", photoRequest, 202);
   const intakePath = "/admin/api/card-intake";
   const pauseKey = randomUUID();
   const pauseSettingsVersion = (await admin.send("/admin/api/state")).version;
@@ -326,10 +340,16 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await a.state()).mine.find(item => item.id === restored.id).hidden, false);
   assert.equal((await a.send("/local/card-generation?job=" + participantJob.id)).cardHidden, undefined);
   await a.send(hidePath, { ...hiddenCard, hidden: false }, 409, hideKey);
-  await admin.send(intakePath, { paused: false });
+  assert.deepEqual(await admin.send(intakePath, { paused: false }), { paused: false, enabled: true });
   await admin.send(intakePath, { paused: true }, 200, pauseKey);
   assert.equal((await a.state()).config.cardIntakePaused, false);
-  await a.send("/local/entry", card);
+  assert.equal((await a.send("/local/card-generation")).enabled, true);
+  await a.send("/local/entry", card, 409);
+  const resumedJob = await a.send("/local/card-generation", originalRequest, 202);
+  assert.equal(await processCardGenerations({ store, concurrency: 1, render: async () => onWhite }), 1);
+  await a.send("/local/entry", { ...card, generationJob: resumedJob.id });
+  const cardSettingsAfterResume = await admin.send("/admin/api/state");
+  await admin.send("/admin/api/settings", { config: initialCardSettings.config, version: cardSettingsAfterResume.version });
   await a.send("/admin/api/users", undefined, 401);
   await a.send("/admin/api/user-role", { email: "first@mts.ru", action: "grant" }, 401);
   assert.deepEqual(await admin.send("/admin/api/users"), { total: 3, page: 1, pages: 1, users: [

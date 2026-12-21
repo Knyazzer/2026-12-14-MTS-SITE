@@ -44,8 +44,8 @@ docker compose -p mts-runtime-test -f deploy/runtime/test.yaml down
 | MTS_PARTICIPANT_UNISENDER_BACKEND_ID | Backend UniSender Go для каждого запроса Web API. Для Радио МТС используйте `54357`. Ключ API берётся из пароля существующего SMTP URL. Пустое значение выбирает SMTP |
 | MTS_UNISENDER_WEBHOOK_KEY | Опциональный ключ проекта UniSender Go для проверки подписи уведомлений о доставке. Передаётся только в API через закрытый env |
 | MTS_MAIL_QUEUE_LIMIT, MTS_MAIL_CONCURRENCY, MTS_MAIL_PER_SECOND | Начальные ограничения 2000, 8 и 10. Увеличивать по подтверждённым лимитам провайдера |
-| MTS_CARD_GENERATION_LIMIT | Число платных генераций кампании. По умолчанию 0. Остаток виден в админке в разделе «Статистика». |
-| MTS_CARD_GENERATION_ENABLED | Значение 1 разрешает API приём подготовленных фото и масок от подтверждённых участников. По умолчанию 0. |
+| MTS_CARD_GENERATION_LIMIT | Необязательный общий лимит генераций для Codex. При 0 действуют лимит участника и ограничения очереди и сервиса. Для Ideogram нужен положительный лимит. |
+| MTS_CARD_GENERATION_ENABLED | Для Ideogram значение 1 включает приём фото. При выборе Codex участникам доступна генерация по расписанию окошка №6. Админская пауза закрывает приём новых заданий участников и сохраняет тестовый доступ администраторов. |
 | MTS_IDEOGRAM_API_KEY | Ключ проекта в закрытом файле окружения. Получает только `card-worker`. |
 | MTS_CARD_PROVIDER | `ideogram` по умолчанию. `codex` включает обработчик Codex и управление аккаунтом у начальных администраторов. |
 | MTS_CARD_CODEX_BRIDGE_KEY | Секрет связи worker с VPS генерации. Получает только `card-worker`. |
