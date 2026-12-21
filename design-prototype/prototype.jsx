@@ -2868,17 +2868,19 @@ function Cards() {
               <p>Один человек или компания до 7 человек. JPEG или PNG до 10 МБ</p>
             </div>
           </button>
-          <button
-            className="link demoPhoto"
-            onClick={() => {
-              loadVersion.current++;
-              selectedFile.current = null;
-              usePhoto(ART["img/studio.webp"]);
-              error("");
-            }}
-          >
-            Использовать демофото
-          </button>
+          {staff && (
+            <button
+              className="link demoPhoto"
+              onClick={() => {
+                loadVersion.current++;
+                selectedFile.current = null;
+                usePhoto(ART["img/studio.webp"]);
+                error("");
+              }}
+            >
+              Использовать демофото
+            </button>
+          )}
           <h4>Фон</h4>
           <div className="trio cardBackgrounds">
             {backgrounds.map((b, i) => (
