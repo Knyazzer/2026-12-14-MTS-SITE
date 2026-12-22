@@ -350,7 +350,7 @@ function App() {
     stop();
     down(false);
     mode(v);
-    grow(v >= 8 && v <= 12);
+    grow(false);
     if (open) {
       if (typeof open === "number") visit(open);
       else go(open);
@@ -635,9 +635,8 @@ function HomePage() {
     phase,
   } = useDemo();
   const canAdmin = s.user.verified && s.user.admin;
-  const promoted = broadcastDay || big;
   return (
-    <div className={"layout " + (live ? "live " : "") + (promoted ? "expanded " : "") + (broadcastDay ? "broadcastDay " : "") + (big ? "manualExpanded" : "")}>
+    <div className={"layout " + (live ? "live " : "") + (big ? "expanded " : "") + (broadcastDay ? "broadcastDay" : "")}>
       <header className={canAdmin || adminPreview ? "staffHeader" : undefined}>
         <img className="logo" src={kv("mts-logo")} alt="МТС" />
         <Btn soft styleName="guide" onClick={() => go("how")}>
@@ -672,37 +671,29 @@ function HomePage() {
       </header>
       {adminPreview && <p className="staffPreviewNote">Тестовые действия остаются в предпросмотре.</p>}
       <div className="broadcastLayout">
-        {broadcastDay ? (
-          <>
-            <div className="broadcastTop">
-              <div className="advent"><CalendarHeading /></div>
-              <aside>
-                <div className="panel videoBox"><VideoDetails /></div>
-                <RadioBar />
-              </aside>
+        {big && <div className="expandedVid" aria-hidden="true" />}
+        <main>
+          <Calendar key={phase} />
+          <aside id="broadcast">
+            <div className="panel videoBox">
+              <Broadcast />
+              <div className="videoDetails">
+                <strong>
+                  Видеотрансляция&nbsp;—{" "}
+                  {new Date(config.date + "T00:00:00+03:00").toLocaleDateString("ru-RU", {
+                    day: "numeric", month: "long", timeZone: "Europe/Moscow",
+                  }).replace(" ", "\u00a0")}
+                </strong>
+                <Btn onClick={() => go("air")}>
+                  <Mic />
+                  Хочу в эфир
+                </Btn>
+              </div>
             </div>
-            <div className="broadcastScreen"><Broadcast /></div>
-            <main>
-              <Calendar key={phase} hideHeading />
-              <aside id="broadcast">{config.chat && <Chat />}</aside>
-            </main>
-          </>
-        ) : (
-          <>
-            {promoted && <div className="expandedVid" aria-hidden="true" />}
-            <main>
-              <Calendar key={phase} />
-              <aside id="broadcast">
-                <div className="panel videoBox">
-                  <Broadcast />
-                  <VideoDetails />
-                </div>
-                <RadioBar />
-                {config.chat && <Chat />}
-              </aside>
-            </main>
-          </>
-        )}
+            <RadioBar />
+            {config.chat && <Chat />}
+          </aside>
+        </main>
       </div>
       <footer>
         <Btn soft onClick={() => go("how")}>Как участвовать</Btn>Новогодний радиоэфир <span>·</span>
@@ -714,30 +705,7 @@ function HomePage() {
     </div>
   );
 }
-function VideoDetails() {
-  const { portal: { config }, go } = useDemo();
-  return (
-    <div className="videoDetails">
-      <strong>
-        Видеотрансляция&nbsp;—{" "}
-        {new Date(config.date + "T00:00:00+03:00").toLocaleDateString("ru-RU", {
-          day: "numeric", month: "long", timeZone: "Europe/Moscow",
-        }).replace(" ", "\u00a0")}
-      </strong>
-      <Btn onClick={() => go("air")}>
-        <Mic />
-        Хочу в эфир
-      </Btn>
-    </div>
-  );
-}
-function CalendarHeading() {
-  return <>
-    <h1>Новогодняя<br />распаковка</h1>
-    <p>Заходи каждый день и открывай новое окошко!</p>
-  </>;
-}
-function Calendar({ hideHeading = false }) {
+function Calendar() {
   let { phase, s, available, closed, visit, notify } = useDemo();
   let [feature, show] = state(phase > 0 && phase <= 12 ? phase : 1),
     [active, turn] = state(0),
@@ -829,7 +797,8 @@ function Calendar({ hideHeading = false }) {
   }
   return (
     <section className="advent">
-      {!hideHeading && <CalendarHeading />}
+      <h1>Новогодняя<br />распаковка</h1>
+      <p>Заходи каждый день и открывай новое окошко!</p>
       <div
         className="feature"
         onTouchStart={(e) => {

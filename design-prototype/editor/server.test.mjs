@@ -609,7 +609,7 @@ test("Этапы по московскому времени", () => {
   }
   assert.equal(phaseAt({ ...c, final: true }, Date.parse("2026-12-23T08:45:00Z")), 11);
 });
-test("Видеоплеер переносится наверх в 00:00:01 МСК в день эфира", () => {
+test("Видеоплеер увеличивается в 00:00:01 МСК в день эфира", () => {
   const config = { ...defaults, preview: false };
   assert.equal(broadcastLayoutStart(config), Date.parse("2026-12-23T00:00:01+03:00"));
   assert.equal(phaseAt(config, broadcastLayoutStart(config)), 7);
