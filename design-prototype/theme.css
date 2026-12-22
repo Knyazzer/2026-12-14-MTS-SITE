@@ -3001,6 +3001,18 @@ dialog {
   margin-top: 15px;
 }
 /* Keep the usual calendar/sidebar layout on broadcast day. */
+.broadcastDay .videoDetails strong {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.broadcastDay .chat {
+  min-height: 420px;
+}
+@media (max-width: 1000px) {
+  .broadcastDay .chat {
+    height: 480px;
+  }
+}
 @media (min-width: 761px) {
   .broadcastDay:not(.expanded) .videoBox {
     flex-wrap: wrap;
@@ -3011,12 +3023,22 @@ dialog {
   }
   .broadcastDay:not(.expanded) .videoDetails {
     flex: 1 1 160px;
+    min-width: min-content;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
   }
 }
 @media (min-width: 1001px) {
-  .broadcastDay:not(.expanded) main {
+  .broadcastDay main {
+    --standardMainHeight: max(560px, calc(var(--c) * 3.17 + 150px), min(calc(100dvh - 120px), calc(var(--c) * 3.17 + 250px)));
     height: auto;
-    min-height: max(560px, calc(var(--c) * 3.17 + 150px), min(calc(100dvh - 120px), calc(var(--c) * 3.17 + 250px)));
+    min-height: var(--standardMainHeight);
+  }
+  .broadcastDay main .advent {
+    align-self: start;
+    min-height: calc(var(--standardMainHeight) - 18px);
   }
 }
 @media (min-width: 1001px) and (max-width: 1439px) {
