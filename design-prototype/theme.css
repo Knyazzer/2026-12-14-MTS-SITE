@@ -1467,9 +1467,11 @@ dialog::-webkit-scrollbar {
   min-height: 110px;
   resize: vertical;
 }
-.line :is(input, select, textarea):focus,
-.chatForm input:focus {
+.line :is(input, select, textarea):focus {
   border-color: var(--control-focus);
+}
+.chatForm input:focus {
+  border-color: var(--red);
 }
 .line [aria-invalid="true"] {
   border-color: var(--error-ink);
@@ -1576,6 +1578,7 @@ dialog::-webkit-scrollbar {
   border-color: var(--control-focus);
 }
 @media (forced-colors: none) {
+  .chatForm input:focus-visible,
   .songTitleField .line input:focus-visible,
   .storyForm .line :is(input, select, textarea):focus-visible,
   .roundForm .line input:focus-visible,
