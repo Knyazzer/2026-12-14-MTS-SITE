@@ -56,7 +56,10 @@ function client(port, jar = {}) {
       const [k, v] = value.split(";")[0].split("=");
       jar[k] = v;
     }
-    assert.equal(response.statusCode, expected, path + " expected " + expected + " received " + response.statusCode);
+    assert.ok([expected].flat().includes(response.statusCode), path + " expected " + expected + " received " + response.statusCode);
+    if (response.statusCode === 429 && path === "/local/entry") {
+      assert.equal(Number(response.headers["retry-after"]), JSON.parse(Buffer.concat(chunks).toString()).retryAfterSeconds);
+    }
     if (response.headers["content-type"] === "application/pdf") return Buffer.concat(chunks);
     return JSON.parse(Buffer.concat(chunks).toString());
   }
@@ -590,11 +593,23 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   await replayClosed;
   const chat = { kind: "chat", text: "Сообщение для проверки" };
   const id = randomUUID();
+  let chatVersion = (await admin.send("/admin/api/state")).version;
+  const setChatMode = async mode => {
+    const saved = await admin.send("/admin/api/chat-mode", { version: chatVersion, mode });
+    chatVersion = saved.version;
+  };
+  await guest.send("/admin/api/chat-mode", { version: chatVersion, mode: "paused" }, 401);
+  await admin.send("/admin/api/chat-mode", { version: chatVersion, mode: 10 }, 422);
+  await setChatMode(30);
+  await admin.send("/admin/api/chat-mode", { version: chatVersion - 1, mode: 0 }, 409);
   const post = () => a.send("/local/entry", chat, 200, id);
   const results = await Promise.all([post(), post()]);
   assert.equal(results[0].id, results[1].id);
   assert.ok(Number.isSafeInteger(results[0].id) && results[0].id > 0);
   await a.send("/local/entry", { ...chat, text: "Другой текст" }, 409, id);
+  const slow = await a.send("/local/entry", chat, 429);
+  assert.equal(slow.code, "CHAT_SLOW");
+  assert.ok(slow.retryAfterSeconds > 0 && slow.retryAfterSeconds <= 30);
   await until(() => studio.events().some(e => e.type === "update"), "editor notification");
   assert.equal((await pool.query("SELECT 1 FROM entries WHERE kind='chat'")).rowCount, 1);
   await until(() => second.events().some(e => e.type === "chat"), "chat delivery without redis");
@@ -603,6 +618,11 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal(first.events().find(e => e.type === "chat").mine, true);
   assert.equal(spectator.events().some(e => e.type === "chat"), false);
   assert.doesNotMatch(JSON.stringify(second.messages), /@mts|_author|_reader|Автор/);
+  await setChatMode("paused");
+  await until(() => second.events().some(e => e.type === "chatMode" && e.mode === "paused"), "live pause");
+  assert.equal((await other.send("/local/entry", chat, 409)).code, "CHAT_PAUSED");
+  assert.equal((await post()).id, results[0].id);
+  assert.equal((await other.state()).chat.length, 1);
   const cursor = second.messages.at(-1).cursor;
   second.socket.close();
   await once(second.socket, "close");
@@ -611,6 +631,12 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const next = await subscribe(wsPort, other, { ...(await other.state()).stream, cursor });
   assert.deepEqual(next.events().filter(e => e.type === "chat").map(e => e.text), ["Пропущенное"]);
   assert.equal(next.events().find(e => e.type === "chat").name, "Модератор");
+  await setChatMode(30);
+  const simultaneous = await Promise.all(["Первая вкладка", "Вторая вкладка"].map(text =>
+    other.send("/local/entry", { ...chat, text }, [200, 429])));
+  assert.equal(simultaneous.filter(item => item.code === "CHAT_SLOW").length, 1);
+  assert.equal(simultaneous.filter(item => item.id).length, 1);
+  await setChatMode(0);
   await admin.send("/admin/api/edit", { id: results[0].id, action: "status", status: "rejected", rev: 0 });
   await until(() => next.events().some(e => e.type === "hideChat" && e.id === results[0].id), "chat deletion");
   assert.ok(!(await a.state()).chat.some(item => item.id === results[0].id));
@@ -620,10 +646,17 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const invalid = await subscribe(wsPort, other, { ...(await other.state()).stream, cursor: 999999 });
   assert.equal(invalid.messages[0].type, "reset");
   const answer = { kind: "answers", text: "Тест", round: 8 };
-  await a.send("/local/entry", answer);
+  const beforeAnswer = await a.state();
+  const accepted = await a.send("/local/entry", answer);
   await a.send("/local/entry", answer, 422);
   await until(() => first.events().some(e => e.type === "mine"), "personal event");
   assert.equal(next.events().some(e => e.type === "mine"), false);
+  const own = first.events().find(e => e.answer?.id === accepted.id);
+  assert.ok(own);
+  assert.equal(updateSnapshot(beforeAnswer, [own, own]), false);
+  assert.deepEqual(beforeAnswer.mine.filter(item => item.id === accepted.id),
+    (await a.state()).mine.filter(item => item.id === accepted.id));
+  assert.doesNotMatch(JSON.stringify(own), /@mts|_author|email|first|last/);
   const story = await a.send("/local/entry", { kind: "stories", category: topics[0],
     text: "Команда помогла завершить большой проект в срок." });
   await admin.send("/admin/api/edit", { id: story.id, action: "status", status: "approved", rev: 0 });
@@ -704,6 +737,10 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.equal((await fetch(base + "/health/ready")).status, 200);
   const output = await (await fetch(base + "/metrics")).text();
   assert.match(output, /mts_write_seconds_count/);
+  for (const [name, count] of Object.entries({ chat_accepted: 2, chat_replay: 2, chat_slow: 2, chat_paused: 1 })) {
+    const line = output.split("\n").find(row => row.startsWith("mts_" + name + "_total{"));
+    assert.equal(Number(line?.split(" ").at(-1)), count, name);
+  }
   const operationTotal = (name, stage, result) => output.split("\n").find((line) => line.startsWith("mts_operation_total{") &&
     line.includes(`operation="${name}"`) && line.includes(`stage="${stage}"`) && line.includes(`result="${result}"`));
   assert.match(operationTotal("card_generate", "browser", "failed") ?? "", / 1$/);

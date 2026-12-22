@@ -26,6 +26,24 @@ function group(rows) {
   return audiences;
 }
 
+// Most live participants see the same page. Serialize that projection once.
+// Authors, voters, private recipients and partial replays use individual projections.
+function commonPage(rows, cursor, groups) {
+  const events = [], personal = new Set();
+  for (const { audience, payload } of rows) {
+    if (audience !== "public" && audience !== "participants") continue;
+    if (payload._author !== undefined) personal.add(payload._author);
+    if (payload._reader !== undefined) personal.add(payload._reader);
+    events.push(project(payload, {}));
+  }
+  const bytes = Buffer.from(JSON.stringify({ type: "batch", cursor, events }));
+  return {
+    bytes, empty: !events.length,
+    matches: ({ id, cursor: from }) => from === cursor - rows.length && !id.admin && id.canParticipate &&
+      !personal.has(id.author) && !personal.has(id.reader) && !groups.has("user:" + id.author),
+  };
+}
+
 const expired = (id) => id.expires != null && Number(id.expires) <= Date.now();
 
 export async function startGateway({ pool, redis, origin, accounts, initialAdmins = new Set(), metrics }) {
@@ -37,6 +55,7 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
   const { get } = postgresQueries(pool);
   const presence = "mts:presence:" + randomUUID();
   let stopped = false, active, requested = false, joining = 0;
+  let nextFanout = 0, pendingWake;
 
   function reset(client) {
     const { ws } = client;
@@ -46,12 +65,13 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
     ws.close(4001, "snapshot");
   }
 
-  function deliver(client, groups, cursor) {
+  function deliver(client, groups, cursor, common) {
     const { ws, id } = client;
-    if (ws.readyState !== WebSocket.OPEN || client.cursor > cursor) return;
+    if (ws.readyState !== WebSocket.OPEN || client.cursor > cursor || (client.cursor === cursor && client.sent)) return;
     const since = (name) => groups.get(name)?.some(row => Number(row.seq) > client.cursor);
     if (expired(id) || since("revalidate") || (id.revocation && since(id.revocation)) ||
         (id.memberHash && since("revoke:" + id.memberHash))) return reset(client);
+    if (common?.matches(client)) return transmit(client, cursor, common.bytes, common.empty);
     const visible = groups.get("public") || [];
     const streams = [visible];
     if (id.admin) streams.push(groups.get("admin"));
@@ -60,13 +80,17 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
       if (id.author) streams.push(groups.get("user:" + id.author));
     }
     const rows = streams.filter(Boolean).flat().filter(row => Number(row.seq) > client.cursor);
-    const now = Date.now();
     const events = rows.sort((a, b) => a.seq - b.seq).map(row => project(row.payload, id));
+    transmit(client, cursor, Buffer.from(JSON.stringify({ type: "batch", cursor, events })), !events.length);
+  }
+
+  function transmit(client, cursor, bytes, empty) {
+    const { ws } = client;
+    const now = Date.now();
     client.cursor = cursor;
-    if (!events.length && now - client.sent < 10000) return;
-    const text = JSON.stringify({ type: "batch", cursor, events });
-    if (Buffer.byteLength(text) > maxBuffer) return reset(client);
-    if (Buffer.byteLength(text) + ws.bufferedAmount > maxBuffer ||
+    if (empty && now - client.sent < 10000) return;
+    if (bytes.length > maxBuffer) return reset(client);
+    if (bytes.length + ws.bufferedAmount > maxBuffer ||
         (ws.bufferedAmount && now - client.flushed > 15000)) {
       metrics?.inc("ws_slow_clients");
       ws.terminate();
@@ -74,7 +98,7 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
     }
     if (!ws.bufferedAmount) client.flushed = now;
     client.sent = now;
-    ws.send(text, error => {
+    ws.send(bytes, { binary: false }, error => {
       if (error) ws.terminate();
       else client.flushed = Date.now();
     });
@@ -102,9 +126,12 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
       return;
     }
     while (!stopped && cursor < high) {
+      // Keep old history out of the live page. A returning socket must not force
+      // thousands of up-to-date clients to rebuild the identical batch individually.
+      const until = liveCursor !== undefined && cursor < liveCursor ? liveCursor : high;
       const { rows } = await pool.query(
-        "SELECT seq,audience,payload,created FROM event_outbox WHERE seq>$1 AND seq<=$2 ORDER BY seq LIMIT 256",
-        [cursor, high],
+        "SELECT seq,audience,payload,created FROM event_outbox WHERE seq>$1 AND seq<=$2 ORDER BY seq LIMIT 1024",
+        [cursor, until],
       );
       if (!rows.length || Number(rows.at(-1).seq) !== cursor + rows.length) {
         for (const client of sockets) if (client.cursor < high) reset(client);
@@ -112,7 +139,11 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
       }
       cursor += rows.length;
       const groups = group(rows);
-      for (const client of sockets) deliver(client, groups, cursor);
+      const common = commonPage(rows, cursor, groups);
+      // After a broadcast, let new events accumulate briefly before the next database read.
+      if (!common.empty && sockets.length >= 2000 && liveCursor !== undefined && cursor > liveCursor)
+        nextFanout = performance.now() + 450;
+      for (const client of sockets) deliver(client, groups, cursor, common);
       if (metrics && liveCursor !== undefined) {
         const processedAt = Date.now();
         for (const row of rows) {
@@ -129,6 +160,11 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
       requested = true;
       return;
     }
+    const delay = nextFanout - performance.now();
+    if (delay > 0) {
+      pendingWake ??= setTimeout(() => { pendingWake = null; wake(); }, Math.ceil(delay));
+      return;
+    }
     requested = false;
     active = catchUp().catch(() => metrics?.inc("ws_read_errors")).finally(() => {
       active = null;
@@ -137,7 +173,11 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
   }
 
   server.on("upgrade", async (req, socket, head) => {
-    const reject = (status) => socket.end("HTTP/1.1 " + status + "\r\nConnection: close\r\n\r\n");
+    const reject = (status) => {
+      const busy = status.startsWith("503");
+      if (busy) metrics?.inc("ws_rejected");
+      socket.end("HTTP/1.1 " + status + (busy ? "\r\nRetry-After: 3" : "") + "\r\nConnection: close\r\n\r\n");
+    };
     socket.on("error", () => socket.destroy());
     if (stopped || joining >= 256 || clients.size + joining >= maxClients) return reject("503 Busy");
     joining++;
@@ -205,6 +245,7 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
     server,
     async close() {
       stopped = true;
+      clearTimeout(pendingWake);
       clearInterval(fallback);
       clearInterval(heartbeat);
       sub.disconnect();
