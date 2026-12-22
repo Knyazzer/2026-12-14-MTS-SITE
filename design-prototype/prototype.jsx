@@ -72,7 +72,7 @@ import { adminPreviewPath, cardIntakePausedMessage, chatModerator, documentUrl, 
 import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./audioMap";
 import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
-import { storyMaxLength, storyMinLength, storyProfanityError, storyTextError } from "./story-text.mjs";
+import { chatProfanityError, storyMaxLength, storyMinLength, storyProfanityError, storyTextError } from "./story-text.mjs";
 import { gameRewardFlags, previewPhoneGroups } from "./game-rewards.mjs";
 import { createConfetti, createWarm, createGlobe, createStars, createPairs } from "./confetti-game";
 const Ctx = createContext(null),
@@ -1004,6 +1004,7 @@ function Chat({ large = false }) {
     list = ref(),
     locked = phase !== 0 && phase <= 7;
   const input = s.chatDraft,
+    profanity = chatProfanityError(input),
     type = (chatDraft) => patch({ chatDraft }),
     paused = !!s.blocked || !!s.chatBlocked || ["pause", "block"].includes(s.chatMode);
   const chatStatus = offline ? "Нет связи" : after ? "Только чтение" : null;
@@ -1018,8 +1019,8 @@ function Chat({ large = false }) {
     else badge((n) => n + 1);
   }, [s.posts.length]);
   const post = (id) => {
-    let text = input.trim();
-    if ((!id && !text) || paused) return;
+    const text = id ? s.posts.find((message) => message.id === id)?.text || "" : input.trim();
+    if (!text || paused || chatProfanityError(text)) return;
     if (linked) {
       if (offline) return notify("Нет связи. Текст сохранён");
       type("");
@@ -1160,14 +1161,17 @@ function Chat({ large = false }) {
           >
             <input
               aria-label="Сообщение в чат"
+              aria-invalid={Boolean(profanity)}
+              aria-describedby={profanity ? "chat-profanity-error" : undefined}
               maxLength={300}
               placeholder="Написать в чат..."
               value={input}
               onChange={(e) => type(e.target.value)}
             />
-            <Btn type="submit" aria-label="Отправить" disabled={!input.trim()}>
+            <Btn type="submit" aria-label="Отправить" disabled={!input.trim() || Boolean(profanity)}>
               <Send />
             </Btn>
+            <ErrorText id="chat-profanity-error" text={profanity} />
           </form>
         ))}
     </div>

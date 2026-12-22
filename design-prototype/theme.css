@@ -952,12 +952,17 @@ aside {
 }
 .chatForm {
   display: flex;
+  flex-wrap: wrap;
   gap: 9px;
   padding: 12px 14px;
 }
 .chatForm input {
   flex: 1;
   min-width: 0;
+}
+.chatForm .error {
+  flex: 0 0 100%;
+  margin: 0;
 }
 .chatForm .button {
   padding: 0;
@@ -1470,6 +1475,9 @@ dialog::-webkit-scrollbar {
 .line :is(input, select, textarea):focus,
 .chatForm input:focus {
   border-color: var(--control-focus);
+}
+.chatForm input[aria-invalid="true"] {
+  border-color: var(--error-ink);
 }
 .line [aria-invalid="true"] {
   border-color: var(--error-ink);

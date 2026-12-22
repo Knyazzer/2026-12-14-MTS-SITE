@@ -13,7 +13,7 @@ import { regions, defaults, phaseAt, topTracks, csv, queues, maxDocumentBytes } 
 import { profileCities } from "./profile-cities.mjs";
 import { foldUserSearch, listUsers } from "./runtime/user-search.mjs";
 import { moscowDay } from "./daily-report.mjs";
-import { storyProfanityError } from "../story-text.mjs";
+import { chatProfanityError, storyProfanityError } from "../story-text.mjs";
 import { warmOrder } from "./warm-rules.mjs";
 
 const staffEmail = "editor@mts.ru";
@@ -339,6 +339,8 @@ test("Подтвержденные ответы и неизменяемый пр
   await send("guest", "/local/event", { name: "starsStart" }, 401);
   process.env.MTS_GAME_REWARD_GROUPS = "12,34,56,78,90";
   const starPlayer = "ivan@mts.ru";
+  const refusedChat = await send(starPlayer, "/local/entry", { kind: "chat", text: "х у й" }, 422);
+  assert.match(refusedChat.error, /недопустимые слова/);
   const { sequence } = await send(starPlayer, "/local/event", { name: "starsStart" });
   assert.equal(sequence.length, 5);
   assert.equal(new Set(sequence).size, 5);
@@ -695,6 +697,17 @@ test("Сервер кабинета и восемь типов заявок", as
   assert.equal((await getSite("listener", "other@mts.ru")).mine.length, 0);
   assert.equal((await getSite()).mine.length, 7);
   assert.equal((await getSite("other")).chat[0].id, entry("chat").id);
+  for (const text of ["Какой пиздец", "х у й", "п.и.з.д.е.ц", "супер-пиздец", "п1здец", "бл*ть", "xуй", "pizdec"]) {
+    assert.match(chatProfanityError(text), /недопустимые слова/);
+    const result = await create("chat", { text }, 422);
+    assert.match(result.error, /недопустимые слова/);
+  }
+  for (const text of ["Привет, коллеги!", "С Новым годом!", "Перестрахуйся, пожалуйста", "2027 год"]) {
+    assert.equal(chatProfanityError(text), "");
+  }
+  assert.equal((await getSite("other")).chat.length, 1);
+  assert.equal((await state()).rows.filter(row => row.kind === "chat" && !row.sample).length, 1);
+
   await create("tracks", { text: "группа - новая песня", region: "Центр" }, 422);
   await create("tracks", { region: "Центр", email: "wrong@example.org" }, 422);
   await create("stories", { edit: entry("stories").id, category: "Победа команды" }, 409, "other");
@@ -744,6 +757,9 @@ test("Сервер кабинета и восемь типов заявок", as
   assert.equal((await getSite("other")).chat.length, 0);
   assert.equal((await getSite()).chat.length, 0);
   assert.equal((await state()).rows.find((x) => x.id === entry("chat").id).status, "rejected");
+  const rejectedModerator = await endpoint("message", { name: "Студия", text: "Бл*ть" }, 422);
+  assert.match(rejectedModerator.error, /недопустимые слова/);
+  assert.equal((await getSite("other")).chat.length, 0);
   await endpoint("message", { name: "Студия", text: "Привет из студии" });
   const [moderatorMessage] = (await getSite("other")).chat;
   assert.equal(moderatorMessage.host, true);

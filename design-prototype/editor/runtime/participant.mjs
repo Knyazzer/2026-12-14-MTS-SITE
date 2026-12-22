@@ -3,7 +3,7 @@ import { profileCities, profileCityAt } from "../profile-cities.mjs";
 import { chatBlockKey, regions, queues, keyFor, phaseAt } from "../shared.mjs";
 import { mapRegionOf, regionOf } from "../../map-geography.mjs";
 import { backgrounds, captions, topics } from "../../content.js";
-import { storyTextError } from "../../story-text.mjs";
+import { chatProfanityError, storyTextError } from "../../story-text.mjs";
 import { answerRounds } from "../answer-draw.mjs";
 import { binding, hasAdminRole, participantAuthor, readMemberSession, writeMemberCookie } from "./auth.mjs";
 import { check, string, list, token, digest, unpack, mediaOf } from "./common.mjs";
@@ -485,7 +485,11 @@ export async function participant(db, context) {
     const door = { stories: 4, tracks: 2, cards: 6 }[kind];
     if (door && !generation && !adminCard) check(phase >= door && phase < 13, "Приём закрыт");
   }
-  if (kind === "chat") check(config.chat, "Чат отключён");
+  if (kind === "chat") {
+    check(config.chat, "Чат отключён");
+    const problem = chatProfanityError(row.text);
+    check(!problem, problem, 422);
+  }
   if (kind === "air")
     Object.assign(row, {
       phone: string(b.phone, 40, 5),
