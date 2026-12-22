@@ -251,7 +251,8 @@ export async function participant(db, context) {
     const mapVote = member ? await get("SELECT city,region,fx FROM map_votes WHERE author=?", author) ?? null : null;
     const wins = new Set((canParticipate ? await all(`SELECT DISTINCT name FROM events WHERE author=?
       AND name IN ('starsWin','confettiWin','warmWin','globeWin','pairsWin')`, author) : []).map(row => row.name));
-    return send({ config: visible, phase: phaseAt(config), chat, blocked, chatBlocked, mine, stories, documents, adventReset, cardLimitReset, mapVote,
+    const serverNow = Date.now();
+    return send({ config: visible, serverNow, phase: phaseAt(config, serverNow), chat, blocked, chatBlocked, mine, stories, documents, adventReset, cardLimitReset, mapVote,
       starsWon: wins.has("starsWin"), confettiWon: wins.has("confettiWin"), warmWon: wins.has("warmWin"),
       globeWon: wins.has("globeWin"), pairsWon: wins.has("pairsWin"),
       member: viewer,

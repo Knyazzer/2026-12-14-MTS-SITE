@@ -745,13 +745,6 @@ aside {
   flex-wrap: wrap;
   gap: 10px;
 }
-.live main {
-  grid-template-columns: minmax(0, 1fr) calc(var(--c) * 7.14);
-  column-gap: 28px;
-}
-.live aside {
-  order: -1;
-}
 .radio {
   display: flex;
   align-items: center;
@@ -2424,9 +2417,6 @@ dialog .toast {
   .volume input {
     width: 52px;
   }
-  .layout.live aside {
-    gap: 10px;
-  }
   .videoBox .cinema {
     width: 48%;
   }
@@ -3004,9 +2994,6 @@ dialog {
   .layout header {
     gap: 9px;
   }
-  .live main {
-    column-gap: 18px;
-  }
 }
 .broadcastLayout {
   position: relative;
@@ -3015,6 +3002,9 @@ dialog {
 .expanded .broadcastLayout {
   --playerWidth: min(100%, 1250px, max(360px, calc((100dvh - 160px) * 16 / 9)));
   margin-top: 15px;
+}
+.broadcastDay.manualExpanded .broadcastLayout {
+  --playerWidth: min(100%, 1500px);
 }
 .expanded .videoBox > .cinema {
   position: absolute;

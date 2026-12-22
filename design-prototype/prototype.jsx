@@ -626,7 +626,7 @@ function DocumentLink({ kind, children, className, inline = false }) {
 }
 function HomePage() {
   const {
-    portal: { config },
+    portal: { config, broadcastDay },
     s,
     go,
     live,
@@ -635,8 +635,9 @@ function HomePage() {
     phase,
   } = useDemo();
   const canAdmin = s.user.verified && s.user.admin;
+  const promoted = broadcastDay || big;
   return (
-    <div className={"layout " + (live ? "live " : "") + (big ? "expanded" : "")}>
+    <div className={"layout " + (live ? "live " : "") + (promoted ? "expanded " : "") + (broadcastDay ? "broadcastDay " : "") + (big ? "manualExpanded" : "")}>
       <header className={canAdmin || adminPreview ? "staffHeader" : undefined}>
         <img className="logo" src={kv("mts-logo")} alt="МТС" />
         <Btn soft styleName="guide" onClick={() => go("how")}>
@@ -671,7 +672,7 @@ function HomePage() {
       </header>
       {adminPreview && <p className="staffPreviewNote">Тестовые действия остаются в предпросмотре.</p>}
       <div className="broadcastLayout">
-        {big && <div className="expandedVid" aria-hidden="true" />}
+        {promoted && <div className="expandedVid" aria-hidden="true" />}
         <main>
           <Calendar key={phase} />
           <aside id="broadcast">

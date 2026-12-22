@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { defaults } from "./shared.mjs";
+import { defaults, broadcastLayoutStart } from "./shared.mjs";
 import { command, watch, updateSnapshot } from "./stream";
 import { requestError, startInteraction } from "../telemetry";
 const mode = document.querySelector('meta[name="radio-local"]')?.content;
@@ -39,6 +39,8 @@ const status = { pending: "На проверке", approved: "Одобрено",
 export function usePortal(user, mode, patch, setMapData, notify, syncMember, resetAdvent) {
   const [config, configure] = useState(defaults),
     [documents, setDocuments] = useState([]),
+    [clockOffset, setClockOffset] = useState(0),
+    [broadcastDay, setBroadcastDay] = useState(false),
     [memberReady, setMemberReady] = useState(!accountLogin),
     last = useRef(),
     feed = useRef(),
@@ -49,6 +51,24 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
   const cities = useMemo(() => foreignCities?.length
     ? [...CITIES, ...foreignCities.map(([name, country]) => [name, country, ""])]
     : CITIES, [foreignCities]);
+  useEffect(() => {
+    if (!linked) return;
+    let timer;
+    const update = () => {
+      clearTimeout(timer);
+      const remaining = broadcastLayoutStart(config) - (Date.now() + clockOffset);
+      setBroadcastDay(remaining <= 0);
+      if (Number.isFinite(remaining) && remaining > 0) {
+        timer = setTimeout(update, Math.min(remaining, 2147483647));
+      }
+    };
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [config.date, config.preview, clockOffset]);
   function apply(data) {
     const c = data.config;
     configure(c);
@@ -166,7 +186,10 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
     feed.current = watch("/local/ws",
       async () => {
         snapshot = await local("state", { email: user?.email }, AbortSignal.timeout(6000));
-        if (!disposed) apply(snapshot);
+        if (!disposed) {
+          if (Number.isFinite(snapshot.serverNow)) setClockOffset(snapshot.serverNow - Date.now());
+          apply(snapshot);
+        }
         return snapshot.stream;
       },
       (events) => {
@@ -224,7 +247,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
     }
   }
   const gameEvent = (name, data = {}) => local("event", { name, ...data, email: user.email });
-  return { config, cities, documents, memberReady, submit, likeStory, voteMap, refresh, gameEvent };
+  return { config, broadcastDay, cities, documents, memberReady, submit, likeStory, voteMap, refresh, gameEvent };
 }
 export function RequestForm({ air, portal, Btn, Line, Owner, home }) {
   const [sent, done] = useState(false),
