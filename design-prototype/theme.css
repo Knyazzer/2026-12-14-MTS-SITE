@@ -1467,11 +1467,9 @@ dialog::-webkit-scrollbar {
   min-height: 110px;
   resize: vertical;
 }
-.line :is(input, select, textarea):focus {
-  border-color: var(--control-focus);
-}
+.line :is(input, select, textarea):focus,
 .chatForm input:focus {
-  border-color: var(--red);
+  border-color: var(--control-focus);
 }
 .line [aria-invalid="true"] {
   border-color: var(--error-ink);
