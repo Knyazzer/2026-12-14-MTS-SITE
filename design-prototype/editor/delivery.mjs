@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { createReadStream, readFileSync } from "node:fs";
 import { pipeline } from "node:stream";
+import { gameRewardPreviewMeta } from "./game-reward-values.mjs";
 import { accountLinkPath } from "./account-contract.mjs";
 
 const output = new URL("../dist/", import.meta.url);
-export const withAdminPreview = (html) => html.replace("<head>", '<head><meta name="radio-admin-preview" content="1">');
+export const withAdminPreview = (html) => html.replace("<head>", '<head><meta name="radio-admin-preview" content="1">' + gameRewardPreviewMeta());
 
 function acceptsGzip(header = "") {
   const values = new Map(header.toLowerCase().split(",").map((item) => {

@@ -745,13 +745,6 @@ aside {
   flex-wrap: wrap;
   gap: 10px;
 }
-.live main {
-  grid-template-columns: minmax(0, 1fr) calc(var(--c) * 7.14);
-  column-gap: 28px;
-}
-.live aside {
-  order: -1;
-}
 .radio {
   display: flex;
   align-items: center;
@@ -959,12 +952,17 @@ aside {
 }
 .chatForm {
   display: flex;
+  flex-wrap: wrap;
   gap: 9px;
   padding: 12px 14px;
 }
 .chatForm input {
   flex: 1;
   min-width: 0;
+}
+.chatForm .error {
+  flex: 0 0 100%;
+  margin: 0;
 }
 .chatForm .button {
   padding: 0;
@@ -1478,6 +1476,9 @@ dialog::-webkit-scrollbar {
 .chatForm input:focus {
   border-color: var(--control-focus);
 }
+.chatForm input[aria-invalid="true"] {
+  border-color: var(--error-ink);
+}
 .line [aria-invalid="true"] {
   border-color: var(--error-ink);
 }
@@ -1583,6 +1584,7 @@ dialog::-webkit-scrollbar {
   border-color: var(--control-focus);
 }
 @media (forced-colors: none) {
+  .chatForm input:focus-visible,
   .songTitleField .line input:focus-visible,
   .storyForm .line :is(input, select, textarea):focus-visible,
   .roundForm .line input:focus-visible,
@@ -2412,9 +2414,6 @@ dialog .toast {
   .videoDetails strong {
     font-size: 17px;
   }
-  .layout.live .videoBox {
-    gap: 10px;
-  }
 }
 @media (max-width: 1140px) and (min-width: 1001px) {
   .volume {
@@ -2424,9 +2423,6 @@ dialog .toast {
   .volume input {
     width: 52px;
   }
-  .layout.live aside {
-    gap: 10px;
-  }
   .videoBox .cinema {
     width: 48%;
   }
@@ -2435,8 +2431,7 @@ dialog .toast {
   .layout {
     padding: 0 16px;
   }
-  main,
-  .live main {
+  main {
     display: flex;
     flex-direction: column;
     gap: 26px;
@@ -2461,9 +2456,6 @@ dialog .toast {
   .chat {
     flex: none;
     height: 385px;
-  }
-  .live .decor div {
-    display: none;
   }
   .layout footer {
     padding-bottom: 64px;
@@ -2573,7 +2565,6 @@ dialog .toast {
     gap: 8px;
     grid-template-areas: "n1 n2 n3" "n4 n5 n6" "n7 n7 n6" "n8 n9 n12" "n10 n11 n12";
   }
-  .live header .date,
   .expanded header .date {
     display: flex;
     font-size: 12px;
@@ -2953,7 +2944,6 @@ dialog {
   .layout header {
     gap: 6px;
   }
-  .live header .date,
   .expanded header .date {
     font-size: 11px;
   }
@@ -3003,9 +2993,6 @@ dialog {
   }
   .layout header {
     gap: 9px;
-  }
-  .live main {
-    column-gap: 18px;
   }
 }
 .broadcastLayout {

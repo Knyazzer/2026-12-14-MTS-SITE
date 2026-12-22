@@ -21,7 +21,6 @@ import {
   Minimize2,
   Send,
   LockKeyhole,
-  Gift,
   Tv,
   ChevronRight,
   ChevronLeft,
@@ -73,7 +72,8 @@ import { adminPreviewPath, cardIntakePausedMessage, chatModerator, documentUrl, 
 import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./audioMap";
 import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
-import { storyMaxLength, storyMinLength, storyProfanityError, storyTextError } from "./story-text.mjs";
+import { chatProfanityError, storyMaxLength, storyMinLength, storyProfanityError, storyTextError } from "./story-text.mjs";
+import { gameRewardFlags, previewPhoneGroups } from "./game-rewards.mjs";
 import { createConfetti, createWarm, createGlobe, createStars, createPairs } from "./confetti-game";
 const Ctx = createContext(null),
   useDemo = () => useContext(Ctx);
@@ -140,6 +140,7 @@ function blank() {
     songs: [],
     stories: [],
     guesses: {},
+    phoneGroups: linked ? {} : previewPhoneGroups(),
     starsWon: false,
     pairsWon: false,
     confettiWon: false,
@@ -274,6 +275,7 @@ function App() {
     patch({
       visited: [], done: [], songs: [], stories: [], guesses: {}, cards: [], cardTimes: [], hiddenCards: [], hiddenCardTimes: [],
       quiz: null, forecasts: {}, lastForecastStation: undefined, mix: null, job: null, jobMessage: undefined,
+      phoneGroups: linked ? {} : previewPhoneGroups(),
       starsWon: false, pairsWon: false, confettiWon: false, warmWon: false, globeWon: false,
       cardPreview: null, cardTiming: null, cardViewedJob: null,
     });
@@ -339,7 +341,13 @@ function App() {
     window.addEventListener("popstate", onBack);
     return () => window.removeEventListener("popstate", onBack);
   }, []);
-  const complete = (n, o = {}) => patch((old) => ({ ...o, done: [...new Set([...old.done, n])] }));
+  const complete = (n, o = {}, digits) => patch((old) => ({
+    ...o,
+    ...(/^\d{2}$/.test(digits) && gameRewardFlags[n - 8] ? {
+      phoneGroups: { ...old.phoneGroups, [gameRewardFlags[n - 8]]: digits },
+    } : {}),
+    done: [...new Set([...old.done, n])],
+  }));
   const visit = (n) => {
     const trace = startInteraction("door_" + n);
     patch((old) => ({ visited: [...new Set([...old.visited, n])] }));
@@ -351,7 +359,7 @@ function App() {
     stop();
     down(false);
     mode(v);
-    grow(v >= 8 && v <= 12);
+    grow(false);
     if (open) {
       if (typeof open === "number") visit(open);
       else go(open);
@@ -634,7 +642,6 @@ function HomePage() {
     after,
     big,
     phase,
-    visit: visitLive,
   } = useDemo();
   const canAdmin = s.user.verified && s.user.admin;
   return (
@@ -693,18 +700,6 @@ function HomePage() {
               </div>
             </div>
             <RadioBar />
-            {live && (
-              <Btn onClick={() => visitLive(phase)}>
-                {phase === 12 ? "Открыть финал" : "Ответить в окошке №" + phase}
-                <ChevronRight />
-              </Btn>
-            )}
-            {live && (
-              <Btn soft onClick={() => go("traditions")}>
-                <Gift />
-                Поделиться традицией
-              </Btn>
-            )}
             {config.chat && <Chat />}
           </aside>
         </main>
@@ -1009,6 +1004,7 @@ function Chat({ large = false }) {
     list = ref(),
     locked = phase !== 0 && phase <= 7;
   const input = s.chatDraft,
+    profanity = chatProfanityError(input),
     type = (chatDraft) => patch({ chatDraft }),
     paused = !!s.blocked || !!s.chatBlocked || ["pause", "block"].includes(s.chatMode);
   const chatStatus = offline ? "Нет связи" : after ? "Только чтение" : null;
@@ -1023,8 +1019,8 @@ function Chat({ large = false }) {
     else badge((n) => n + 1);
   }, [s.posts.length]);
   const post = (id) => {
-    let text = input.trim();
-    if ((!id && !text) || paused) return;
+    const text = id ? s.posts.find((message) => message.id === id)?.text || "" : input.trim();
+    if (!text || paused || chatProfanityError(text)) return;
     if (linked) {
       if (offline) return notify("Нет связи. Текст сохранён");
       type("");
@@ -1165,14 +1161,17 @@ function Chat({ large = false }) {
           >
             <input
               aria-label="Сообщение в чат"
+              aria-invalid={Boolean(profanity)}
+              aria-describedby={profanity ? "chat-profanity-error" : undefined}
               maxLength={300}
               placeholder="Написать в чат..."
               value={input}
               onChange={(e) => type(e.target.value)}
             />
-            <Btn type="submit" aria-label="Отправить" disabled={!input.trim()}>
+            <Btn type="submit" aria-label="Отправить" disabled={!input.trim() || Boolean(profanity)}>
               <Send />
             </Btn>
+            <ErrorText id="chat-profanity-error" text={profanity} />
           </form>
         ))}
     </div>

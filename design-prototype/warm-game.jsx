@@ -75,9 +75,9 @@ export function createWarm({ h, state, ref, effect, Btn, ErrorText, Loader, Chec
         const result = linked && !s.warmWon ? await portal.gameEvent("warmStart") : { plan: newWarmPlan() };
         if (!active.current) return;
         if (result.won) {
-          complete(10, { warmWon: true });
+          complete(10, { warmWon: true }, result.digits);
           setRound(warmRoundCount - 1);
-          setStage("won");
+          setStage("reward");
           return;
         }
         if (!Array.isArray(result.plan) || result.plan.length !== warmRoundCount) throw Error("Не удалось начать игру");
@@ -94,14 +94,16 @@ export function createWarm({ h, state, ref, effect, Btn, ErrorText, Loader, Chec
       busy.current = true;
       setStage("saving");
       fail("");
+      let digits;
       try {
         if (linked && !s.warmWon) {
           const result = await portal.gameEvent("warmWin", { picks: answers.current });
           if (!result.won) throw Error("Результат не подтверждён");
+          digits = result.digits;
         }
         if (!active.current) return;
-        complete(10, { warmWon: true });
-        setStage("won");
+        complete(10, { warmWon: true }, digits);
+        setStage("reward");
       } catch (e) {
         if (active.current) { fail(e.message); setStage("saveError"); }
       } finally { busy.current = false; }

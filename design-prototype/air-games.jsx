@@ -76,8 +76,8 @@ export function createStars({ h, state, ref, effect, Btn, ErrorText, Loader, Ref
           : { sequence: replay && sequence.length ? sequence : newStarSequence() };
         if (!active.current) return;
         if (result.won) {
-          complete(8, { starsWon: true });
-          setStage("won");
+          complete(8, { starsWon: true }, result.digits);
+          setStage("reward");
           return;
         }
         if (result.sequence?.length !== sequenceLength) throw Error("Не удалось начать игру. Попробуй ещё раз");
@@ -100,14 +100,16 @@ export function createStars({ h, state, ref, effect, Btn, ErrorText, Loader, Ref
       requestBusy.current = true;
       setError("");
       setStage("checking");
+      let digits;
       try {
         if (linked && !s.starsWon) {
           const result = await portal.gameEvent("starsWin", { value: JSON.stringify(answer) });
           if (!result.won) throw Error("Результат не подтверждён");
+          digits = result.digits;
         }
         if (!active.current) return;
-        complete(8, { starsWon: true });
-        setStage("won");
+        complete(8, { starsWon: true }, digits);
+        setStage("reward");
       } catch (e) {
         if (active.current) { setError(e.message); setStage("saveError"); }
       } finally {
@@ -253,8 +255,8 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
         const result = linked && !s.pairsWon ? await portal.gameEvent("pairsStart") : { deck: newPairDeck() };
         if (!active.current) return;
         if (result.won) {
-          complete(12, { pairsWon: true });
-          setStage("won");
+          complete(12, { pairsWon: true }, result.digits);
+          setStage("reward");
           return;
         }
         if (result.deck?.length !== pairCount * 2) throw Error("Не удалось начать игру. Попробуй ещё раз");
@@ -272,14 +274,16 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
       busy.current = true;
       setStage("saving");
       setError("");
+      let digits;
       try {
         if (linked && !s.pairsWon) {
           const result = await portal.gameEvent("pairsWin", { matches: answer });
           if (!result.won) throw Error("Результат не подтверждён");
+          digits = result.digits;
         }
         if (!active.current) return;
-        complete(12, { pairsWon: true });
-        setStage("won");
+        complete(12, { pairsWon: true }, digits);
+        setStage("reward");
       } catch (e) {
         if (active.current) { setError(e.message); setStage("saveError"); }
       } finally { busy.current = false; }
@@ -349,9 +353,10 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
           </div>}
           {victory && <div className="pairGameResult" role="status">
             <img className="pairGameGoat" src={pairAsset("goat")} alt="Козлёнок в новогодней шапке" />
-            <div className="pairGamePrize">
-              {reward ? <div><p>Номер телефона</p>{rewardNumber(h, s, "pairGameDigits")}</div> : <p>Цифры сохранены</p>}
-            </div>
+            {reward && <div className="starGameDigits">
+              <p>Часть номера телефона</p>
+              {rewardNumber(h, s)}
+            </div>}
           </div>}
         </div>
         <ErrorText text={error} />

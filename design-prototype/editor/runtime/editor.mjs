@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chatBlockKey, chatModerator, regions, keyFor, onAir, phaseAt, storyLeaderLimit } from "../shared.mjs";
 import { answerRounds, eligibleAnswers, answerSnapshot, summarizeDraw } from "../answer-draw.mjs";
+import { chatProfanityError } from "../../story-text.mjs";
 import { profileCities } from "../profile-cities.mjs";
 import { adminRevocation, binding, participantAuthor, readAdminSession } from "./auth.mjs";
 import { inviteParticipant } from "./account.mjs";
@@ -376,10 +377,13 @@ export async function editor(db, context) {
   }
   if (post && path === "/admin/api/message") {
     check(config.chat, "Включите чат в настройках");
+    const text = string(b.text, 300, 1);
+    const problem = chatProfanityError(text);
+    check(!problem, problem, 422);
     const id = await insert({
       kind: "chat",
       name: chatModerator,
-      text: string(b.text, 300, 1),
+      text,
       host: true,
       author: "studio",
       created: Date.now(),

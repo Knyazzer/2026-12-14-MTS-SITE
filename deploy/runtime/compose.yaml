@@ -69,6 +69,7 @@ services:
     environment:
       <<: *env
       MTS_ROLE: api
+      MTS_GAME_REWARD_GROUPS: ${MTS_GAME_REWARD_GROUPS:-}
       MTS_ADMIN_EMAILS: ${MTS_ADMIN_EMAILS:-}
       MTS_MAIL_KEY: ${MTS_MAIL_KEY:-}
       MTS_UNISENDER_WEBHOOK_KEY: ${MTS_UNISENDER_WEBHOOK_KEY:-}
@@ -84,6 +85,7 @@ services:
     environment:
       <<: *env
       MTS_ROLE: gateway
+      MTS_GAME_REWARD_GROUPS: ${MTS_GAME_REWARD_GROUPS:-}
       MTS_ADMIN_EMAILS: ${MTS_ADMIN_EMAILS:-}
   relay:
     <<: *node

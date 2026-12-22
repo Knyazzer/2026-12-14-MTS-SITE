@@ -13,7 +13,7 @@ import { regions, defaults, phaseAt, topTracks, csv, queues, maxDocumentBytes } 
 import { profileCities } from "./profile-cities.mjs";
 import { foldUserSearch, listUsers } from "./runtime/user-search.mjs";
 import { moscowDay } from "./daily-report.mjs";
-import { storyProfanityError } from "../story-text.mjs";
+import { chatProfanityError, storyProfanityError } from "../story-text.mjs";
 import { warmOrder } from "./warm-rules.mjs";
 
 const staffEmail = "editor@mts.ru";
@@ -337,15 +337,18 @@ test("Подтвержденные ответы и неизменяемый пр
   assert.equal(companyStats.metrics.registered, 3);
   await send("guest", "/local/state", {});
   await send("guest", "/local/event", { name: "starsStart" }, 401);
+  process.env.MTS_GAME_REWARD_GROUPS = "12,34,56,78,90";
   const starPlayer = "ivan@mts.ru";
+  const refusedChat = await send(starPlayer, "/local/entry", { kind: "chat", text: "х у й" }, 422);
+  assert.match(refusedChat.error, /недопустимые слова/);
   const { sequence } = await send(starPlayer, "/local/event", { name: "starsStart" });
   assert.equal(sequence.length, 5);
   assert.equal(new Set(sequence).size, 5);
   assert.ok(sequence.every(star => Number.isInteger(star) && star >= 0 && star < 10));
   assert.deepEqual(await send(starPlayer, "/local/event", { name: "starsStart" }), { sequence });
   await send(starPlayer, "/local/event", { name: "starsWin", value: JSON.stringify([...sequence].reverse()) }, 422);
-  assert.deepEqual(await send(starPlayer, "/local/event", { name: "starsWin", value: JSON.stringify(sequence) }), { won: true });
-  assert.deepEqual(await send(starPlayer, "/local/event", { name: "starsStart" }), { won: true });
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "starsWin", value: JSON.stringify(sequence) }), { won: true, digits: "12" });
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "starsStart" }), { won: true, digits: "12" });
   assert.equal((await send(starPlayer, "/local/state", {})).starsWon, true);
   await send("guest", "/local/event", { name: "pairsStart" }, 401);
   await send(starPlayer, "/local/event", { name: "pairsStart" }, 409);
@@ -357,8 +360,8 @@ test("Подтвержденные ответы и неизменяемый пр
   const pairs = Array.from({ length: 5 }, (_, face) => deck.flatMap((id, index) => id === face ? [index] : []));
   assert.ok(pairs.every(pair => pair.length === 2));
   await send(starPlayer, "/local/event", { name: "pairsWin", matches: [pairs[0], ...pairs.slice(0, 4)] }, 422);
-  assert.deepEqual(await send(starPlayer, "/local/event", { name: "pairsWin", matches: pairs }), { won: true });
-  assert.deepEqual(await send(starPlayer, "/local/event", { name: "pairsStart" }), { won: true });
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "pairsWin", matches: pairs }), { won: true, digits: "90" });
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "pairsStart" }), { won: true, digits: "90" });
   assert.equal((await send(starPlayer, "/local/state", {})).pairsWon, true);
   await send("guest", "/local/event", { name: "confettiStart" }, 401);
   const { plan } = await send(starPlayer, "/local/event", { name: "confettiStart" });
@@ -373,29 +376,34 @@ test("Подтвержденные ответы и неизменяемый пр
   } finally { confettiDb.close(); }
   const tooManyMissed = red.slice(3, 15).map(item => ({ id: item.id, at: item.delay + 100 }));
   await send(starPlayer, "/local/event", { name: "confettiWin", caught: tooManyMissed }, 422);
-  assert.deepEqual(await send(starPlayer, "/local/event", { name: "confettiWin", caught }), { won: true });
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "confettiWin", caught }), { won: true, digits: "34" });
   assert.equal((await send(starPlayer, "/local/state", {})).confettiWon, true);
   await send("guest", "/local/event", { name: "warmStart" }, 401);
   const { plan: warmPlan } = await send(starPlayer, "/local/event", { name: "warmStart" });
   assert.equal(warmPlan.length, 3);
   const picks = warmPlan.map(({ target, swaps }) => warmOrder(swaps).indexOf(target));
   await send(starPlayer, "/local/event", { name: "warmWin", picks: [(picks[0] + 1) % 3, ...picks.slice(1)] }, 422);
-  assert.deepEqual(await send(starPlayer, "/local/event", { name: "warmWin", picks }), { won: true });
-  assert.deepEqual(await send(starPlayer, "/local/event", { name: "warmStart" }), { won: true });
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "warmWin", picks }), { won: true, digits: "56" });
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "warmStart" }), { won: true, digits: "56" });
   assert.equal((await send(starPlayer, "/local/state", {})).warmWon, true);
   await send("guest", "/local/event", { name: "globeStart" }, 401);
   const { order: globeOrder } = await send(starPlayer, "/local/event", { name: "globeStart", pieces: 20 });
   assert.equal(new Set(globeOrder).size, 20);
   const placements = Array.from({ length: 20 }, (_, i) => i);
   await send(starPlayer, "/local/event", { name: "globeWin", placements: placements.slice(0, 19) }, 422);
-  assert.deepEqual(await send(starPlayer, "/local/event", { name: "globeWin", placements }), { won: true });
+  assert.deepEqual(await send(starPlayer, "/local/event", { name: "globeWin", placements }), { won: true, digits: "78" });
   assert.equal((await send(starPlayer, "/local/state", {})).globeWon, true);
+  assert.deepEqual((await send(starPlayer, "/local/state", {})).phoneGroups,
+    { starsWon: "12", confettiWon: "34", warmWon: "56", globeWon: "78", pairsWon: "90" });
   const legacyPlayer = "sergei@mts.ru";
+  assert.deepEqual((await send(legacyPlayer, "/local/state", { email: starPlayer })).phoneGroups, {});
+  assert.deepEqual((await send("guest", "/local/state", { email: starPlayer })).phoneGroups, {});
   const { order: legacyOrder } = await send(legacyPlayer, "/local/event", { name: "globeStart" });
   assert.equal(new Set(legacyOrder).size, 24);
   await send(legacyPlayer, "/local/event", { name: "globeWin", placements }, 422);
   const legacyPlacements = Array.from({ length: 24 }, (_, i) => i);
-  assert.deepEqual(await send(legacyPlayer, "/local/event", { name: "globeWin", placements: legacyPlacements }), { won: true });
+  assert.deepEqual(await send(legacyPlayer, "/local/event", { name: "globeWin", placements: legacyPlacements }), { won: true, digits: "78" });
+  assert.deepEqual((await send(legacyPlayer, "/local/state", {})).phoneGroups, { globeWon: "78" });
   const foreignCity = { name: " Алматы ", country: "Казахстан", version: 1 };
   await send("ivan@mts.ru", "/admin/api/foreign-city", foreignCity, 401);
   assert.deepEqual(await admin("session"), { login: "anna@mts.ru" });
@@ -689,6 +697,17 @@ test("Сервер кабинета и восемь типов заявок", as
   assert.equal((await getSite("listener", "other@mts.ru")).mine.length, 0);
   assert.equal((await getSite()).mine.length, 7);
   assert.equal((await getSite("other")).chat[0].id, entry("chat").id);
+  for (const text of ["Какой пиздец", "х у й", "п.и.з.д.е.ц", "супер-пиздец", "п1здец", "бл*ть", "xуй", "pizdec"]) {
+    assert.match(chatProfanityError(text), /недопустимые слова/);
+    const result = await create("chat", { text }, 422);
+    assert.match(result.error, /недопустимые слова/);
+  }
+  for (const text of ["Привет, коллеги!", "С Новым годом!", "Перестрахуйся, пожалуйста", "2027 год"]) {
+    assert.equal(chatProfanityError(text), "");
+  }
+  assert.equal((await getSite("other")).chat.length, 1);
+  assert.equal((await state()).rows.filter(row => row.kind === "chat" && !row.sample).length, 1);
+
   await create("tracks", { text: "группа - новая песня", region: "Центр" }, 422);
   await create("tracks", { region: "Центр", email: "wrong@example.org" }, 422);
   await create("stories", { edit: entry("stories").id, category: "Победа команды" }, 409, "other");
@@ -738,6 +757,9 @@ test("Сервер кабинета и восемь типов заявок", as
   assert.equal((await getSite("other")).chat.length, 0);
   assert.equal((await getSite()).chat.length, 0);
   assert.equal((await state()).rows.find((x) => x.id === entry("chat").id).status, "rejected");
+  const rejectedModerator = await endpoint("message", { name: "Студия", text: "Бл*ть" }, 422);
+  assert.match(rejectedModerator.error, /недопустимые слова/);
+  assert.equal((await getSite("other")).chat.length, 0);
   await endpoint("message", { name: "Студия", text: "Привет из студии" });
   const [moderatorMessage] = (await getSite("other")).chat;
   assert.equal(moderatorMessage.host, true);

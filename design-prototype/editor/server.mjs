@@ -96,6 +96,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
     check(cardGenerationEnabled, "Замена одежды пока недоступна", 503);
   });
   const localSite = () => readFileSync(join(root, "../../RadioMTS-design.html"), "utf8")
+    .replace(/<meta name="radio-reward-preview" content="[^"]*">/, "")
     .replace("<head>", '<head><meta name="radio-local" content="1">')
     .replace("<head>", accounts ? '<head><meta name="radio-accounts" content="email">' : "<head>")
     .replace("connect-src data: blob:", "connect-src 'self' data: blob:")

@@ -229,9 +229,9 @@ export function createConfetti({ h, state, ref, effect, Btn, ErrorText, Loader }
         const result = linked && !s.confettiWon ? await portal.gameEvent("confettiStart") : { plan: newConfettiPlan() };
         if (!active.current) return;
         if (result.won) {
-          complete(9, { confettiWon: true });
+          complete(9, { confettiWon: true }, result.digits);
           setCount(confettiGoal);
-          setStage("won");
+          setStage("reward");
           return;
         }
         if (!Array.isArray(result.plan)) throw Error("Не удалось начать игру");
@@ -254,14 +254,16 @@ export function createConfetti({ h, state, ref, effect, Btn, ErrorText, Loader }
       if (busy.current) return;
       busy.current = true;
       setStage("saving");
+      let digits;
       try {
         if (linked && !s.confettiWon) {
           const result = await portal.gameEvent("confettiWin", { caught: caught.current });
           if (!result.won) throw Error("Результат не подтверждён");
+          digits = result.digits;
         }
         if (!active.current) return;
-        complete(9, { confettiWon: true });
-        setStage("won");
+        complete(9, { confettiWon: true }, digits);
+        setStage("reward");
       } catch (e) {
         if (active.current) { setError(e.message); setStage("saveError"); }
       } finally { busy.current = false; }
@@ -323,7 +325,7 @@ export function createConfetti({ h, state, ref, effect, Btn, ErrorText, Loader }
       saving: [`${confettiGoal} из ${confettiGoal}!`, "Сохраняем результат…"],
       saveError: ["Не удалось сохранить результат", "Попробуй ещё раз"],
       won: [`${confettiGoal} из ${confettiGoal}!`, "Все красные конфетти собраны!"],
-      reward: ["Две цифры открыты!", "Собери весь номер в других окошках"],
+      reward: ["Две цифры открыты!", "Все красные конфетти собраны!"],
     };
     const [title, description] = copy[stage];
     const showTimer = !["won", "reward"].includes(stage);

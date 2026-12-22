@@ -73,8 +73,8 @@ export function createGlobe({ h, Fragment, state, ref, effect, Btn, ErrorText, L
           ? await portal.gameEvent("globeStart", { pieces: globePieceCount }) : { order: newGlobeOrder() };
         if (!active.current) return;
         if (result.won) {
-          complete(11, { globeWon: true });
-          setStage("won");
+          complete(11, { globeWon: true }, result.digits);
+          setStage("reward");
           return;
         }
         if (result.order?.length !== globePieceCount) throw Error("Не удалось начать игру");
@@ -95,14 +95,16 @@ export function createGlobe({ h, Fragment, state, ref, effect, Btn, ErrorText, L
       busy.current = true;
       setStage("saving");
       fail("");
+      let digits;
       try {
         if (linked && !s.globeWon) {
           const result = await portal.gameEvent("globeWin", { placements: [...progress.current].sort((a, b) => a - b) });
           if (!result.won) throw Error("Результат не подтверждён");
+          digits = result.digits;
         }
         if (!active.current) return;
-        complete(11, { globeWon: true });
-        setStage("won");
+        complete(11, { globeWon: true }, digits);
+        setStage("reward");
       } catch (e) {
         if (active.current) { fail(e.message); setStage("saveError"); }
       } finally { busy.current = false; }

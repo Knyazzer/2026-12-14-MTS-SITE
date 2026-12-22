@@ -3,12 +3,13 @@ import { profileCities, profileCityAt } from "../profile-cities.mjs";
 import { chatBlockKey, regions, queues, keyFor, phaseAt } from "../shared.mjs";
 import { mapRegionOf, regionOf } from "../../map-geography.mjs";
 import { backgrounds, captions, topics } from "../../content.js";
-import { storyTextError } from "../../story-text.mjs";
+import { chatProfanityError, storyTextError } from "../../story-text.mjs";
 import { answerRounds } from "../answer-draw.mjs";
 import { binding, hasAdminRole, participantAuthor, readMemberSession, writeMemberCookie } from "./auth.mjs";
 import { check, string, list, token, digest, unpack, mediaOf } from "./common.mjs";
 import { isBrowserMeasurement, stage } from "./operations.mjs";
 import { randomInt } from "node:crypto";
+import { gameRewardValues, rewardGroupsForWins } from "../game-reward-values.mjs";
 import { newStarSequence } from "../star-game.mjs";
 import { newPairDeck, validPairSolution } from "../pairs-game.mjs";
 import { newConfettiPlan, validConfettiSolution } from "../confetti-rules.mjs";
@@ -252,6 +253,7 @@ export async function participant(db, context) {
     const wins = new Set((canParticipate ? await all(`SELECT DISTINCT name FROM events WHERE author=?
       AND name IN ('starsWin','confettiWin','warmWin','globeWin','pairsWin')`, author) : []).map(row => row.name));
     return send({ config: visible, phase: phaseAt(config), chat, blocked, chatBlocked, mine, stories, documents, adventReset, cardLimitReset, mapVote,
+      phoneGroups: rewardGroupsForWins(wins),
       starsWon: wins.has("starsWin"), confettiWon: wins.has("confettiWin"), warmWon: wins.has("warmWin"),
       globeWon: wins.has("globeWin"), pairsWon: wins.has("pairsWin"),
       member: viewer,
@@ -329,7 +331,7 @@ export async function participant(db, context) {
   if (path === "/local/event") {
     if (b.name === "globeStart" || b.name === "globeWin") {
       if (await get("SELECT 1 FROM events WHERE author=? AND name='globeWin'", author))
-        return send({ won: true });
+        return send({ won: true, digits: gameRewardValues().globeWon });
       check(config.preview || phaseAt(config) === 11, "Игра сейчас закрыта", 409);
       if (b.name === "globeStart") {
         const count = b.pieces === globePieceCount ? globePieceCount : legacyGlobePieceCount;
@@ -344,11 +346,11 @@ export async function participant(db, context) {
         "Результат не подтверждён. Попробуй ещё раз.", 422);
       await run("INSERT INTO events VALUES(?,?,?,?)", author, "globeWin", "", Date.now());
       await db.emit?.("user:" + author, { type: "mine" });
-      return send({ won: true });
+      return send({ won: true, digits: gameRewardValues().globeWon });
     }
     if (b.name === "warmStart" || b.name === "warmWin") {
       if (await get("SELECT 1 FROM events WHERE author=? AND name='warmWin'", author))
-        return send({ won: true });
+        return send({ won: true, digits: gameRewardValues().warmWon });
       check(config.preview || phaseAt(config) === 10, "Игра сейчас закрыта", 409);
       if (b.name === "warmStart") {
         const plan = newWarmPlan(randomInt);
@@ -360,11 +362,11 @@ export async function participant(db, context) {
       check(saved && validWarmSolution(JSON.parse(saved.value), b.picks), "Результат не подтверждён. Попробуй ещё раз.", 422);
       await run("INSERT INTO events VALUES(?,?,?,?)", author, "warmWin", "", Date.now());
       await db.emit?.("user:" + author, { type: "mine" });
-      return send({ won: true });
+      return send({ won: true, digits: gameRewardValues().warmWon });
     }
     if (b.name === "confettiStart" || b.name === "confettiWin") {
       if (await get("SELECT 1 FROM events WHERE author=? AND name='confettiWin'", author))
-        return send({ won: true });
+        return send({ won: true, digits: gameRewardValues().confettiWon });
       check(config.preview || phaseAt(config) === 9, "Игра сейчас закрыта", 409);
       if (b.name === "confettiStart") {
         const plan = newConfettiPlan(randomInt);
@@ -377,12 +379,12 @@ export async function participant(db, context) {
       check(Date.now() - Number(saved.created) >= Math.max(...b.caught.map(p => p.at)), "Время игры не совпало", 422);
       await run("INSERT INTO events VALUES(?,?,?,?)", author, "confettiWin", "", Date.now());
       await db.emit?.("user:" + author, { type: "mine" });
-      return send({ won: true });
+      return send({ won: true, digits: gameRewardValues().confettiWon });
     }
     if (b.name === "pairsStart" || b.name === "pairsWin") {
       check(config.final === true, "Финальная игра пока закрыта", 409);
       if (await get("SELECT 1 FROM events WHERE author=? AND name='pairsWin'", author))
-        return send({ won: true });
+        return send({ won: true, digits: gameRewardValues().pairsWon });
       if (b.name === "pairsStart") {
         const deck = newPairDeck(randomInt);
         await run("DELETE FROM events WHERE author=? AND name='pairsStart'", author);
@@ -393,11 +395,11 @@ export async function participant(db, context) {
       check(saved && validPairSolution(JSON.parse(saved.value), b.matches), "Пары не совпали. Начни игру заново.", 422);
       await run("INSERT INTO events VALUES(?,?,?,?)", author, "pairsWin", "", Date.now());
       await db.emit?.("user:" + author, { type: "mine" });
-      return send({ won: true });
+      return send({ won: true, digits: gameRewardValues().pairsWon });
     }
     if (b.name === "starsStart" || b.name === "starsWin") {
       if (await get("SELECT 1 FROM events WHERE author=? AND name='starsWin'", author))
-        return send({ won: true });
+        return send({ won: true, digits: gameRewardValues().starsWon });
       check(config.preview || phaseAt(config) === 8, "Игра сейчас закрыта", 409);
       const saved = await get("SELECT value FROM events WHERE author=? AND name='starsStart'", author);
       if (b.name === "starsStart") {
@@ -408,7 +410,7 @@ export async function participant(db, context) {
       check(saved && string(b.value, 20) === saved.value, "Последовательность не совпала. Попробуй ещё раз.", 422);
       await run("INSERT INTO events VALUES(?,?,?,?)", author, "starsWin", "", Date.now());
       await db.emit?.("user:" + author, { type: "mine" });
-      return send({ won: true });
+      return send({ won: true, digits: gameRewardValues().starsWon });
     }
     if (publicOrigin && b.name === "map") return send({ error: "Обновите страницу карты" }, undefined, 410);
     check(
@@ -483,7 +485,11 @@ export async function participant(db, context) {
     const door = { stories: 4, tracks: 2, cards: 6 }[kind];
     if (door && !generation && !adminCard) check(phase >= door && phase < 13, "Приём закрыт");
   }
-  if (kind === "chat") check(config.chat, "Чат отключён");
+  if (kind === "chat") {
+    check(config.chat, "Чат отключён");
+    const problem = chatProfanityError(row.text);
+    check(!problem, problem, 422);
+  }
   if (kind === "air")
     Object.assign(row, {
       phone: string(b.phone, 40, 5),

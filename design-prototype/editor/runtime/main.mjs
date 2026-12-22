@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { editorServer } from "../server.mjs";
+import { gameRewardValues } from "../game-reward-values.mjs";
 import { postgresStore } from "./postgres.mjs";
 import { startRelay } from "./relay.mjs";
 import { startGateway } from "./gateway.mjs";
@@ -24,6 +25,8 @@ async function start() {
   const origin = env.MTS_PUBLIC_ORIGIN;
   if (!origin || new URL(origin).protocol !== "https:" || new URL(origin).origin !== origin) throw Error("Нужен HTTPS origin");
   const accounts = env.MTS_ACCOUNTS === "email";
+  if (accounts && role === "api" && Object.keys(gameRewardValues()).length !== 5)
+    throw Error("Укажите MTS_GAME_REWARD_GROUPS до запуска эфира");
   const initialAdmins = configuredAdmins(env.MTS_ADMIN_EMAILS);
   if (accounts && ["api", "gateway"].includes(role) && !initialAdmins.size)
     throw Error("Укажите MTS_ADMIN_EMAILS для единого входа администраторов");
