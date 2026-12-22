@@ -452,23 +452,24 @@ test("Окошки эфира открывают игры и показываю�
     await final.locator(".pairGameTile").nth(b).click();
     if (a < pairMatches.length - 1) await final.locator(".pairGameTile.found").nth((a + 1) * 2 - 1).waitFor();
   }
-  await final.locator(".pairGameDigits").waitFor();
-  await final.locator(".pairGameDigits").evaluate(el => {
+  await final.locator(".starGameNumber").waitFor();
+  await final.locator(".starGameNumber").evaluate(el => {
     const board = el.closest(".pairGameBoard").getBoundingClientRect();
     const digits = el.getBoundingClientRect();
     if (digits.bottom > board.bottom || digits.top < board.top) throw Error(`Номер обрезан: ${digits.bottom} > ${board.bottom}`);
   });
-  assert.equal(await final.locator(".pairGameDigits").innerText().then(s => s.replace(/\s/g, "")), "+712••••7890");
+  assert.equal(await final.locator(".starGameNumber").innerText().then(s => s.replace(/\s/g, "")), "+712••••7890");
   await final.getByRole("button", { name: "Сыграть ещё раз" }).waitFor();
   assert.deepEqual(gameRequests, ["starsStart", "starsWin", "globeStart", "globeWin", "pairsStart", "pairsWin"]);
   assert.equal(await final.locator(".pairGameTile").count(), 0);
   await visit(13);
   const completed = await openDoor(12);
+  assert.equal(await completed.getByText("Цифры сохранены", { exact: true }).count(), 0);
   await completed.getByRole("button", { name: "Посмотреть цифры" }).click();
-  await completed.locator(".pairGameDigits").waitFor();
+  await completed.locator(".starGameNumber").waitFor();
   await completed.getByRole("button", { name: "Сыграть ещё раз" }).click();
   await completed.locator(".pairGameTile").first().waitFor();
-  assert.equal(await completed.locator(".pairGameDigits").count(), 0);
+  assert.equal(await completed.locator(".starGameNumber").count(), 0);
 
   await visit(5);
   await page.getByRole("button", { name: "Мой профиль" }).click();

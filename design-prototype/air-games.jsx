@@ -353,9 +353,10 @@ export function createPairs({ h, state, ref, effect, Btn, ErrorText, Loader, Che
           </div>}
           {victory && <div className="pairGameResult" role="status">
             <img className="pairGameGoat" src={pairAsset("goat")} alt="Козлёнок в новогодней шапке" />
-            <div className="pairGamePrize">
-              {reward ? <div><p>Номер телефона</p>{rewardNumber(h, s, "pairGameDigits")}</div> : <p>Цифры сохранены</p>}
-            </div>
+            {reward && <div className="starGameDigits">
+              <p>Часть номера телефона</p>
+              {rewardNumber(h, s)}
+            </div>}
           </div>}
         </div>
         <ErrorText text={error} />

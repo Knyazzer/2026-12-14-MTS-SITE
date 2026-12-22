@@ -105,34 +105,11 @@
   object-fit: contain;
   filter: drop-shadow(0 4px 6px #49498238);
 }
-.pairGamePrize {
+.pairGameResult .starGameDigits {
   position: relative;
-  z-index: 4;
-  width: 86%;
-  padding: 14px 8px;
-  border-radius: 16px;
-  background: #f9faff;
-  text-align: center;
+  left: auto;
+  bottom: auto;
 }
-.pairGamePrize p { margin-bottom: 10px; font-size: 14px; color: #384065; }
-.pairGameDigits {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  font-size: clamp(14px, 3.2vw, 23px);
-}
-.pairGameDigits strong { margin-right: 3px; }
-.pairGameDigits b {
-  display: inline-grid;
-  place-items: center;
-  width: 15%;
-  aspect-ratio: 1.56;
-  border-radius: 8px;
-  background: #4156d9;
-  color: white;
-}
-.pairGameDigits span { color: #a5a9bd; padding: 0 3px; letter-spacing: 2px; }
 @media (min-width: 690px) and (min-height: 786px) {
   dialog.modal-12 { width: min(660px, calc(100vw - 32px)); }
 }
@@ -147,10 +124,8 @@
   .pairGameTile { border-radius: 10px; aspect-ratio: .69; }
   .pairGameMark { right: 3px; top: 3px; width: 15px; height: 15px; }
   .pairGameMark svg { width: 11px; height: 11px; }
-  .pairGamePrize { width: 94%; padding: 9px 5px; }
-  .pairGamePrize p { font-size: 12px; margin-bottom: 6px; }
-  .pairGameDigits { gap: 2px; font-size: 13px; }
-  .pairGameDigits b { border-radius: 5px; }
+  .pairGameResult .starGameNumber { font-size: 15px; gap: 2px; }
+  .pairGameResult .starGameNumber b { min-width: 20px; padding: 4px 3px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pairGameFlip { transition: none; animation: none; }
