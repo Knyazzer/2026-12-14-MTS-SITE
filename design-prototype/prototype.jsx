@@ -234,6 +234,7 @@ function App() {
     [intro, start] = state(!adminPreview),
     [phase, mode] = state(0),
     [big, grow] = state(false),
+    [videoClaimed, claimVideo] = state(false),
     [notice, note] = state(""),
     [offline, down] = state(false),
     [playing, listen] = state(""),
@@ -282,6 +283,16 @@ function App() {
     setMapData((old) => ({ ...old, votes: old.votes.filter((vote) => vote.account !== norm(email)) }));
   }
   const portal = usePortal(s.user, mode, patch, setMapData, notify, (member) => identify(member || sample), resetAdvent);
+  const videoAvailable = portal.config.visibility !== "off" && (portal.config.visibility !== "live" || (phase >= 8 && phase <= 12));
+  const videoPriority = portal.videoFirst && videoAvailable;
+  const radioLocked = portal.videoFirst && (videoPriority || videoClaimed);
+  useLayoutEffect(() => {
+    if (!portal.videoFirst) { claimVideo(false); return; }
+    if (videoPriority) {
+      radio.stop();
+      claimVideo(true);
+    }
+  }, [portal.videoFirst, videoPriority]);
   function stop() {
     radio.stop();
     stopSound();
@@ -578,6 +589,7 @@ function App() {
     offline,
     down,
     radio,
+    radioLocked,
     playing,
     listen,
     stop,
@@ -635,7 +647,7 @@ function DocumentLink({ kind, children, className, inline = false }) {
 }
 function HomePage() {
   const {
-    portal: { config },
+    portal: { config, videoFirst },
     s,
     go,
     live,
@@ -645,9 +657,13 @@ function HomePage() {
   } = useDemo();
   const canAdmin = s.user.verified && s.user.admin;
   return (
-    <div className={"layout " + (live ? "live " : "") + (big ? "expanded" : "")}>
+    <div className={"layout " + (live ? "live " : "") + (big ? "expanded " : "") + (videoFirst ? "videoFirst" : "")}>
       <header className={canAdmin || adminPreview ? "staffHeader" : undefined}>
-        <img className="logo" src={kv("mts-logo")} alt="МТС" />
+        <div className="broadcastBrand">
+          <img className="logo" src={kv("mts-logo")} alt="МТС" />
+          {videoFirst && <div className="advent broadcastHeading"><CalendarHeading /></div>}
+        </div>
+        <div className="broadcastHeaderControls"><div className="headerActions">
         <Btn soft styleName="guide" onClick={() => go("how")}>
           Как участвовать
         </Btn>
@@ -677,32 +693,32 @@ function HomePage() {
           </button>
           <Btn variant="alternate" onClick={() => go("logout")}>Выйти</Btn>
         </div>}
+        </div>
+        {videoFirst && <div className="broadcastRadio"><RadioBar compact /></div>}
+        </div>
       </header>
       {adminPreview && <p className="staffPreviewNote">Тестовые действия остаются в предпросмотре.</p>}
       <div className="broadcastLayout">
         {big && <div className="expandedVid" aria-hidden="true" />}
-        <main>
-          <Calendar key={phase} />
-          <aside id="broadcast">
-            <div className="panel videoBox">
-              <Broadcast />
-              <div className="videoDetails">
-                <strong>
-                  Видеотрансляция&nbsp;—{" "}
-                  {new Date(config.date + "T00:00:00+03:00").toLocaleDateString("ru-RU", {
-                    day: "numeric", month: "long", timeZone: "Europe/Moscow",
-                  }).replace(" ", "\u00a0")}
-                </strong>
-                <Btn onClick={() => go("air")}>
-                  <Mic />
-                  Хочу в эфир
-                </Btn>
-              </div>
+        {videoFirst ? (
+          <>
+            <div className="broadcastHero">
+              <div className="panel videoBox broadcastVideo" id="broadcast"><Broadcast /><VideoDetails /></div>
+              <div className="broadcastRadio mobileBroadcastRadio"><RadioBar compact /></div>
+              {config.chat && <div className="broadcastChat"><Chat /></div>}
+              <main className="broadcastCalendar"><Calendar key={phase} hideHeading /></main>
             </div>
-            <RadioBar />
-            {config.chat && <Chat />}
-          </aside>
-        </main>
+          </>
+        ) : (
+          <main>
+            <Calendar key={phase} />
+            <aside id="broadcast">
+              <div className="panel videoBox"><Broadcast /><VideoDetails /></div>
+              <RadioBar />
+              {config.chat && <Chat />}
+            </aside>
+          </main>
+        )}
       </div>
       <footer>
         <Btn soft onClick={() => go("how")}>Как участвовать</Btn>Новогодний радиоэфир <span>·</span>
@@ -714,7 +730,27 @@ function HomePage() {
     </div>
   );
 }
-function Calendar() {
+function VideoDetails() {
+  const { portal: { config }, go } = useDemo();
+  return (
+    <div className="videoDetails">
+      <strong>
+        Видеотрансляция&nbsp;—{" "}
+        {new Date(config.date + "T00:00:00+03:00").toLocaleDateString("ru-RU", {
+          day: "numeric", month: "long", timeZone: "Europe/Moscow",
+        }).replace(" ", "\u00a0")}
+      </strong>
+      <Btn onClick={() => go("air")}><Mic />Хочу в эфир</Btn>
+    </div>
+  );
+}
+function CalendarHeading() {
+  return <>
+    <h1>Новогодняя<br />распаковка</h1>
+    <p>Заходи каждый день и открывай новое окошко!</p>
+  </>;
+}
+function Calendar({ hideHeading = false }) {
   let { phase, s, available, closed, visit, notify } = useDemo();
   let [feature, show] = state(phase > 0 && phase <= 12 ? phase : 1),
     [active, turn] = state(0),
@@ -806,8 +842,7 @@ function Calendar() {
   }
   return (
     <section className="advent">
-      <h1>Новогодняя<br />распаковка</h1>
-      <p>Заходи каждый день и открывай новое окошко!</p>
+      {!hideHeading && <CalendarHeading />}
       <div
         className="feature"
         onTouchStart={(e) => {
@@ -831,7 +866,11 @@ function Calendar() {
         </button>
       </div>
       <div className="board">
-        {range(12).map((n) => tile(n))}
+        {hideHeading ? <>
+          <div className="boardRow">{range(12).slice(0, 6).map((n) => tile(n))}</div>
+          <div className="boardRow">{range(12).slice(6, 11).map((n) => tile(n))}</div>
+          {tile(12)}
+        </> : range(12).map((n) => tile(n))}
         <div className="decor" aria-hidden="true">
           <div>
             <img src={kv("ball-frost")} />
@@ -920,9 +959,10 @@ function Broadcast() {
   );
 }
 
-function RadioBar() {
+function RadioBar({ compact = false }) {
   const {
     radio,
+    radioLocked,
     offline,
     down,
     stop,
@@ -932,6 +972,7 @@ function RadioBar() {
   const loading = status === "loading",
     error = status === "error";
   function toggle() {
+    if (radioLocked) return;
     stop();
     if (active) return;
     if (offline) down(false);
@@ -951,7 +992,7 @@ function RadioBar() {
                 : "Слушать эфир"
         }
         onClick={toggle}
-        disabled={!config.stream && !active}
+        disabled={radioLocked || (!config.stream && !active)}
       >
         {loading ? (
           <LoaderCircle className="radioLoading" />
@@ -964,10 +1005,12 @@ function RadioBar() {
         )}
       </button>
       <div className="grow">
-        <small>Радио</small>
+        <small>{compact ? "Радио МТС" : "Радио"}</small>
         <strong>{keepPrepositions(config.title)}</strong>
         <span role="status">
-          {offline
+          {radioLocked
+            ? "Радио выключено во время видеотрансляции"
+            : offline
             ? "Нет соединения"
             : error
               ? "Нет связи. Повторить"
@@ -977,11 +1020,11 @@ function RadioBar() {
                   ? level
                     ? "Радио в эфире"
                     : "Звук выключен"
-                  : keepPrepositions(config.subtitle)}
+                  : keepPrepositions(config.subtitle)?.replace(/(?<![\p{L}\p{N}-])([аи]|но|или|не) +(?=[\p{L}\p{N}])/giu, "$1\u00a0")}
         </span>
       </div>
       <div className="volume">
-        <button aria-label={level ? "Отключить звук" : "Включить звук"} onClick={mute}>
+        <button aria-label={level ? "Отключить звук" : "Включить звук"} onClick={mute} disabled={radioLocked}>
           {level ? <Volume2 /> : <VolumeX />}
         </button>
         <input
@@ -989,6 +1032,7 @@ function RadioBar() {
           min="0"
           max="100"
           aria-label="Громкость"
+          disabled={radioLocked}
           style={{ "--volume-level": level / 100 }}
           value={level}
           onChange={(e) => volume(+e.target.value)}

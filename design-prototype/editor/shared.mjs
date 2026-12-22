@@ -54,7 +54,7 @@ export const defaults = {
   final: false,
   preview: true,
   title: "Новогодний радиоэфир",
-  subtitle: "Итоги года и приветы коллег",
+  subtitle: "Итоги года и приветы коллег",
   stream: radioStream,
   video: "",
   visibility: "always",
@@ -110,6 +110,9 @@ export function csv(rows) {
       .replaceAll('"', '""') +
     '"';
   return "\ufeff" + rows.map((row) => row.map(field).join(";")).join("\r\n");
+}
+export function videoLayoutStart(config) {
+  return config.preview ? Infinity : Date.parse(config.date + "T06:00:00+03:00");
 }
 export function phaseAt(config, now = Date.now()) {
   if (config.preview) return 0;
