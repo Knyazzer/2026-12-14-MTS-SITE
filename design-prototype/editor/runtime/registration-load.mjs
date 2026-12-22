@@ -17,7 +17,9 @@ const secret = () => randomBytes(32).toString("hex");
 test("Регистрация, подтверждение и одновременный вход", { timeout: 420000 }, async t => {
   const password = process.env.MTS_TEST_PASSWORD;
   assert.ok(password, "Запускать только через deploy/runtime/test.yaml");
-  const count = process.env.MTS_FULL_LOAD === "1" ? 10000 : 100;
+  const peak = process.env.MTS_PEAK_MINUTE === "1";
+  const count = peak ? 3000 : process.env.MTS_FULL_LOAD === "1" ? 10000 : 100;
+  const interval = peak ? 20 : 30;
   const cleanups = [];
   t.after(async () => { for (const close of cleanups.reverse()) await close(); });
   const owner = new pg.Pool({ database: "mts_test", host: "testdb", user: "postgres", password, max: 2 });
@@ -65,14 +67,14 @@ test("Регистрация, подтверждение и одновремен
     const user = byEmail.get(email);
     if (!user || user.sent) return fail("mail/recipient");
     user.sent = true;
-    await sleep(100);
+    await sleep(peak ? 500 : 100);
     timings.mail.push(performance.now() - user.started);
     completions.push(post(user, "complete", { token: message.token, password: "012345" }));
   } });
   cleanups.push(() => worker.close());
   const start = performance.now(), pending = [];
   for (const [i, user] of users.entries()) {
-    await sleep(Math.max(0, start + i * 30 - performance.now()));
+    await sleep(Math.max(0, start + i * interval - performance.now()));
     user.started = performance.now();
     pending.push(post(user, "register", { email: user.email, first: "Тест", last: "Автор",
       city: 0, company: "МТС", consent: true }));
@@ -90,6 +92,7 @@ test("Регистрация, подтверждение и одновремен
   assert.deepEqual(Object.fromEntries(errors), {});
   assert.equal(timings.register.length, count);
   assert.equal(timings.mail.length, count);
+  assert.ok(timings.mail[Math.ceil(count * .95) - 1] <= 60000, "p95 приёма писем превышает минуту");
   assert.equal(timings.complete.length, count);
   assert.equal(timings.login.length, 100);
   assert.equal((await api.pool.query("SELECT count(*) n FROM participant_accounts")).rows[0].n, count);

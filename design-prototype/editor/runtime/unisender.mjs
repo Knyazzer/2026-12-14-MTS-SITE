@@ -61,6 +61,10 @@ export function createUniSenderTransport(smtp, backendId, senders) {
         const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
         fail("transient", "rate_limit", ms > 0 ? Math.min(ms, 86400000) : undefined);
       }
+      // UniSender returns a definitive rejection on account/domain quota exhaustion.
+      // Let the worker pause the queue before probing again.
+      if (http === 403 && [901, 902, 905, 1599].includes(code) && !jobId)
+        fail("transient", "provider_quota", 300000);
       if (isRecipientFailure(rejected)) fail("rejected", rejected);
       if (code === 204) fail("rejected", "recipient_rejected");
       if (http >= 400 && http < 500 && http !== 408) fail("rejected", "request_rejected");

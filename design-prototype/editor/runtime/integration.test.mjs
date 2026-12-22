@@ -877,5 +877,10 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   // A rejected request must not have spent the one-minute address/device quota.
   await retrying.send("/local/account-register", nextForm, 202);
   await until(() => messages.has(nextForm.email), "registration after queue full");
+  await deps.pauseMail(300000);
+  const duringPause = await retrying.send("/local/account-register", { ...nextForm, email: "paused@mts.ru" }, 503);
+  assert.equal(duringPause.code, "MAIL_PROVIDER_BUSY");
+  assert.ok(duringPause.retryAfterSeconds > 290 && duringPause.retryAfterSeconds <= 300);
+  assert.equal((await pool.query("SELECT 1 FROM participant_auth_actions WHERE email='paused@mts.ru'")).rowCount, 0);
   t.diagnostic("Проверены общая пауза отправки после 429, повтор и независимость других лимитов");
 });

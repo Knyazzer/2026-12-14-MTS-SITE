@@ -10,7 +10,7 @@ const limit = (name, fallback, max) => {
   if (!Number.isSafeInteger(value) || value < 1 || value > max) throw Error("Проверьте " + name);
   return value;
 };
-const concurrency = () => limit("MTS_MAIL_CONCURRENCY", 8, 64);
+const concurrency = () => limit("MTS_MAIL_CONCURRENCY", 16, 64);
 const queueLimit = () => limit("MTS_MAIL_QUEUE_LIMIT", 2000, 100000);
 const httpError = (http, message) => Object.assign(Error(message), { http });
 const diagnosticsLifetime = 7 * 86400000;
@@ -163,7 +163,7 @@ export async function maintain(pool, metrics, now) {
 
 export async function startWorker({ pool, key, send, rate, pauseMail, metrics }) {
   secret(key);
-  const slots = concurrency(), perSecond = limit("MTS_MAIL_PER_SECOND", 10, 1000);
+  const slots = concurrency(), perSecond = limit("MTS_MAIL_PER_SECOND", 40, 1000);
   const active = new Set();
   let stopped = false, running, cleanupAt = 0, resumeAt = 0;
 
@@ -249,7 +249,8 @@ export async function startWorker({ pool, key, send, rate, pauseMail, metrics })
         providerReason: receipt.reason, providerHttp: receipt.http, providerCode: receipt.code, smtpCode,
       });
       const delay = Math.max(error.retryAfterMs || 0, 1000 * 4 ** (job.attempts - 1)) + Math.floor(Math.random() * 500);
-      if (receipt.http === 429 || smtpCode === 421) {
+      if (receipt.http === 429 || smtpCode === 421 || receipt.reason === "provider_quota") {
+        if (receipt.reason === "provider_quota") metrics.inc("mail_provider_quota");
         metrics.inc("mail_provider_throttled");
         pause(delay);
         try { await pauseMail(delay); }

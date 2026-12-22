@@ -113,6 +113,10 @@ end
 return redis.call('PTTL', KEYS[1])`;
 
 const reserveMail = `
+-- Short throttles can drain into the queue. During a long provider pause
+-- leave existing links and personal quotas intact.
+local pause = redis.call('PTTL', KEYS[4])
+if pause > 30000 then return -pause end
 local wait = math.max(0, redis.call('PTTL', KEYS[1]))
 for i = 2, 3 do
   if tonumber(redis.call('GET', KEYS[i]) or '0') >= 5 then
@@ -133,9 +137,13 @@ export function limiter(redis, metrics) {
   return {
     async mailRate(address, device) {
       try {
-        return Math.ceil(Number(await redis.eval(reserveMail, 3, name("mail-cooldown/" + address),
-          name("mail-address/" + address), name("mail-device/" + device))) / 1000);
-      } catch {
+        const wait = Number(await redis.eval(reserveMail, 4, name("mail-cooldown/" + address),
+          name("mail-address/" + address), name("mail-device/" + device), name("smtp-pause")));
+        if (wait < 0) throw Object.assign(Error("Отправка писем временно приостановлена. Попробуйте позже."),
+          { http: 503, publicCode: "MAIL_PROVIDER_BUSY", retryAfter: Math.ceil(-wait / 1000) });
+        return Math.ceil(wait / 1000);
+      } catch (error) {
+        if (error.publicCode === "MAIL_PROVIDER_BUSY") throw error;
         metrics?.inc("rate_unavailable");
         check(false, "Временно недоступно. Повторите позже", 503);
       }

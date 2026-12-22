@@ -51,6 +51,18 @@ test("429 respects Retry-After in seconds and HTTP dates without resubmitting", 
   }
 });
 
+test("Only explicit account or domain quota rejections trigger a shared pause", async context => {
+  const transport = createUniSenderTransport(smtp, "54357", [sender]);
+  for (const code of [901, 902, 905, 1599, 903]) {
+    const fetcher = context.mock.method(globalThis, "fetch", async () =>
+      Response.json({ status: "error", code }, { status: 403 }));
+    await assert.rejects(transport.sendMail(letter), code === 903
+      ? { mailFailure: "rejected" }
+      : { mailFailure: "transient", retryAfterMs: 300000, provider: { http: 403, code, jobId: null, reason: "provider_quota" } });
+    fetcher.mock.restore();
+  }
+});
+
 test("A backend rejection fails the mail without a fallback submission", async context => {
   const fetcher = context.mock.method(globalThis, "fetch", async () => Response.json({
     status: "error", code: 213,
