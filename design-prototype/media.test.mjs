@@ -307,6 +307,8 @@ test("Оба макета содержат эфир и все 50 записей 
 
 test("Цифры открываются только за сохранённые победы и сохраняют порядок окошек", () => {
   const testValues = gameRewardValues("12,34,56,78,90");
+  assert.deepEqual(gameRewardValues(""), {});
+  assert.throws(() => gameRewardValues("12,34,56"), /пять пар цифр/);
   assert.deepEqual(earnedPhoneGroups({ confettiWon: true, phoneGroups: { confettiWon: "34" } }), ["••", "34", "••", "••", "••"]);
   assert.deepEqual(earnedPhoneGroups({ starsWon: true, confettiWon: true, phoneGroups: { starsWon: "12", confettiWon: "34" } }), ["12", "34", "••", "••", "••"]);
   assert.deepEqual(earnedPhoneGroups({ pairsWon: true, phoneGroups: { pairsWon: "90" } }), ["••", "••", "••", "••", "90"]);
