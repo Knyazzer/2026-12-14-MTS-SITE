@@ -1,17 +1,19 @@
-const rewards = [
-  ["starsWon", "90"],
-  ["confettiWon", "67"],
-  ["warmWon", "30"],
-  ["globeWon", "33"],
-  ["pairsWon", "53"],
-];
+export const gameRewardFlags = ["starsWon", "confettiWon", "warmWon", "globeWon", "pairsWon"];
+
+export function previewPhoneGroups() {
+  const values = document.querySelector('meta[name="radio-reward-preview"]')?.content.split(',') || [];
+  return Object.fromEntries(gameRewardFlags.map((flag, index) => [flag, values[index]]));
+}
 
 export function earnedPhoneGroups(progress) {
-  return rewards.map(([flag, digits]) => progress[flag] ? digits : "••");
+  return gameRewardFlags.map(flag => {
+    const digits = progress.phoneGroups?.[flag];
+    return progress[flag] && /^\d{2}$/.test(digits) ? digits : "••";
+  });
 }
 
 export function allPhoneGroupsEarned(progress) {
-  return rewards.every(([flag]) => progress[flag] === true);
+  return earnedPhoneGroups(progress).every(group => group !== "••");
 }
 
 export function rewardNumber(h, progress, className = "starGameNumber") {

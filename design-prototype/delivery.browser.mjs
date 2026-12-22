@@ -7,6 +7,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { publicDelivery } from "./editor/delivery.mjs";
 import { defaults } from "./editor/shared.mjs";
+import { gameRewardValues, rewardGroupsForWins } from "./editor/game-reward-values.mjs";
 import { profileCities } from "./editor/profile-cities.mjs";
 
 const { critical } = JSON.parse(readFileSync(new URL("./dist/manifest.json", import.meta.url)));
@@ -273,7 +274,8 @@ test("Окошки эфира открывают игры и показываю�
       case "/local/state":
         return route.fulfill({ json: { config: { ...defaults, ending, cardIntakePaused, final: finalOpen }, phase, member,
           mine: [...cards, ...answers], chat: [], stories: [], documents: [], stream: { cursor: 0, binding: "test" },
-          mapVote, starsWon, confettiWon, globeWon, pairsWon, cardLimitReset, blocked: false, chatBlocked: false } });
+          mapVote, starsWon, confettiWon, globeWon, pairsWon, cardLimitReset, blocked: false, chatBlocked: false,
+          phoneGroups: rewardGroupsForWins(new Set([starsWon && "starsWin", confettiWon && "confettiWin", globeWon && "globeWin", pairsWon && "pairsWin"].filter(Boolean)), gameRewardValues("12,34,56,78,90")) } });
       case "/local/event": {
         const event = request.postDataJSON();
         if (event.name === "starsStart") { gameRequests.push(event.name); return route.fulfill({ json: { sequence } }); }
@@ -287,23 +289,23 @@ test("Окошки эфира открывают игры и показываю�
           assert.deepEqual(event.placements, globeOrder);
           gameRequests.push(event.name);
           globeWon = true;
-          return route.fulfill({ json: { won: true } });
+          return route.fulfill({ json: { won: true, digits: "78" } });
         }
         if (event.name === "pairsStart") {
           gameRequests.push(event.name);
-          return route.fulfill({ json: pairsWon ? { won: true } : { deck: pairDeck } });
+          return route.fulfill({ json: pairsWon ? { won: true, digits: "90" } : { deck: pairDeck } });
         }
         if (event.name === "pairsWin") {
           assert.deepEqual(event.matches, pairMatches);
           gameRequests.push(event.name);
           pairsWon = true;
-          return route.fulfill({ json: { won: true } });
+          return route.fulfill({ json: { won: true, digits: "90" } });
         }
         if (event.name === "starsWin") {
           assert.deepEqual(JSON.parse(event.value), sequence);
           gameRequests.push(event.name);
           starsWon = true;
-          return route.fulfill({ json: { won: true } });
+          return route.fulfill({ json: { won: true, digits: "12" } });
         }
         return route.fulfill({ json: { ok: true } });
       }
@@ -385,7 +387,8 @@ test("Окошки эфира открывают игры и показываю�
   await stars.getByRole("button", { name: "Начать игру" }).click();
   await stars.getByRole("heading", { name: "Теперь твой ход" }).waitFor();
   for (const index of sequence) await stars.getByRole("button", { name: `Звезда ${index + 1}`, exact: true }).click();
-  await stars.getByRole("button", { name: "Посмотреть цифры" }).click();
+  await stars.locator(".starGameNumber").waitFor();
+  assert.equal(await stars.locator(".starGameNumber").innerText().then(x => x.replace(/\s/g, "")), "+712••••••••");
   await stars.getByRole("button", { name: "Сыграть ещё раз" }).waitFor();
   assert.deepEqual(gameRequests, ["starsStart", "starsWin"]);
   assert.equal(await stars.getByText("Ответ в эфире", { exact: true }).count(), 0);
@@ -411,7 +414,7 @@ test("Окошки эфира открывают игры и показываю�
         await door.getByRole("button", { name: `Деталь ${id + 1}`, exact: true }).click();
         await door.getByRole("button", { name: `Ряд ${Math.floor(id / 5) + 1}, место ${id % 5 + 1}`, exact: true }).press("Enter");
       }
-      await door.getByRole("button", { name: "Посмотреть цифры" }).click();
+      await door.locator(".starGameNumber").waitFor();
       await door.getByRole("button", { name: "Сыграть ещё раз" }).waitFor();
       assert.deepEqual(gameRequests, ["starsStart", "starsWin", "globeStart", "globeWin"]);
       assert.deepEqual(answers, []);
@@ -424,12 +427,12 @@ test("Окошки эфира открывают игры и показываю�
   await visit(11);
   const confettiResult = await openDoor(9);
   await confettiResult.getByRole("button", { name: "Посмотреть цифры" }).click();
-  assert.equal(await confettiResult.locator(".starGameNumber").innerText().then(x => x.replace(/\s/g, "")), "+7••67••••••");
+  assert.equal(await confettiResult.locator(".starGameNumber").innerText().then(x => x.replace(/\s/g, "")), "+7••34••••••");
   starsWon = true;
   await visit(11);
   const twoResults = await openDoor(9);
   await twoResults.getByRole("button", { name: "Посмотреть цифры" }).click();
-  assert.equal(await twoResults.locator(".starGameNumber").innerText().then(x => x.replace(/\s/g, "")), "+79067••••••");
+  assert.equal(await twoResults.locator(".starGameNumber").innerText().then(x => x.replace(/\s/g, "")), "+71234••••••");
   confettiWon = false;
   globeWon = true;
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -449,14 +452,13 @@ test("Окошки эфира открывают игры и показываю�
     await final.locator(".pairGameTile").nth(b).click();
     if (a < pairMatches.length - 1) await final.locator(".pairGameTile.found").nth((a + 1) * 2 - 1).waitFor();
   }
-  await final.getByRole("button", { name: "Посмотреть цифры" }).click();
   await final.locator(".pairGameDigits").waitFor();
   await final.locator(".pairGameDigits").evaluate(el => {
     const board = el.closest(".pairGameBoard").getBoundingClientRect();
     const digits = el.getBoundingClientRect();
     if (digits.bottom > board.bottom || digits.top < board.top) throw Error(`Номер обрезан: ${digits.bottom} > ${board.bottom}`);
   });
-  assert.equal(await final.locator(".pairGameDigits").innerText().then(s => s.replace(/\s/g, "")), "+790••••3353");
+  assert.equal(await final.locator(".pairGameDigits").innerText().then(s => s.replace(/\s/g, "")), "+712••••7890");
   await final.getByRole("button", { name: "Сыграть ещё раз" }).waitFor();
   assert.deepEqual(gameRequests, ["starsStart", "starsWin", "globeStart", "globeWin", "pairsStart", "pairsWin"]);
   assert.equal(await final.locator(".pairGameTile").count(), 0);

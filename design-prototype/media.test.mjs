@@ -1,4 +1,5 @@
 import { earnedPhoneGroups, allPhoneGroupsEarned } from "./game-rewards.mjs";
+import { gameRewardValues, rewardGroupsForWins } from "./editor/game-reward-values.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -305,11 +306,14 @@ test("Оба макета содержат эфир и все 50 записей 
 });
 
 test("Цифры открываются только за сохранённые победы и сохраняют порядок окошек", () => {
-  assert.deepEqual(earnedPhoneGroups({ confettiWon: true }), ["••", "67", "••", "••", "••"]);
-  assert.deepEqual(earnedPhoneGroups({ starsWon: true, confettiWon: true }), ["90", "67", "••", "••", "••"]);
-  assert.deepEqual(earnedPhoneGroups({ pairsWon: true }), ["••", "••", "••", "••", "53"]);
-  const completed = { starsWon: true, confettiWon: true, warmWon: true, globeWon: true, pairsWon: true };
-  assert.deepEqual(earnedPhoneGroups(completed), ["90", "67", "30", "33", "53"]);
+  const testValues = gameRewardValues("12,34,56,78,90");
+  assert.deepEqual(earnedPhoneGroups({ confettiWon: true, phoneGroups: { confettiWon: "34" } }), ["••", "34", "••", "••", "••"]);
+  assert.deepEqual(earnedPhoneGroups({ starsWon: true, confettiWon: true, phoneGroups: { starsWon: "12", confettiWon: "34" } }), ["12", "34", "••", "••", "••"]);
+  assert.deepEqual(earnedPhoneGroups({ pairsWon: true, phoneGroups: { pairsWon: "90" } }), ["••", "••", "••", "••", "90"]);
+  assert.deepEqual(earnedPhoneGroups({ confettiWon: true, phoneGroups: testValues }), ["••", "34", "••", "••", "••"]);
+  const completed = { starsWon: true, confettiWon: true, warmWon: true, globeWon: true, pairsWon: true, phoneGroups: testValues };
+  assert.deepEqual(earnedPhoneGroups(completed), ["12", "34", "56", "78", "90"]);
   assert.equal(allPhoneGroupsEarned(completed), true);
   assert.equal(allPhoneGroupsEarned({ ...completed, starsWon: false }), false);
+  assert.deepEqual(rewardGroupsForWins(new Set(["confettiWin"]), testValues), { confettiWon: "34" });
 });

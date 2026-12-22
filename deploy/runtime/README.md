@@ -38,6 +38,7 @@ docker compose -p mts-runtime-test -f deploy/runtime/test.yaml down
 | MTS_BIND_PORT | Свободный порт loopback для внешнего обратного прокси |
 | MTS_DB_PASSWORD, MTS_APP_PASSWORD, MTS_REDIS_PASSWORD | Отдельные пароли владельца БД, пользователя приложения и Redis |
 | MTS_ADMIN_EMAILS | Адреса начальных администраторов через запятую. Задайте одинаковый список для API и gateway в режиме `email` |
+| MTS_GAME_REWARD_GROUPS | Пять призовых пар цифр через запятую, строго в порядке окошек 8–12. Указать в закрытом runtime.env до эфира; значения не хранить в Git. Передаётся только API и gateway. |
 | MTS_ACCOUNTS | `preview` без почты по умолчанию. `email` включает вход с подтверждением |
 | MTS_MAIL_KEY | 32 случайных байта в виде 64 hex-символов, один ключ для API и worker, хранить отдельно от копий БД |
 | MTS_PARTICIPANT_SMTP_URL, MTS_PARTICIPANT_MAIL_FROM | Только для worker в режиме email. На тестовой площадке только почтовая заглушка |

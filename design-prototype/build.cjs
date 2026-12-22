@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { gameRewardPreviewMeta } = require("./editor/game-reward-values.mjs");
 const { radioStream } = require("./media-config.mjs");
 const { files: sources, cities, bundle, styles, gameStyles, license } = require("./build-common.cjs");
 
@@ -10,7 +11,7 @@ for (const [key, { mime, bytes }] of Object.entries(sources)) {
 const js = bundle();
 const css = styles(files) + "\n" + gameStyles(files);
 const page =
-  '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><meta name="theme-color" content="#c5bdf4"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: blob:; media-src data: blob: ' +
+  '<!doctype html><html lang="ru"><head>' + gameRewardPreviewMeta() + '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><meta name="theme-color" content="#c5bdf4"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: blob:; media-src data: blob: ' +
   radioStream +
   '; connect-src data: blob:; style-src \'unsafe-inline\'; font-src data:; script-src \'unsafe-inline\' https://broadcast.comdi.com/widget/static/js/embed-player.js; frame-src \'self\' https://broadcast.comdi.com; form-action \'none\'"><title>Новогодняя распаковка — дизайн-прототип МТС</title><link rel="icon" href="' +
   files["img/kv/mts-logo.webp"] +

@@ -73,6 +73,7 @@ import { AudioMap, TraditionForm, MapEditor, regions as mapRegions } from "./aud
 import { mapRegionOf, regionOf } from "./map-geography.mjs";
 import { ComdiPlayer, useRadioStream } from "./broadcast";
 import { storyMaxLength, storyMinLength, storyProfanityError, storyTextError } from "./story-text.mjs";
+import { gameRewardFlags, previewPhoneGroups } from "./game-rewards.mjs";
 import { createConfetti, createWarm, createGlobe, createStars, createPairs } from "./confetti-game";
 const Ctx = createContext(null),
   useDemo = () => useContext(Ctx);
@@ -139,6 +140,7 @@ function blank() {
     songs: [],
     stories: [],
     guesses: {},
+    phoneGroups: linked ? {} : previewPhoneGroups(),
     starsWon: false,
     pairsWon: false,
     confettiWon: false,
@@ -273,6 +275,7 @@ function App() {
     patch({
       visited: [], done: [], songs: [], stories: [], guesses: {}, cards: [], cardTimes: [], hiddenCards: [], hiddenCardTimes: [],
       quiz: null, forecasts: {}, lastForecastStation: undefined, mix: null, job: null, jobMessage: undefined,
+      phoneGroups: linked ? {} : previewPhoneGroups(),
       starsWon: false, pairsWon: false, confettiWon: false, warmWon: false, globeWon: false,
       cardPreview: null, cardTiming: null, cardViewedJob: null,
     });
@@ -338,7 +341,13 @@ function App() {
     window.addEventListener("popstate", onBack);
     return () => window.removeEventListener("popstate", onBack);
   }, []);
-  const complete = (n, o = {}) => patch((old) => ({ ...o, done: [...new Set([...old.done, n])] }));
+  const complete = (n, o = {}, digits) => patch((old) => ({
+    ...o,
+    ...(/^\d{2}$/.test(digits) && gameRewardFlags[n - 8] ? {
+      phoneGroups: { ...old.phoneGroups, [gameRewardFlags[n - 8]]: digits },
+    } : {}),
+    done: [...new Set([...old.done, n])],
+  }));
   const visit = (n) => {
     const trace = startInteraction("door_" + n);
     patch((old) => ({ visited: [...new Set([...old.visited, n])] }));

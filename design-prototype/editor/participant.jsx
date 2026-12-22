@@ -75,7 +75,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
       resetAdvent(user.email);
     }
     resetAt.current = { email: user.email, value: data.adventReset };
-    const next = JSON.stringify([data.mine, data.stories, data.chat, data.blocked, data.chatBlocked, user.email, data.adventReset, data.cardLimitReset, data.mapVote, data.starsWon, data.pairsWon, data.confettiWon, data.warmWon, data.globeWon]);
+    const next = JSON.stringify([data.mine, data.stories, data.chat, data.blocked, data.chatBlocked, user.email, data.adventReset, data.cardLimitReset, data.mapVote, data.starsWon, data.pairsWon, data.confettiWon, data.warmWon, data.globeWon, data.phoneGroups]);
     if (saved.current === next) return;
     saved.current = next;
     const filter = (k) =>
@@ -114,6 +114,7 @@ export function usePortal(user, mode, patch, setMapData, notify, syncMember, res
       blocked: data.blocked,
       chatBlocked: data.chatBlocked,
       publishedStories: data.stories,
+      phoneGroups: data.phoneGroups || {},
       starsWon: Boolean(data.starsWon),
       pairsWon: Boolean(data.pairsWon),
       confettiWon: Boolean(data.confettiWon),
