@@ -679,3 +679,81 @@ for (const [mode, width, height] of [["calendar", 1440, 960], ["calendar", 390, 
     assert.deepEqual(errors, []);
   });
 }
+
+test("В 06:00 МСК экран эфира перестраивается без перезагрузки и радио отключается", async (t) => {
+  const { origin } = await fixture(t, true);
+  const browser = await chromium.launch({
+    ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" }),
+    args: ["--mute-audio", "--disable-background-networking"],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  page.setDefaultTimeout(20000);
+  await page.addInitScript(() => {
+    window.radioStarts = 0;
+    window.radioStops = 0;
+    window.Audio = class {
+      play() {
+        window.radioStarts++;
+        this.onplaying?.();
+        return Promise.resolve();
+      }
+      pause() { window.radioStops++; }
+      removeAttribute() {}
+      load() {}
+    };
+  });
+  const member = { email: "fixture@mts.ru", first: "Мария", last: "Орлова", city: 0, company: "МТС", verified: true };
+  const anchor = Date.now();
+  const before = Date.parse("2026-12-23T05:59:46+03:00");
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    switch (url.pathname) {
+      case "/local/state":
+        return route.fulfill({ json: {
+          config: { ...defaults, preview: false, final: false, visibility: "always", video: "https://broadcast.comdi.com/fixture" },
+          phase: 7, serverNow: before + Date.now() - anchor, member, chat: [], mine: [], stories: [], documents: [],
+          stream: { cursor: 0, binding: "test" },
+        } });
+      case "/local/event":
+        return route.fulfill({ json: { ok: true } });
+      default:
+        return url.pathname.startsWith("/local/") ? route.abort() : route.continue();
+    }
+  });
+  await page.goto(origin);
+  const initialRadio = page.getByRole("button", { name: "Слушать эфир" });
+  await initialRadio.waitFor();
+  assert.equal(await page.locator(".layout.videoFirst").count(), 0);
+  await initialRadio.click();
+  await page.getByRole("button", { name: "Пауза", exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.radioStarts), 1);
+  assert.equal(await page.locator("iframe.comdiPlayer").count(), 0);
+  await page.locator(".layout.videoFirst").waitFor();
+  await page.locator("iframe.comdiPlayer").waitFor({ state: "attached" });
+  const lockedRadio = page.getByRole("button", { name: "Слушать эфир" });
+  assert.equal(await lockedRadio.isDisabled(), true);
+  assert.equal(await page.evaluate(() => window.radioStarts), 1);
+  assert.ok(await page.evaluate(() => window.radioStops) >= 1);
+  assert.equal(await page.getByText("Радио выключено во время видеотрансляции", { exact: true }).filter({ visible: true }).count(), 1);
+  for (const width of [1440, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const bounds = await page.evaluate(() => {
+      const rect = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
+      return { video: rect(".broadcastVideo"), chat: rect(".broadcastChat"), calendar: rect(".broadcastCalendar"),
+        radio: rect(window.innerWidth > 760 ? "header .broadcastRadio" : ".mobileBroadcastRadio"), scrollWidth: document.documentElement.scrollWidth };
+    });
+    assert.ok(bounds.scrollWidth <= width + 1, `Горизонтальная прокрутка при ${width}px`);
+    assert.ok(bounds.calendar.top >= Math.max(bounds.video.bottom, bounds.chat.bottom) - 1);
+    if (width > 760) {
+      assert.ok(Math.abs(bounds.radio.width - bounds.chat.width) < 2);
+      assert.ok(Math.abs(bounds.video.height - bounds.chat.height) < 2);
+      assert.ok(bounds.video.right < bounds.chat.left);
+    } else {
+      assert.ok(bounds.radio.top >= bounds.video.bottom);
+      assert.ok(bounds.chat.top >= bounds.radio.bottom);
+    }
+    assert.equal(await lockedRadio.isDisabled(), true);
+  }
+});

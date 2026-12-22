@@ -2999,6 +2999,163 @@ dialog {
   position: relative;
   display: flow-root;
 }
+.broadcastBrand, .broadcastHeaderControls, .headerActions { display: contents; }
+.layout.videoFirst { --chat-width: calc((min(100vw, 1920px) - 88px) / 2.65); }
+.videoFirst header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 20px;
+}
+.videoFirst .broadcastBrand { display: flex; align-items: flex-start; gap: clamp(14px, 1.8vw, 30px); min-width: 0; }
+.videoFirst .broadcastBrand .logo { margin: 3px 0 0; flex: none; }
+.videoFirst .broadcastHeaderControls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 100%;
+}
+.videoFirst .headerActions { display: flex; align-items: center; gap: 12px; justify-content: flex-end; }
+.videoFirst header .broadcastRadio { width: var(--chat-width); align-self: flex-end; }
+.mobileBroadcastRadio { display: none; }
+.videoFirst .broadcastRadio .radio { padding: 8px 10px; gap: 8px; border-radius: 16px; }
+.videoFirst .broadcastRadio .round { width: 36px; height: 36px; }
+.videoFirst .broadcastRadio .volume { min-height: 34px; padding: 3px 10px; }
+.videoFirst .broadcastRadio .grow { gap: 3px; }
+.videoFirst .broadcastRadio .grow > span { font-size: 11px; }
+.broadcastHero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  grid-template-areas: "video chat" "calendar calendar";
+  gap: 20px 24px;
+  align-items: start;
+  margin-top: clamp(14px, 2.2vh, 24px);
+}
+.broadcastHeading { min-width: 0; }
+.broadcastHeading h1 {
+  width: auto;
+  font-family: Wide, Text, sans-serif;
+  font-size: clamp(29px, 3vw, 54px);
+  font-weight: 500;
+  margin: 0 0 7px;
+}
+.broadcastHeading > p { font: 400 clamp(14px, 1.1vw, 19px)/1.3 Text, Arial, sans-serif; max-width: none; margin: 0; }
+@media (min-width: 761px) and (max-width: 1000px) {
+  .layout.videoFirst { --chat-width: calc((100vw - 56px) / 2.65); }
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  .videoFirst header { grid-template-columns: minmax(0, 1fr) max-content; gap: 12px; }
+  .videoFirst .broadcastBrand { align-items: flex-start; gap: 10px; }
+  .videoFirst .broadcastBrand .logo { margin: 0; }
+  .videoFirst .broadcastHeading { gap: 0; }
+  .videoFirst .broadcastHeading h1 { font-size: clamp(21px, 2.8vw, 32px); }
+  .videoFirst .broadcastHeaderControls { justify-self: end; width: max-content; }
+  .videoFirst .broadcastBrand .logo { width: 40px; }
+  .videoFirst .headerActions { gap: 6px; }
+  .videoFirst .headerActions .guide { font-size: 10px; padding: 8px; min-height: 36px; letter-spacing: 0; }
+  .videoFirst .headerActions .date { font-size: 11px; padding: 9px; gap: 6px; }
+  .videoFirst .headerActions .account { font-size: 11px; gap: 4px; padding: 3px; }
+  .videoFirst .headerActions .account span { max-width: 90px; }
+  .videoFirst .headerActions .account button:first-child { gap: 4px; }
+  .videoFirst .headerActions .account button:last-child { padding: 6px 8px; font-size: 10px; min-height: 32px; }
+  .videoFirst header .broadcastRadio .volume { padding: 3px 6px; gap: 4px; }
+  .videoFirst header .broadcastRadio .volume input { width: 44px; }
+  .videoFirst header .broadcastRadio .radio strong { font-size: 13px; }
+  .videoFirst header .broadcastRadio .radio { gap: 6px; padding: 7px 8px; }
+}
+.broadcastVideo {
+  grid-area: video;
+  align-self: stretch;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+.videoFirst:not(.expanded) .broadcastVideo .cinema { width: 100%; }
+.broadcastVideo .videoDetails {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-inline-start: 10px;
+}
+.broadcastVideo .videoDetails strong { overflow-wrap: normal; }
+.broadcastChat { grid-area: chat; display: flex; align-self: stretch; min-height: 0; }
+.broadcastChat .chat { width: 100%; min-height: 280px; height: auto; flex: 1; }
+.broadcastChat .feed { min-height: 0; }
+@media (min-width: 761px) {
+  .broadcastChat { contain: size; }
+  .broadcastChat .chat { min-height: 0; }
+}
+.layout .broadcastCalendar {
+  height: auto;
+  min-height: 0;
+  display: block;
+  margin-top: 0;
+  grid-area: calendar;
+  padding-top: 0;
+  container-type: inline-size;
+}
+.broadcastCalendar .advent { align-items: center; }
+@media (min-width: 761px) {
+  .broadcastCalendar .advent { --c: calc(100cqw / 5.34); --board: 100%; }
+  .broadcastCalendar .board { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .broadcastCalendar .decor { display: none; }
+}
+.broadcastCalendar .boardRow { display: contents; }
+@media (min-width: 1001px) {
+  .broadcastCalendar .advent {
+    --gap: clamp(8px, 1vw, 16px);
+    --final-width: calc((100cqw - 11 * var(--gap)) / 6.75);
+    --row-width: calc(100cqw - var(--final-width) - var(--gap));
+  }
+  .broadcastCalendar .board {
+    grid-template-columns: minmax(0, 1fr) var(--final-width);
+    grid-template-areas: "first n12" "second n12";
+    grid-auto-rows: auto;
+    gap: var(--gap);
+  }
+  .broadcastCalendar .boardRow {
+    --c: calc((var(--row-width) - 5 * var(--gap)) / 5.5);
+    grid-area: first;
+    display: flex;
+    gap: var(--gap);
+    height: var(--c);
+  }
+  .broadcastCalendar .boardRow:nth-child(2) {
+    --c: calc((var(--row-width) - 4 * var(--gap)) / 6);
+    grid-area: second;
+  }
+  .broadcastCalendar .boardRow .tile { flex: 2 1 0; min-width: 0; }
+  .broadcastCalendar .boardRow:first-child .tile:last-child { flex-grow: 1; }
+  .broadcastCalendar .boardRow:nth-child(2) .tile:first-child { flex-grow: 4; }
+  .broadcastCalendar .board > .tile { --c: var(--final-width); }
+}
+.broadcastCalendar .board { margin-top: 0; }
+.broadcastCalendar .decor div { display: none; }
+@media (max-width: 760px) {
+  .broadcastHero {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "video" "radio" "chat" "calendar";
+    gap: 16px;
+  }
+  .broadcastChat .chat { height: 385px; }
+  .mobileBroadcastRadio { display: block; grid-area: radio; }
+  .broadcastCalendar .decor { display: none; }
+}
+@media (max-width: 760px) {
+  .videoFirst header { grid-template-columns: auto minmax(0, 1fr); gap: 10px; }
+  .videoFirst .broadcastBrand, .videoFirst .broadcastHeaderControls { display: contents; }
+  .videoFirst .broadcastBrand .logo { grid-column: 1; grid-row: 1; margin: 0; }
+  .videoFirst .headerActions { grid-column: 2; grid-row: 1; justify-content: flex-end; gap: 8px; }
+  .videoFirst .broadcastHeading { grid-column: 1 / -1; grid-row: 2; }
+  .videoFirst header .broadcastRadio { display: none; }
+  .broadcastCalendar .advent { --c: calc((100cqw - 16px) / 3); }
+  .broadcastHeading h1 { font-size: clamp(28px, 8.2vw, 44px); }
+  .broadcastHeading > p { display: block; font-size: 16px; }
+  .broadcastVideo .videoDetails .button { width: auto; }
+  .layout .broadcastCalendar { margin-top: 16px; }
+  .broadcastCalendar .advent { align-items: stretch; }
+}
 .expanded .broadcastLayout {
   --playerWidth: min(100%, 1250px, max(360px, calc((100dvh - 160px) * 16 / 9)));
   margin-top: 15px;
