@@ -9,7 +9,7 @@ import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { editorServer } from "./server.mjs";
 import { answerSnapshot, eligibleAnswers } from "./answer-draw.mjs";
-import { regions, defaults, broadcastLayoutStart, phaseAt, topTracks, csv, queues, maxDocumentBytes } from "./shared.mjs";
+import { regions, defaults, phaseAt, topTracks, csv, queues, maxDocumentBytes } from "./shared.mjs";
 import { profileCities } from "./profile-cities.mjs";
 import { foldUserSearch, listUsers } from "./runtime/user-search.mjs";
 import { moscowDay } from "./daily-report.mjs";
@@ -608,12 +608,6 @@ test("Этапы по московскому времени", () => {
     assert.equal(phaseAt(c, Date.parse("2026-12-" + date + ":00Z")), v);
   }
   assert.equal(phaseAt({ ...c, final: true }, Date.parse("2026-12-23T08:45:00Z")), 11);
-});
-test("Видеоплеер увеличивается в 00:00:01 МСК в день эфира", () => {
-  const config = { ...defaults, preview: false };
-  assert.equal(broadcastLayoutStart(config), Date.parse("2026-12-23T00:00:01+03:00"));
-  assert.equal(phaseAt(config, broadcastLayoutStart(config)), 7);
-  assert.equal(broadcastLayoutStart({ ...config, preview: true }), Infinity);
 });
 test("Сервер кабинета и восемь типов заявок", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "radio-test-"));

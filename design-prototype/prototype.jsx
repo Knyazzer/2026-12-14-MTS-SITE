@@ -626,7 +626,7 @@ function DocumentLink({ kind, children, className, inline = false }) {
 }
 function HomePage() {
   const {
-    portal: { config, broadcastDay },
+    portal: { config },
     s,
     go,
     live,
@@ -636,7 +636,7 @@ function HomePage() {
   } = useDemo();
   const canAdmin = s.user.verified && s.user.admin;
   return (
-    <div className={"layout " + (live ? "live " : "") + (big ? "expanded " : "") + (broadcastDay ? "broadcastDay" : "")}>
+    <div className={"layout " + (live ? "live " : "") + (big ? "expanded" : "")}>
       <header className={canAdmin || adminPreview ? "staffHeader" : undefined}>
         <img className="logo" src={kv("mts-logo")} alt="МТС" />
         <Btn soft styleName="guide" onClick={() => go("how")}>

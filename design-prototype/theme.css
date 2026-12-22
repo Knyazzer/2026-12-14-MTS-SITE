@@ -2405,9 +2405,6 @@ dialog .toast {
   .videoDetails strong {
     font-size: 17px;
   }
-  .layout.live .videoBox {
-    gap: 10px;
-  }
 }
 @media (max-width: 1140px) and (min-width: 1001px) {
   .volume {
@@ -2425,8 +2422,7 @@ dialog .toast {
   .layout {
     padding: 0 16px;
   }
-  main,
-  .live main {
+  main {
     display: flex;
     flex-direction: column;
     gap: 26px;
@@ -2560,7 +2556,6 @@ dialog .toast {
     gap: 8px;
     grid-template-areas: "n1 n2 n3" "n4 n5 n6" "n7 n7 n6" "n8 n9 n12" "n10 n11 n12";
   }
-  .live header .date,
   .expanded header .date {
     display: flex;
     font-size: 12px;
@@ -2940,7 +2935,6 @@ dialog {
   .layout header {
     gap: 6px;
   }
-  .live header .date,
   .expanded header .date {
     font-size: 11px;
   }
@@ -2999,57 +2993,6 @@ dialog {
 .expanded .broadcastLayout {
   --playerWidth: min(100%, 1250px, max(360px, calc((100dvh - 160px) * 16 / 9)));
   margin-top: 15px;
-}
-/* Keep the usual calendar/sidebar layout on broadcast day. */
-.broadcastDay .videoDetails strong {
-  overflow-wrap: normal;
-  word-break: normal;
-}
-.broadcastDay .chat {
-  min-height: 420px;
-}
-@media (max-width: 1000px) {
-  .broadcastDay .chat {
-    height: 480px;
-  }
-}
-@media (min-width: 761px) {
-  .broadcastDay:not(.expanded) .videoBox {
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-  .broadcastDay:not(.expanded) .videoBox .cinema {
-    width: 69%;
-  }
-  .broadcastDay:not(.expanded) .videoDetails {
-    flex: 1 1 160px;
-    min-width: min-content;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-  }
-}
-@media (min-width: 1001px) {
-  .broadcastDay main {
-    --standardMainHeight: max(560px, calc(var(--c) * 3.17 + 150px), min(calc(100dvh - 120px), calc(var(--c) * 3.17 + 250px)));
-    height: auto;
-    min-height: var(--standardMainHeight);
-  }
-  .broadcastDay main .advent {
-    align-self: start;
-    min-height: calc(var(--standardMainHeight) - 18px);
-  }
-}
-@media (min-width: 1001px) and (max-width: 1439px) {
-  .broadcastDay:not(.expanded) .videoBox .cinema {
-    width: 79.5%;
-  }
-}
-@media (min-width: 1001px) and (max-width: 1140px) {
-  .broadcastDay:not(.expanded) .videoBox .cinema {
-    width: 72%;
-  }
 }
 .expanded .videoBox > .cinema {
   position: absolute;

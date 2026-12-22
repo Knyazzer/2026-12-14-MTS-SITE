@@ -111,9 +111,6 @@ export function csv(rows) {
     '"';
   return "\ufeff" + rows.map((row) => row.map(field).join(";")).join("\r\n");
 }
-export function broadcastLayoutStart(config) {
-  return config.preview ? Infinity : Date.parse(config.date + "T00:00:01+03:00");
-}
 export function phaseAt(config, now = Date.now()) {
   if (config.preview) return 0;
   const start = Date.parse(config.start + "T00:00:00+03:00"),
