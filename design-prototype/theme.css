@@ -386,7 +386,8 @@ footer button:not(.button):hover,
 footer a:hover {
   color: var(--red);
 }
-main {
+main,
+.broadcastTop {
   --c: clamp(
     81px,
     min(calc((min(100vw, 1920px) * 0.62 - 64px) / 7.14), calc((100dvh - 300px) / 3.2)),
@@ -396,6 +397,8 @@ main {
   display: grid;
   grid-template-columns: var(--board) minmax(0, 1fr);
   gap: calc(var(--c) * 1.8);
+}
+main {
   padding-bottom: 18px;
   min-height: max(560px, calc(var(--c) * 3.17 + 150px));
   height: min(calc(100dvh - 120px), calc(var(--c) * 3.17 + 250px));
@@ -3006,6 +3009,57 @@ dialog {
 .broadcastDay.manualExpanded .broadcastLayout {
   --playerWidth: min(100%, 1500px);
 }
+.broadcastTop {
+  align-items: start;
+  margin-bottom: 20px;
+}
+.broadcastTop .videoDetails {
+  width: 100%;
+  justify-content: space-between;
+}
+.broadcastScreen {
+  width: var(--playerWidth);
+  margin-inline: auto;
+}
+.broadcastDay .broadcastLayout main {
+  margin-top: 20px;
+  height: auto;
+  min-height: calc(var(--c) * 3.17);
+}
+.broadcastDay .board {
+  margin-top: 0;
+}
+@media (max-width: 1000px) {
+  .broadcastTop {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .broadcastTop > aside {
+    width: 100%;
+  }
+  .broadcastDay .broadcastLayout main {
+    min-height: 0;
+  }
+}
+@media (max-width: 760px) {
+  .broadcastTop .advent > p {
+    display: block;
+    font-size: 16px;
+  }
+  .broadcastTop .videoDetails {
+    flex-wrap: nowrap;
+    padding: 0;
+  }
+  .broadcastTop .videoDetails .button {
+    width: auto;
+    flex-shrink: 0;
+  }
+  .broadcastTop .videoDetails strong {
+    font-size: clamp(14px, 4vw, 19px);
+  }
+}
+
 .expanded .videoBox > .cinema {
   position: absolute;
   inset: 0 auto auto 50%;

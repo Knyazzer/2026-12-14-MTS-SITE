@@ -672,29 +672,37 @@ function HomePage() {
       </header>
       {adminPreview && <p className="staffPreviewNote">Тестовые действия остаются в предпросмотре.</p>}
       <div className="broadcastLayout">
-        {promoted && <div className="expandedVid" aria-hidden="true" />}
-        <main>
-          <Calendar key={phase} />
-          <aside id="broadcast">
-            <div className="panel videoBox">
-              <Broadcast />
-              <div className="videoDetails">
-                <strong>
-                  Видеотрансляция&nbsp;—{" "}
-                  {new Date(config.date + "T00:00:00+03:00").toLocaleDateString("ru-RU", {
-                    day: "numeric", month: "long", timeZone: "Europe/Moscow",
-                  }).replace(" ", "\u00a0")}
-                </strong>
-                <Btn onClick={() => go("air")}>
-                  <Mic />
-                  Хочу в эфир
-                </Btn>
-              </div>
+        {broadcastDay ? (
+          <>
+            <div className="broadcastTop">
+              <div className="advent"><CalendarHeading /></div>
+              <aside>
+                <div className="panel videoBox"><VideoDetails /></div>
+                <RadioBar />
+              </aside>
             </div>
-            <RadioBar />
-            {config.chat && <Chat />}
-          </aside>
-        </main>
+            <div className="broadcastScreen"><Broadcast /></div>
+            <main>
+              <Calendar key={phase} hideHeading />
+              <aside id="broadcast">{config.chat && <Chat />}</aside>
+            </main>
+          </>
+        ) : (
+          <>
+            {promoted && <div className="expandedVid" aria-hidden="true" />}
+            <main>
+              <Calendar key={phase} />
+              <aside id="broadcast">
+                <div className="panel videoBox">
+                  <Broadcast />
+                  <VideoDetails />
+                </div>
+                <RadioBar />
+                {config.chat && <Chat />}
+              </aside>
+            </main>
+          </>
+        )}
       </div>
       <footer>
         <Btn soft onClick={() => go("how")}>Как участвовать</Btn>Новогодний радиоэфир <span>·</span>
@@ -706,7 +714,30 @@ function HomePage() {
     </div>
   );
 }
-function Calendar() {
+function VideoDetails() {
+  const { portal: { config }, go } = useDemo();
+  return (
+    <div className="videoDetails">
+      <strong>
+        Видеотрансляция&nbsp;—{" "}
+        {new Date(config.date + "T00:00:00+03:00").toLocaleDateString("ru-RU", {
+          day: "numeric", month: "long", timeZone: "Europe/Moscow",
+        }).replace(" ", "\u00a0")}
+      </strong>
+      <Btn onClick={() => go("air")}>
+        <Mic />
+        Хочу в эфир
+      </Btn>
+    </div>
+  );
+}
+function CalendarHeading() {
+  return <>
+    <h1>Новогодняя<br />распаковка</h1>
+    <p>Заходи каждый день и открывай новое окошко!</p>
+  </>;
+}
+function Calendar({ hideHeading = false }) {
   let { phase, s, available, closed, visit, notify } = useDemo();
   let [feature, show] = state(phase > 0 && phase <= 12 ? phase : 1),
     [active, turn] = state(0),
@@ -798,8 +829,7 @@ function Calendar() {
   }
   return (
     <section className="advent">
-      <h1>Новогодняя<br />распаковка</h1>
-      <p>Заходи каждый день и открывай новое окошко!</p>
+      {!hideHeading && <CalendarHeading />}
       <div
         className="feature"
         onTouchStart={(e) => {
