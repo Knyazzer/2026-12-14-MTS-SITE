@@ -3,13 +3,16 @@ import { check, digest } from "./common.mjs";
 
 // Separate capacity for large bodies, analytics, login, snapshots and business writes.
 // Shed excess work before opening a database transaction or buffering a request body.
-export function admission(metrics) {
+export function admission(metrics, passwords = Number(process.env.MTS_PASSWORD_CONCURRENCY ?? 4)) {
+  if (!Number.isInteger(passwords) || passwords < 1 || passwords > 8) throw Error("Проверьте MTS_PASSWORD_CONCURRENCY");
+  metrics?.set?.("password_slots", passwords);
   const capacity = { uploads: 3, cardUploads: 8, media: 12, events: 8, mailCallbacks: 4,
-    accounts: 12, passwords: 4, chat: 12, interactions: 32, commands: 96, editor: 8, reads: 160 };
+    accounts: 12, passwords, chat: 12, interactions: 32, commands: 96, editor: 8, reads: 160 };
   const counts = {};
   // Absorb short bursts without occupying PG connections or starting extra password hashes.
   const queues = { passwords: new Set(), accounts: new Set(), commands: new Set() };
-  const maxWaiting = { passwords: 48, accounts: 96, commands: 128 };
+  const maxWaiting = { passwords: 120, accounts: 96, commands: 128 };
+  const maxWaitMs = { passwords: 5000, accounts: 2000, commands: 300 };
   function busy(lane) {
     metrics?.inc("rejected_" + lane);
     return Object.assign(Error(busyMessage), { http: 503, publicCode: "ADMISSION_BUSY", retryAfter: 3 });
@@ -42,7 +45,7 @@ export function admission(metrics) {
           reject(busy(lane));
         } else resolve(release);
       };
-      const timer = setTimeout(() => { finish(); reject(busy(lane)); }, lane === "commands" ? 300 : 2000);
+      const timer = setTimeout(() => { finish(); reject(busy(lane)); }, maxWaitMs[lane]);
       queue.add(grant);
       metrics?.set?.("waiting_" + lane, queue.size);
     });
@@ -92,9 +95,22 @@ export async function admitChat(db, author, mode, metrics) {
 }
 
 const increment = `
+if KEYS[2] then
+  local pause = redis.call('PTTL', KEYS[2])
+  if pause > 0 then return pause end
+end
 local hits = redis.call('INCR', KEYS[1])
 if hits == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
-return hits`;
+if hits > tonumber(ARGV[2]) then return math.max(1, redis.call('PTTL', KEYS[1])) end
+return 0`;
+
+// Throttling reported by the provider applies to all workers. A second
+// simultaneous 429 must never shorten a longer pause.
+const pauseDispatch = `
+if redis.call('PTTL', KEYS[1]) < tonumber(ARGV[1]) then
+  redis.call('SET', KEYS[1], '1', 'PX', ARGV[1])
+end
+return redis.call('PTTL', KEYS[1])`;
 
 const reserveMail = `
 local wait = math.max(0, redis.call('PTTL', KEYS[1]))
@@ -124,15 +140,18 @@ export function limiter(redis, metrics) {
         check(false, "Временно недоступно. Повторите позже", 503);
       }
     },
+    pauseMail: (ms) => redis.eval(pauseDispatch, 1, name("smtp-pause"), ms),
     async rate(key, max, interval) {
-      let count;
+      let wait;
       try {
-        count = await redis.eval(increment, 1, name(key), interval);
+        const keys = key === "smtp" ? [name(key), name("smtp-pause")] : [name(key)];
+        wait = Number(await redis.eval(increment, keys.length, ...keys, interval, max));
       } catch {
         metrics?.inc("rate_unavailable");
         check(false, "Временно недоступно. Повторите позже", 503);
       }
-      check(Number(count) <= max, "Слишком много попыток. Попробуйте позже", 429);
+      if (wait > 0) throw Object.assign(Error("Слишком много попыток. Попробуйте позже"),
+        { http: 429, retryAfter: Math.ceil(wait / 1000), retryAfterMs: wait });
     },
     forget: (key) => redis.del(name(key)),
   };

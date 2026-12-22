@@ -69,6 +69,8 @@ services:
     environment:
       <<: *env
       MTS_ROLE: api
+      MTS_PASSWORD_CONCURRENCY: ${MTS_PASSWORD_CONCURRENCY:-8}
+      UV_THREADPOOL_SIZE: 10
       MTS_GAME_REWARD_GROUPS: ${MTS_GAME_REWARD_GROUPS:-}
       MTS_ADMIN_EMAILS: ${MTS_ADMIN_EMAILS:-}
       MTS_MAIL_KEY: ${MTS_MAIL_KEY:-}
@@ -81,6 +83,8 @@ services:
       MTS_CARD_CODEX_CONTROL_KEY: ${MTS_CARD_CODEX_CONTROL_KEY:-}
   gateway:
     <<: *node
+    deploy:
+      replicas: ${MTS_GATEWAY_REPLICAS:-2}
     ulimits:
       nofile: {soft: 65536, hard: 65536}
     environment:

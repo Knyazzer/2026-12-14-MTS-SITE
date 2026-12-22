@@ -169,7 +169,7 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
       if (requestBytes) metrics?.bytes?.(mediaOperation, "in", requestBytes);
       if (responseBytes) metrics?.bytes?.(mediaOperation, "out", responseBytes);
       // Count all rejections, but do not amplify a burst with a log line for every attempt.
-      const expectedLimit = ["ADMISSION_BUSY", "CHAT_BUSY", "CHAT_SLOW", "CHAT_PAUSED"].includes(failureCode);
+      const expectedLimit = ["ADMISSION_BUSY", "CHAT_BUSY", "CHAT_SLOW", "CHAT_PAUSED", "MAIL_QUEUE_FULL", "DATABASE_BUSY"].includes(failureCode);
       const log = !expectedLimit && (status >= 500 || mediaOperation !== null || (post && resource !== "/local/state"));
       trace("http", outcome, { status, code: failureCode, requestBytes, responseBytes }, log);
       metrics?.observe(post && resource !== "/local/state" ? "write_seconds" : "read_seconds",
@@ -360,7 +360,8 @@ export function editorServer(folder, { publicOrigin, sendParticipantMail,
       }
       if (res.headersSent || res.destroyed) return;
       if (status === 429 || status === 503) res.setHeader("Retry-After", String(e.retryAfter || 3));
-      if (status >= 500 && failureCode !== "ADMISSION_BUSY") console.error("API error", status, e.code ?? e.name);
+      if (failureCode === "MAIL_QUEUE_FULL") metrics?.inc("mail_queue_full");
+      if (status >= 500 && !["ADMISSION_BUSY", "DATABASE_BUSY", "MAIL_QUEUE_FULL"].includes(failureCode)) console.error("API error", status, e.code ?? e.name);
       send({ error: e.http ? e.message : "Не удалось выполнить операцию",
         ...(e.publicCode ? { code: e.publicCode } : {}), ...(e.retryAfter ? { retryAfterSeconds: e.retryAfter } : {}),
       }, undefined, status);

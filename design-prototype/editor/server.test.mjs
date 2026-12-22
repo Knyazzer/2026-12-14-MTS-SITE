@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
+import { postgresStore } from "./runtime/postgres.mjs";
 import { admission, admitChat } from "./runtime/admission.mjs";
 import { editorServer } from "./server.mjs";
 import { answerSnapshot, eligibleAnswers } from "./answer-draw.mjs";
@@ -32,15 +33,43 @@ test("Интервал отсчитывается от принятого соо
 });
 
 test("Вход ждёт свободное место до транзакции, превышение очереди возвращает срок повтора", async () => {
-  const reserve = admission();
+  const reserve = admission(null, 4);
   const req = { url: "/local/account-login" };
   const holders = Array.from({ length: 4 }, () => reserve(req));
-  const pending = Array.from({ length: 48 }, () => reserve(req));
+  const pending = Array.from({ length: 120 }, () => reserve(req));
   assert.ok(pending.every(p => p instanceof Promise));
   assert.throws(() => reserve(req), { http: 503, retryAfter: 3 });
   holders.forEach(release => release());
   for (const p of pending) (await p)();
   reserve(req)();
+});
+
+test("Зависший вход не блокирует следующий запрос после истечения пяти секунд", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.throws(() => admission(null, 9), /MTS_PASSWORD_CONCURRENCY/);
+  const reserve = admission(null, 1);
+  const req = { url: "/local/account-login" };
+  const release = reserve(req);
+  const expired = assert.rejects(reserve(req), { http: 503, publicCode: "ADMISSION_BUSY" });
+  t.mock.timers.tick(5000);
+  await expired;
+  const cancelled = assert.rejects(reserve({ ...req, destroyed: true }), { http: 503 });
+  const next = reserve(req);
+  release();
+  await cancelled;
+  (await next)();
+  reserve(req)();
+});
+
+test("Занятый пул PostgreSQL возвращает временный отказ до записи", async () => {
+  const calls = [];
+  const store = postgresStore({
+    pool: { connect: async () => { throw Error("connection timeout"); } },
+    metrics: { inc: name => calls.push(name), observe: name => calls.push(name) },
+  });
+  await assert.rejects(store.transaction(false, () => assert.fail("transaction started")),
+    { http: 503, publicCode: "DATABASE_BUSY", retryAfter: 3 });
+  assert.deepEqual(calls, ["pool_acquire_failed", "pool_wait_seconds"]);
 });
 
 test("Заявка не начинает транзакцию после истечения 300 мс ожидания", async t => {

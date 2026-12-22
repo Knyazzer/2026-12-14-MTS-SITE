@@ -1,3 +1,4 @@
+import { setImmediate as yieldToIO } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
@@ -52,6 +53,9 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
     noServer: true, clientTracking: false, maxPayload: 1024, perMessageDeflate: false,
   });
   const clients = new Set();
+  // One ping per socket every 15 s, staggered to avoid a simultaneous wave of pongs.
+  const buckets = Array.from({ length: 60 }, () => new Set());
+  let nextBucket = 0, pingBucket = 0;
   const { get } = postgresQueries(pool);
   const presence = "mts:presence:" + randomUUID();
   let stopped = false, active, requested = false, joining = 0;
@@ -143,7 +147,13 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
       // After a broadcast, let new events accumulate briefly before the next database read.
       if (!common.empty && sockets.length >= 2000 && liveCursor !== undefined && cursor > liveCursor)
         nextFanout = performance.now() + 450;
-      for (const client of sockets) deliver(client, groups, cursor, common);
+      for (let i = 0; i < sockets.length; i++) {
+        if (i && i % 512 === 0) {
+          await yieldToIO();
+          if (stopped) return;
+        }
+        deliver(sockets[i], groups, cursor, common);
+      }
       if (metrics && liveCursor !== undefined) {
         const processedAt = Date.now();
         for (const row of rows) {
@@ -197,6 +207,8 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
       if (stopped || socket.destroyed) return socket.destroy();
       wss.handleUpgrade(req, socket, head, ws => {
         const client = { ws, id, cursor: Number(from), alive: true, sent: 0 };
+        const bucket = buckets[nextBucket++ % buckets.length];
+        bucket.add(client);
         clients.add(client);
         metrics?.set("ws_connections", clients.size);
         ws.on("error", () => ws.terminate());
@@ -204,6 +216,7 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
         // Commands use the authenticated, idempotent HTTP transaction path.
         ws.on("message", () => ws.close(1008, "read-only"));
         ws.once("close", () => {
+          bucket.delete(client);
           clients.delete(client);
           metrics?.set("ws_connections", clients.size);
         });
@@ -228,7 +241,8 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
   sub.connect().catch(() => metrics?.inc("ws_redis_errors"));
   const fallback = setInterval(wake, 1000);
   const heartbeat = setInterval(() => {
-    for (const client of clients) {
+    for (const client of buckets[pingBucket]) {
+      if (client.ws.readyState !== WebSocket.OPEN) continue;
       if (!client.alive) client.ws.terminate();
       else if (expired(client.id)) reset(client);
       else {
@@ -236,6 +250,9 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
         client.ws.ping();
       }
     }
+    pingBucket = (pingBucket + 1) % buckets.length;
+  }, 250);
+  const lease = setInterval(() => {
     // A per-gateway lease expires even when the process crashes.
     if (redis.status === "ready") {
       redis.set(presence, clients.size, "EX", 45).catch(() => metrics?.inc("ws_redis_errors"));
@@ -248,6 +265,7 @@ export async function startGateway({ pool, redis, origin, accounts, initialAdmin
       clearTimeout(pendingWake);
       clearInterval(fallback);
       clearInterval(heartbeat);
+      clearInterval(lease);
       sub.disconnect();
       for (const client of clients) client.ws.terminate();
       wss.close();

@@ -239,7 +239,11 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   assert.deepEqual(await guest.send("/documents/consent.pdf"), pdf);
   await guest.send("/admin/api/documents/rules", pdf, 401);
   const messages = new Map();
+  let providerCalls = 0;
   const worker = await startWorker({ ...deps, key, send: async (email, message, jobId, signal, trace) => {
+    if (email === "limited@mts.ru" && ++providerCalls === 1) throw Object.assign(Error("Busy"), {
+      mailFailure: "transient", provider: { http: 429, reason: "rate_limit" }, retryAfterMs: 2000,
+    });
     if (email === "smtp-rejected@mts.ru") throw Object.assign(new Error("Fixture delivery rejection"), { responseCode: 550 });
     if (email === "suppressed@mts.ru") throw Object.assign(Error("Fixture suppression"), {
       mailFailure: "rejected", provider: { http: 400, code: 204, reason: "permanent_unavailable" },
@@ -628,7 +632,11 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   await once(second.socket, "close");
   await admin.send("/admin/api/message", { name: "Студия", text: "Пропущенное" });
   await relay.tick();
-  const next = await subscribe(wsPort, other, { ...(await other.state()).stream, cursor });
+  // A reconnect may land on a different worker with no in-memory state.
+  const standby = await startGateway({ ...deps, origin, accounts: true, initialAdmins });
+  const alternatePort = await listen(standby.server);
+  cleanups.push(() => standby.close());
+  const next = await subscribe(alternatePort, other, { ...(await other.state()).stream, cursor });
   assert.deepEqual(next.events().filter(e => e.type === "chat").map(e => e.text), ["Пропущенное"]);
   assert.equal(next.events().find(e => e.type === "chat").name, "Модератор");
   await setChatMode(30);
@@ -729,7 +737,9 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   await until(() => first.messages.some(m => m.type === "reset"), "session revoked");
   await assert.rejects(subscribe(wsPort, a, initial), /403/);
   await deps.rate("test", 1, 20000);
-  await assert.rejects(deps.rate("test", 1, 20000), { http: 429 });
+  await assert.rejects(deps.rate("test", 1, 20000), error =>
+    error.http === 429 && error.retryAfter > 0 && error.retryAfter <= 20 &&
+    error.retryAfter === Math.ceil(error.retryAfterMs / 1000));
   assert.equal(await redis.ping(), "PONG");
   const health = diagnostics(deps, "api");
   const base = "http://127.0.0.1:" + await listen(health);
@@ -839,4 +849,33 @@ test("SQLite → PostgreSQL, очередь, авторизация, публи�
   const problems = await admin.send(registrations + "?status=problem");
   assert.equal(problems.addresses.find(row => row.email === "never-registered@mts.ru").status, "login_failed");
   assert.equal(problems.addresses.find(row => row.email === "outside@fixture.invalid").status, "rejected");
+
+  const limited = client(port);
+  await limited.state();
+  const registration = { email: "limited@mts.ru", first: "Тест", last: "Автор", company: "МТС", city: 0, consent: true };
+  const waiting = await limited.send("/local/account-register", registration, 202);
+  await until(async () => (await pool.query("SELECT reason FROM mail_jobs WHERE id=$1", [waiting.job])).rows[0].reason === "retry",
+    "provider cooldown");
+  assert.ok(await deps.pauseMail(50) > 1000);
+  await assert.rejects(deps.rate("smtp", 100, 1000), { http: 429 });
+  await deps.rate("independent", 1, 1000);
+  const retrying = client(port);
+  await retrying.state();
+  const nextForm = { ...registration, email: "retry-after-full@mts.ru" };
+  const oldLimit = process.env.MTS_MAIL_QUEUE_LIMIT;
+  try {
+    process.env.MTS_MAIL_QUEUE_LIMIT = "1";
+    const full = await retrying.send("/local/account-register", nextForm, 503);
+    assert.equal(full.code, "MAIL_QUEUE_FULL");
+    assert.equal(full.retryAfterSeconds, 10);
+  } finally {
+    if (oldLimit == null) delete process.env.MTS_MAIL_QUEUE_LIMIT;
+    else process.env.MTS_MAIL_QUEUE_LIMIT = oldLimit;
+  }
+  await until(() => messages.has(registration.email), "mail after cooldown");
+  assert.equal(providerCalls, 2);
+  // A rejected request must not have spent the one-minute address/device quota.
+  await retrying.send("/local/account-register", nextForm, 202);
+  await until(() => messages.has(nextForm.email), "registration after queue full");
+  t.diagnostic("Проверены общая пауза отправки после 429, повтор и независимость других лимитов");
 });
